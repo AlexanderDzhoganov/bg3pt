@@ -194,6 +194,43 @@ void checkWindOrder() {
                 spans[3].tile == 3 && spans[3].shift + 72 == 4,
             "wind opacity did not follow transform feedback");
 }
+void checkVisibilityBudget() {
+    // Replace part of either geometry class while leaving the other,
+    // much larger class unchanged. The two classes share a single BLAS.
+    constexpr u32 large = 1048576;
+    for (u32 k : {0u, 1u}) {
+        auto view = [k](u32 small, u32 change, u32 index) {
+            TextureBatch batch;
+            batch.input[1 - k].push_back({0, large, large, 3 * large, 0, 0, 1});
+            u32 rest = small - change;
+            batch.input[k].push_back({0, rest, rest, 3 * rest, 0, 0, 2});
+            batch.input[k].push_back({rest, change, change, 3 * change, index, 0, 3});
+            batch.order();
+            return batch;
+        };
+        // Charge both the removed and the added triangles. At 12.5%
+        // each side can replace 4096 of 65536. For a smaller set the
+        // single-batch allowance lets each side replace 2048 of 8192.
+        auto check = [&](u32 small, u32 threshold) {
+            for (u32 change : {threshold, threshold + 1}) {
+                FeedbackLayout layout;
+                auto base = view(small, change, 1), next = view(small, change, 2);
+                layout.remember(&base);
+                bool ok = layout.fit(next, k ? large : small, k ? small : large, change, change);
+                if (change == threshold) {
+                    require(ok && layout.entered[k] == change && layout.hidden == change,
+                            "class visibility limit rejected the boundary");
+                } else {
+                    require(!ok && layout.failure == RebuildCause::Visibility && next.input[k].size() == 2 &&
+                                next.input[k].back().index == 2,
+                            "large class masked a visibility change in the other class");
+                }
+            }
+        };
+        check(65536, 4096);
+        check(8192, 2048);
+    }
+}
 void checkMeshEviction() {
     Device device{};
     Geometry geo{device};
@@ -4856,6 +4893,7 @@ int main() try {
     checkTriangleOrder();
     checkWindInputs();
     checkWindOrder();
+    checkVisibilityBudget();
     checkMeshEviction();
     checkMaterialReuse();
     checkDepthCoverage();

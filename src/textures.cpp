@@ -126,10 +126,21 @@ bool FeedbackLayout::fit(TextureBatch& batch, u32 opaque, u32 masked, u32 maxNew
     if (base[0].empty() && base[1].empty())
         return false;
     const u32 capacity[] = {opaque, masked}, budget[] = {maxNewOpaque, maxNewMasked};
-    const u32 maxDelta = u32((u64(opaque) + masked) * changePermille() / 1000);
+    const auto allowed = [rate = changePermille()](u64 count) { return u32(count * rate / 1000); };
+    const u32 maxDelta = allowed(u64(opaque) + masked);
     std::vector<Draw> output[2];
     u32 removed = 0, added[2]{};
     for (u32 k = 0; k < 2; ++k) {
+        // A forest can have six times more cutout triangles than opaque
+        // ones. The total alone can hide a large change in the smaller
+        // group, leaving slow ray traversal until the next rebuild.
+        // Allow one small batch to change within the overall budget.
+        const u32 classLimit = std::max(batchTriangles, allowed(capacity[k]));
+        const u32 previouslyRemoved = removed;
+        auto tooMuchChange = [&] {
+            return removed + added[0] + added[1] > maxDelta ||
+                   removed - previouslyRemoved + added[k] > classLimit;
+        };
         const auto& src = batch.input[k];
         auto& dst = output[k];
         dst.reserve(base[k].size() + src.size() / 4 + 8);
@@ -150,7 +161,7 @@ bool FeedbackLayout::fit(TextureBatch& batch, u32 opaque, u32 masked, u32 maxNew
                 failure = k ? RebuildCause::MaskedSpace : RebuildCause::OpaqueSpace;
                 return false;
             }
-            if (removed + added[0] + added[1] > maxDelta) {
+            if (tooMuchChange()) {
                 failure = RebuildCause::Visibility;
                 return false;
             }
@@ -166,7 +177,7 @@ bool FeedbackLayout::fit(TextureBatch& batch, u32 opaque, u32 masked, u32 maxNew
             else {
                 gap(old.allocated);
                 removed += old.allocated;
-                if (removed + added[0] + added[1] > maxDelta) {
+                if (tooMuchChange()) {
                     failure = RebuildCause::Visibility;
                     return false;
                 }

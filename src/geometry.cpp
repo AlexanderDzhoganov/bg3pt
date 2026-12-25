@@ -10,7 +10,7 @@ constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
 constexpr auto xfb = VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT;
 constexpr auto writeXfb = VK_ACCESS_TRANSFORM_FEEDBACK_WRITE_BIT_EXT;
 constexpr u32 triangleStride = 3 * 16;
-constexpr u32 batch = 4096;
+constexpr u32 batch = FeedbackLayout::batchTriangles;
 
 struct Build {
     VkAccelerationStructureGeometryKHR geometries[2]{};

@@ -138,6 +138,7 @@ struct TextureBatch {
 // A removed draw becomes finite degenerate triangles until the next rebuild.
 // Added draws go into short, independently built streams of the same opacity.
 struct FeedbackLayout {
+    static constexpr u32 batchTriangles = 4096;
     using Draw = TextureBatch::Draw;
     std::vector<Draw> base[2];
     u32 entered[2]{}, hidden{};
