@@ -1,6 +1,7 @@
 #ifndef BG3PT_OPACITY
 #define BG3PT_OPACITY
 #include "texcoord.hlsli"
+#include "instance_offset.hlsli"
 [[vk::binding(BG3PT_ATLAS)]] StructuredBuffer<uint> materialAtlas;
 float4 layerRGBA(uint rgba){
     return float4(rgba&255,(rgba>>8)&255,(rgba>>16)&255,rgba>>24)/255.0;
@@ -100,6 +101,6 @@ bool covered(float3 position,uint2 size,uint index,float2 bary){
 }
 #define CHECK_CUTOUT(q,ray,size) while(q.Proceed()){ \
     if(q.CandidateType()==CANDIDATE_NON_OPAQUE_TRIANGLE && \
-        covered(ray.Origin+ray.Direction*q.CandidateTriangleRayT(),size,q.CandidateInstanceID()+q.CandidatePrimitiveIndex()+q.CandidateGeometryIndex()*BG3PT_ALPHA_BASE,q.CandidateTriangleBarycentrics()))q.CommitNonOpaqueTriangleHit(); \
+        covered(ray.Origin+ray.Direction*q.CandidateTriangleRayT(),size,triangleBase(q.CandidateInstanceID())+q.CandidatePrimitiveIndex()+q.CandidateGeometryIndex()*BG3PT_ALPHA_BASE,q.CandidateTriangleBarycentrics()))q.CommitNonOpaqueTriangleHit(); \
 }
 #endif

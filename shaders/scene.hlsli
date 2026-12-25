@@ -162,7 +162,7 @@ Hit intersect(float3 origin,float3 direction,float limit) {
         h.instance=q.CommittedInstanceIndex();
         h.distance=q.CommittedRayT();
         h.bary=q.CommittedTriangleBarycentrics();
-        uint instance=q.CommittedInstanceID();
+        uint instance=triangleBase(q.CommittedInstanceID());
         h.offset=instance;
         h.index=instance+q.CommittedPrimitiveIndex()+q.CommittedGeometryIndex()*params.alphaBase;
         float3 n=triangleNormal(h.index,-direction);

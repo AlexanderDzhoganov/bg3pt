@@ -12,9 +12,9 @@ This is a work in progress. The test target is the native Linux Vulkan game on a
 
 ### Native 4K DLAA and lighting comparisons
 
-In the title cave, switching off transport in mode 14 left all 8,294,400 pixels in each linear light target at zero. In mode 8, four spherical emitters in the title set restore local light. They are enabled only near the title camera with matching scene lighting parameters. On 2,104 matched shaded receivers the median ratio of combined diffuse and specular light to the stock renderer was 0.811. With the extra lights disabled, that ratio was 0.279 on 2,103 receivers. These are ratios of individual samples after pre-exposure correction. The game animation and jitter continue between captures.
+In the title cave, four spherical emitters restore local light. They are enabled only near the title camera with matching scene lighting parameters. On 2,114 matched shaded receivers the median ratio of combined diffuse and specular light to stock was 0.758. With the extra lights disabled, that ratio fell to 0.174 on 2,113 receivers. These are ratios of individual samples after pre-exposure correction. Tone mapping and automatic exposure can still make parts of the final image brighter than stock. Animation and camera jitter continue between captures.
 
-Outdoor levels can redirect part of the solar beam into the upper hemisphere. The default 16% share is a visual tuning choice. A test integrates the new sky radiance and the attenuated beam on a horizontal surface with no occluders. Their sum agrees with the original irradiance to within 0.5%. The sky is sampled through visibility rays. This adjustment is inactive in the title cave.
+Outdoor levels can redirect part of the solar beam into the upper hemisphere. The default 12% share is a visual tuning choice. A test integrates the new sky radiance and the attenuated beam on a horizontal surface with no occluders. Their sum agrees with the original irradiance to within 0.5%. The sky is sampled through visibility rays. This adjustment is inactive in the title cave.
 
 ### Sunlight through the wreck
 
@@ -22,7 +22,22 @@ The wreck uses masked planes above the playable area to shape direct sunlight. T
 
 On the RTX 4090, a native 3840 × 2160 DLAA capture compared the dominant overhead plane with the first available stock cascade. The median distance difference along the solar ray fell from 1.44 m to 0.02 m. In the revised image 570 of 1,114 matching shadowed receivers were within 0.15 m. The two measurements can hit different surfaces where several objects overlap. A cascade records the first object from the sun, whereas a ray from a surface finds the closest blocker to the receiver. The stock depth is only read in the reference capture.
 
-Across two 64-frame camera turns, none of 153,768 matched fog column pairs fell below 40% or rose above 250% of the previous luminance. These comparisons use common visible segments with at least 80% overlap. A separate 40-second turn recorded 921 frames with volume history, aerial scattering and successful reconstruction on every frame. This was a DLAA stability test with a 24 FPS limit. The narrower shafts still look softer than the originals.
+Across two 64-frame camera turns, none of 158,345 matched fog column pairs fell below 40% or rose above 250% of the previous luminance. These comparisons use common visible segments with at least 80% overlap. The 99th percentile of the symmetric relative change was 3.35% and 3.71% for the two directions of travel. Stock measured 2.23% and 2.04%. New or disoccluded regions are outside this comparison. The narrower shafts still look softer than the originals.
+
+A separate 40-second turn at the 24 FPS capture limit recorded 960 frames. Every frame had volume history, aerial scattering and successful reconstruction. No known stock lighting program ran. Switching both lighting paths off in mode 14 left all 8,294,400 pixels in each of the two linear light targets at zero.
+
+### Hair at the wreck
+
+The strand shader and RR guide now apply transmittance once for light passing through a strand and twice for paths with one internal reflection. In a synthetic test, halving the strand transmittance left 50.3% of the transmitted signal.
+
+The table shows mean brightness in the final 8-bit image, sampled at the hair material coordinates in matched views of the same save. Poses, exposure and strand coverage can change while switching modes.
+
+| Character | Wide, stock / traced | Close, stock / traced | Front, stock / traced |
+| --- | ---: | ---: | ---: |
+| Tav | 138 / 139 | 138 / 147 | 136 / 137 |
+| Astarion | 111 / 107 | 110 / 113 | 123 / 121 |
+
+In the first Steam test, Tav’s close view averaged 227 and 55% of the hair samples exceeded 235. No sampled hair in the revised close view exceeded 235. The rear view still has less contrast than stock.
 
 ### Direct light from a partially sampled list
 
@@ -39,7 +54,7 @@ With the normal budget of four, another test moves the single active emitter thr
 
 ### Light through narrow gaps
 
-A synthetic receiver sees an upper hemisphere of constant color through black slats. Translating the receiver across eight periods exposes half of the sky on average. Each 2 × 2 tile traces a new path at a rotating pixel, called the pilot. Other pixels reconnect to a compatible path and test visibility. Ray Reconstruction is disabled in this test so the raw samples remain observable.
+A synthetic receiver sees an upper hemisphere of constant color through black slats. Translating the receiver across eight periods exposes half of the sky on average. Each tile traces a new path at a rotating pixel, called the pilot. Other pixels reconnect to a compatible path and test visibility. Ray Reconstruction is disabled in this test so the raw samples remain observable.
 
 The earlier shader sometimes multiplied the entire reservoir weight by a large correction when a newly visible path won the selection. The new shader tests the two directions of reuse before selecting a path. If the previous receiver could not have seen the fresh path, only the fresh path receives its share of the weight. A zero-light sample keeps its endpoint for the next frame. A stationary pixel can use its own sample from the previous frame after compatibility and visibility checks.
 
@@ -51,7 +66,18 @@ The earlier shader sometimes multiplied the entire reservoir weight by a large c
 
 All quantities use the mean red response of the unobstructed receiver as one unit. RMS measures how far each pixel's 12-frame average is from 0.5. It includes spatial variation. The last row trades a little more correlation between frames for lower bias in the image average. These results concern a specific visibility test. Real scenes can contain much brighter lights and reflections.
 
-Each setting ran the same four sample sequences with six warm-up frames apiece on Windows. The older shader failed the peak check. Linux matched the current shader's results to the precision shown. Pixels that borrow another pixel’s path account for most of the remaining shortfall relative to 0.5.
+Each setting ran the same four sample sequences with six warm-up frames apiece on Windows and a 2 × 2 tile. The older shader failed the peak check. Linux matched the last row to the precision shown.
+
+A pilot behind a slat may have a neighbor with an unobstructed view of the sky. A ray that hits the slat now proposes both the surface and sky along its direction. One endpoint is selected, its sampling probability is accounted for, and each receiver tests its own visibility to the sky. The volume uses the same rule.
+
+| Linux RTX 4090, tile | All pixels | Pilots | RMS deviation | Largest individual sample |
+| --- | ---: | ---: | ---: | ---: |
+| 2 × 2 | 0.506 | 0.502 | 0.277 | 2.34 |
+| 2 × 3 | 0.507 | 0.505 | 0.273 | 2.34 |
+| 3 × 2 | 0.503 | 0.501 | 0.272 | 2.32 |
+| 3 × 3 | 0.508 | 0.508 | 0.273 | 2.28 |
+
+The 3 × 3 profile previously averaged 0.445 with a peak of 4.52. In a separate test, a solid wall hid the entire sky. Changing the sky from black to bright changed the mean wall bounce from 0.2775 to 0.2779 in this profile.
 
 ## Timing
 
@@ -152,7 +178,7 @@ The 5% run also enabled sampling of the glossy transition. This changes shading 
 
 ### Glossy transition
 
-An optional sampling mode traces fewer new rays between roughness 0.24 and 0.34. At roughness 74/255 on a metal plane it traced 70.47% of the usual rays across 20 frames. The RTX 4090 and Windows RTX 3090 both measured a mean red channel of 0.0301903, compared with 0.0301912 for full sampling. The mirror test still traced a fresh path for every pixel. These averages do not establish temporal quality with RR. The option remains off by default.
+The 4K DLSS Quality profile samples the transition between fresh and reused glossy paths at roughness 0.24 to 0.34. At roughness 74/255 on a metal plane it traced 70.47% of the usual rays across 20 frames. The RTX 4090 and Windows RTX 3090 both measured a mean red channel of 0.0301903, compared with 0.0301912 for full sampling. The mirror test still traced a fresh path for every pixel. These averages do not establish temporal quality with RR. Native DLAA uses full sampling by default.
 
 ## Secondary materials
 

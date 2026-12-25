@@ -141,7 +141,27 @@ Path tracePath(Surface s,float3 l,inout uint rng) {
     }
     return p;
 }
-GI initialGI(Surface s,inout uint rng) {
+// A ray provides one direction proposal for both a finite vertex and
+// the sky behind it. A different receiver may see past the occluder.
+// Select one of these two terms, retaining the probability in its PDF.
+// Preserve useful bounces when both contribute. The environment is
+// known to be hidden from this particular receiver.
+Path skyPath(float3 direction) {
+    Path p=(Path)0;
+    p.environment=true;
+    p.endpoint=direction;
+    p.invGeometry=1;
+    p.radiance=skyRadiance(direction);
+    return p;
+}
+bool proposeSky(float finiteTarget,float skyTarget,inout float pdf,inout uint rng) {
+    if(!(skyTarget>0))return false;
+    float q=finiteTarget>0?min(0.25,skyTarget/(skyTarget+finiteTarget)):1;
+    bool selected=random01(rng)<q;
+    pdf*=selected?q:1-q;
+    return selected;
+}
+GI initialGI(Surface s,inout uint rng,bool shareSky=false) {
     GI r=(GI)0;
     r.stream.mass=1;
     float pdf;
@@ -149,6 +169,14 @@ GI initialGI(Surface s,inout uint rng) {
     if(pdf<=1e-9)return r;
     Path p=tracePath(s,l,rng);
     float t=pathTarget(s,p,l);
+    if(shareSky && !p.environment) {
+        Path sky=skyPath(l);
+        float e=pathTarget(s,sky,l);
+        if(proposeSky(t,e,pdf,rng)) {
+            p=sky;
+            t=e;
+        }
+    }
     r.path=p;
     r.stream.selectedTarget=t;
     r.stream.sum=t/pdf;

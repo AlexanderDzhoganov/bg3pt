@@ -67,11 +67,12 @@ Read `bg3pt.log` in `$XDG_STATE_HOME/bg3pt` (defaults to `~/.local/state/bg3pt`)
 
 - Look for `BG3PT initialized mode=8`, `replace lighting`, `suppression active=1` and repeated `NGX RR evaluate 0x1` messages.
 - At the target settings the RR creation line should include `2560x1440 -> 3840x2160 quality=2`. A startup SR evaluation can occur before the first scene supplies guides.
+- At 4K DLSS Quality on the supported build, `GI stride=3x3` means the faster sampling profile is active. Native DLAA uses `GI stride=2x2`. Set `BG3PT_PERFORMANCE=0` before launch to keep the denser sampling grid at Quality.
 - Unsupported builds, missing features or a failed RR setup can leave the game renderer active. Check for `unavailable`, `rejected`, `missed` or growing SR fallback counts. An image on screen alone doesn't prove the mod is active.
 
 To compare lighting, write a single integer to a file named `mode` without an extension in that directory. Use **0** for the game renderer, **6** for direct light, **7** for indirect light and **8** for combined lighting. Mode **14** isolates emission and unlit content by switching off surface, sky, cloud and fog lighting. The file persists across launches. Restore 8 before comparing performance. Exposure and temporal history need a few frames to settle.
 
-Two settings let you compare the lighting at launch. In the title cave, four additional spherical lights illuminate the set through ray-traced visibility and indirect bounces. Set `BG3PT_MENU_LIGHTS=0` to remove them. In levels with atmospheric daylight, `BG3PT_HAZE_PERCENT` controls how much of the sun's energy is scattered into the sky. It defaults to 16 and accepts 0 to 50. Lower values give stronger directional light. Occluders still block sky illumination.
+Two settings let you compare the lighting at launch. In the title cave, four additional spherical lights illuminate the set through ray-traced visibility and indirect bounces. Set `BG3PT_MENU_LIGHTS=0` to remove them. In levels with atmospheric daylight, `BG3PT_HAZE_PERCENT` controls how much of the sun's energy is scattered into the sky. It defaults to 12 and accepts 0 to 50. Lower values give stronger directional light. Occluders still block sky illumination.
 
 An optional frame limiter is available when replacement is active. Set `BG3PT_FRAME_LIMIT` to a positive integer in FPS before launch, or put a rate in a file named `limit` next to `mode`. Use 0 for uncapped rendering, the default. The file overrides the launch setting and persists until you remove it. Changes take effect after up to 32 frames outside timed runs.
 

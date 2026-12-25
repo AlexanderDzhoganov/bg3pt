@@ -965,9 +965,9 @@ struct SceneTest {
                       << " pilots=" << pilots << " rms=" << rms << " peak=" << peak << "\n";
             require(std::isfinite(fraction) && fraction >= 0, "sky visibility value");
             if (policy == 2) {
-                require(std::abs(fraction - .5) < .065 && std::abs(pilots - .5) < .05,
+                require(std::abs(fraction - .5) < .03 && std::abs(pilots - .5) < .03,
                         "sky energy after visibility correction");
-                require(peak < 9 && rms < .34, "unstable GI weights at visibility boundaries");
+                require(peak < 4 && rms < .34, "unstable GI weights at visibility boundaries");
             }
         }
         restir.pass = savedPass;
@@ -2789,7 +2789,7 @@ struct SceneTest {
         restir.hazePercent = 0;
         auto clearDay = run(0, 1, 8);
         double original[] = {skyPower(0), skyPower(1), skyPower(2)};
-        restir.hazePercent = 16;
+        restir.hazePercent = 12;
         auto hazyDay = run(0, 1, 8);
         for (u32 j = 0; j < 3; ++j) {
             double beam = std::bit_cast<float>(clearDay[4 + j]);
@@ -2798,7 +2798,7 @@ struct SceneTest {
             double loss = (beam - reduced) * world[0][1];
             std::cout << "solar balance channel=" << j << " sky gain=" << gain << " beam loss=" << loss
                       << "\n";
-            require(beam > 0 && std::abs(reduced / beam - 0.84) < 1e-5, "solar beam share");
+            require(beam > 0 && std::abs(reduced / beam - 0.88) < 1e-5, "solar beam share");
             require(gain > 0 && std::abs(gain - loss) < loss * 0.012, "hemispherical energy conservation");
         }
         require(hazyDay[0] > clearDay[0], "scattered sunlight missing from visible sky");
@@ -3370,14 +3370,18 @@ struct SceneTest {
         const Vec corners[] = {p, q, r, p, r, s, p, p, p};
         const VkTransformMatrixKHR model{{{2, 0, 3, 10}, {0, 1, 0, -7}, {-2, 0, 3, 2}}};
         require(matrices.init(4) &&
-                    positions.create(sizeof(corners), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true) &&
+                    positions.create(sizeof(corners) * RigidPool::blockSize,
+                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true) &&
                     instances.create(4 * sizeof(Instance), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true),
                 "panel buffers");
-        std::memcpy(positions.ptr, corners, sizeof(corners));
+        static_assert(RigidPool::blockIndex(RigidPool::addressLimit - RigidPool::blockSize) == 0xffffff);
+        for (u32 j = 0; j < 3; ++j)
+            std::memcpy(static_cast<Vec*>(positions.ptr) + j * 3 * RigidPool::blockSize, corners + j * 3,
+                        3 * sizeof(Vec));
         auto out = static_cast<Instance*>(instances.ptr);
         for (u32 j = 0; j < 4; ++j) {
             out[j] = {};
-            out[j].instanceCustomIndex = j % 3;
+            out[j].instanceCustomIndex = RigidPool::blockIndex((j % 3) * RigidPool::blockSize);
             out[j].mask = 8;
             if (j != 1)
                 out[j].transform = model;
@@ -3396,7 +3400,9 @@ struct SceneTest {
         for (u32 i = 0; i < 6; ++i) {
             auto& v = corners[i];
             auto& inst = out[i / 3];
-            require(inst.mask == 8 && inst.instanceCustomIndex == i / 3, "panel visibility");
+            require(inst.mask == 8 &&
+                        inst.instanceCustomIndex == RigidPool::blockIndex(i / 3 * RigidPool::blockSize),
+                    "panel visibility");
             auto linear = [&](const float* row) { return row[0] * v[0] + row[1] * v[1] + row[2] * v[2]; };
             double radius2 = 0, bent2 = 0;
             for (auto& row : model.matrix) {
@@ -5001,6 +5007,26 @@ int main() try {
         float bounce = scene.average();
         std::cout << "GI finite bounce=" << bounce << "\n";
         require(bounce > 0.08f && bounce < 1.6f, "indirect bounce");
+        // A sunlit secondary wall fills the view from the receiver. Its
+        // light competes with a sky proposal, but that sky is occluded.
+        // Rejecting the sky must preserve the wall's mean contribution.
+        scene.restir.multiBounce = false;
+        auto wall = [&](float sky) {
+            scene.world[10] = {sky, sky, sky, 1};
+            scene.render(7, 6);
+            double mean = 0;
+            for (int j = 0; j < 24; ++j) {
+                scene.render(7, 1, false);
+                mean += scene.average() / 24;
+            }
+            return mean;
+        };
+        auto blackSky = wall(0), brightSky = wall(2);
+        std::cout << "wall bounce with black and occluded sky=" << blackSky << "/" << brightSky << "\n";
+        require(blackSky > .08 && std::abs(blackSky - brightSky) < .06 * blackSky,
+                "occluded sky changed the finite bounce");
+        scene.world[10] = {};
+        scene.restir.multiBounce = true;
         scene.world[1] = {0, 0, 0, 0};
         scene.render(7, 1, false);
         require(scene.average() == 0, "sun removal left indirect energy");

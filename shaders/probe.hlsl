@@ -85,7 +85,7 @@ void main(uint2 t:SV_DispatchThreadID) {
         CHECK_CUTOUT(q,shadow,params.size)
         if(q.CommittedStatus()==COMMITTED_TRIANGLE_HIT){
             uint index=q.CommittedInstanceIndex();
-            uint base=q.CommittedInstanceID()+q.CommittedGeometryIndex()*params.alphaBase;
+            uint base=triangleBase(q.CommittedInstanceID())+q.CommittedGeometryIndex()*params.alphaBase;
             uint primitive=q.CommittedPrimitiveIndex();
             // Map the auxiliary feedback instances into their parent stream.
             if(index==1 && (params.flags&64)){

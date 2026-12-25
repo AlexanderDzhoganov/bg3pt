@@ -59,6 +59,14 @@ struct MeshBatch {
     u32 missingMatrices{}, missingAlpha{}, windTris{};
 };
 struct RigidPool {
+    // Match instance_offset.hlsli. Auxiliary camera streams have exact,
+    // unaligned triangle offsets. Static meshes start on a 64-triangle
+    // boundary, so their tagged 24-bit IDs can address 64M triangles.
+    static constexpr u32 smallBudget = 7 * 1024 * 1024;
+    static constexpr u32 blockTag = 0xf00000;
+    static constexpr u32 blockSize = 64;
+    static constexpr u32 addressLimit = (0x1000000 - blockTag) * blockSize;
+    static constexpr u32 blockIndex(u32 offset) { return blockTag + offset / blockSize; }
     Device& d;
     GpuBuffer storage{d};
     Kernel gather{d}, terrain{d};

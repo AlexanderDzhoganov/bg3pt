@@ -317,11 +317,13 @@ bool Geometry::init(u32 capacity) {
                      : u32(std::clamp(envInt("BG3PT_MAX_CUTOUTS", 2 * 1024 * 1024), 0, 16000000));
     maxCutouts = envInt("BG3PT_CUTOUTS", 1) ? std::min(space / batch, groups(masked, batch)) * batch : 0;
     u32 start = maxTriangles + maxCutouts;
-    u32 budget = std::min(space - maxCutouts, start > 0xffffff ? 0u : 0x1000000u - start);
-    // The highest-detail outdoor views can request over ten million
-    // static triangles across the view and all shadow cascades. Allow
-    // that working set on large discrete GPUs. Preserve the 24-bit
-    // instance offset limit and smaller cards' memory budget.
+    static_assert(batch % RigidPool::blockSize == 0);
+    if (start > RigidPool::addressLimit)
+        return false;
+    u32 budget = std::min(space - maxCutouts, RigidPool::addressLimit - start);
+    // One turn through the wreck requests over 15 million static
+    // triangles across the view and all shadow cascades. Leave room
+    // for the camera reserve, padding and changes of level of detail.
     bool large = false;
     if (d.gameBuild && d.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
         for (u32 j = 0; j < d.memProps.memoryHeapCount; ++j) {
@@ -329,13 +331,13 @@ bool Geometry::init(u32 capacity) {
             if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && heap.size >= (20ull << 30))
                 large = true;
         }
-    int rigid = capacity < 65536 ? 8192 : (large ? 12 : 7) * 1024 * 1024;
-    u32 count =
-        std::min(budget, u32(std::clamp(envInt("BG3PT_RIGID_TRIANGLES", rigid), 0, 16000000))) / 256 * 256;
+    int rigid = capacity < 65536 ? 8192 : (large ? 20 * 1024 * 1024 : RigidPool::smallBudget);
+    u32 requested = u32(std::clamp(envInt("BG3PT_RIGID_TRIANGLES", rigid), 0, 32 * 1024 * 1024));
+    u32 count = std::min(budget, requested) / 256 * 256;
     u32 limit = count ? (capacity < 65536 ? 32u : 16384u) : 1u;
-    // Each TLAS custom index is a 24-bit triangle offset. Leave room for
-    // a separate nonopaque stream without reducing the rigid mesh budget.
-    if (ordered && start <= 0x1000000 && envInt("BG3PT_PARTICLE_BLAS", 1))
+    // A very large custom feedback stream can reach the range reserved
+    // for static blocks. Keep particles in the primary BLAS in that case.
+    if (ordered && start <= RigidPool::blockTag && envInt("BG3PT_PARTICLE_BLAS", 1))
         maxTransient = std::min(maxCutouts, 256u * 1024);
     layout.changeLimit =
         capacity < 65536 ? 250 : std::clamp(envInt("BG3PT_REFIT_PERMILLE", large ? 125 : -1), -1, 250);
@@ -352,7 +354,7 @@ bool Geometry::init(u32 capacity) {
         !monitor.init(start) ||
         !coverageUV.create("coverage_uv", {SSBO, SSBO, SSBO}, sizeof(TextureBatch::Coordinates::Layout)) ||
         !unpack.create("unpack", {SSBO, UBO, UBO, SSBO, SSBO, SSBO, SSBO}, 40) ||
-        !stream.create(VkDeviceSize(start + count) * triangleStride,
+        !stream.create(VkDeviceSize(start + pool.limit) * triangleStride,
                        asInput | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                            (capacity < 65536 ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0) |
                            VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT |

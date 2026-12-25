@@ -61,6 +61,13 @@ void main(uint3 id:SV_DispatchThreadID) {
     s.p=ray*distanceAt(z);
     GI proposal=(GI)0;
     proposal.path=tracePath(s,l,seed);
+    if(!proposal.path.environment && (params.flags&512u)) {
+        // Both endpoints share the same direction and phase at this
+        // probe. Visibility is tested after reconnecting in volume.hlsl.
+        Path sky=skyPath(l);
+        if(proposeSky(luminance(proposal.path.radiance),luminance(sky.radiance),pdf,seed))
+            proposal.path=sky;
+    }
     proposal.stream.mass=1;
     proposal.stream.selectedTarget=1;
     proposal.stream.sum=1/pdf;

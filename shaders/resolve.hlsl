@@ -86,8 +86,10 @@ Lobes sharedLighting(Surface s,uint2 pixel,out float distance,out bool support,i
         return result;
     }
     if(s.kind!=4 && s.kind!=5 && dot(s.n,c.direction)<=0)return result;
-    // A corrected reservoir already tested the current pilot's connection.
-    if((!own||(p.age>0 && (params.flags&512)==0))&&!visibleConnection(s,p,c))return result;
+    // Only the finite connection of a corrected reservoir was already
+    // tested at its pilot. The sky can be hidden even at a fresh pilot.
+    bool corrected=(params.flags&512)!=0;
+    if((!own || (corrected?p.environment:p.age>0)) && !visibleConnection(s,p,c))return result;
     float specCos=dot(reflect(-s.v,s.n),c.direction);
     if(!p.environment && specCos>0.85)distance=c.distance;
     return weighted(bsdf(s,c.direction),p.radiance*(W*c.jacobian));

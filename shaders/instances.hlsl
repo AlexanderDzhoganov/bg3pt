@@ -1,6 +1,7 @@
 // Fill native VkAccelerationStructureInstanceKHR rows directly on the GPU.
 // Camera markers claim their transform first. Duplicate cascades and invalid
 // transforms use an identity transform with a zero visibility mask.
+#include "instance_offset.hlsli"
 struct Job {uint4 index;float4 bias;};
 struct Params {uint first,count,mask,reserved;};
 [[vk::push_constant]] ConstantBuffer<Params> params;
@@ -21,7 +22,7 @@ float3 shift(float3 p,float4 a,float4 b,float4 c){
     return q*sqrt(dot(r,r)/max(dot(q,q),1e-14))-r;
 }
 void bend(uint dst,inout float4 a,inout float4 b,inout float4 c){
-    uint base=(instances.Load(dst+48)&0xffffffu)*3;
+    uint base=triangleBase(instances.Load(dst+48)&0xffffffu)*3;
     float3 p=vertices[base].xyz,s=vertices[base+1].xyz,t=vertices[base+2].xyz;
     float3 u=s-p,v=t-p,n=cross(u,v);
     float det=dot(n,n);

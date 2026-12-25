@@ -728,6 +728,8 @@ RigidPool::~RigidPool() {
             d.vk.DestroyAccelerationStructureKHR(d.handle, slot->blas, nullptr);
 }
 bool RigidPool::init(u32 start, u32 count, u32 instanceCount) {
+    if (start % blockSize || start > addressLimit || count > addressLimit - start)
+        return false;
     first = start;
     maxInstances = instanceCount;
     if (!count)
@@ -737,10 +739,17 @@ bool RigidPool::init(u32 start, u32 count, u32 instanceCount) {
         log("device instance snapshots unavailable");
     }
     if (!gather.create("gather", {SSBO, SSBO, SSBO, SSBO, SSBO}, 64) ||
-        (useTerrain && !terrain.create("terrain", {SSBO, SSBO, SSBO, ReadImage, ReadImage}, 64)) ||
-        !storage.create(u64(count) * 88,
-                        deviceAddress | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR))
+        (useTerrain && !terrain.create("terrain", {SSBO, SSBO, SSBO, ReadImage, ReadImage}, 64)))
         return false;
+    // The heap size is an upper bound. Even a large card can be shared.
+    // Retry an unavailable arena at the smaller card budget.
+    constexpr auto usage = deviceAddress | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
+    if (!storage.create(u64(count) * 88, usage)) {
+        if (count <= smallBudget || !storage.create(u64(smallBudget) * 88, usage))
+            return false;
+        log("reducing rigid mesh budget after allocation failure");
+        count = smallBudget;
+    }
     limit = count;
     log("rigid mesh pool triangles=%u instances=%u BLAS arena=%llu MiB", limit, maxInstances,
         id(storage.size >> 20));
@@ -760,7 +769,7 @@ RigidPool::Slot* RigidPool::acquire(Geometry& g, const Shape& s, u64 frame, bool
     // The gather range starts at offset * 48. A 64-triangle block keeps
     // this aligned even on devices with 256 byte storage buffer alignment.
     // Avoid wasting a 256-triangle slot on each small prop or foliage card.
-    const u32 count = u32(roundUp(s.count, 64));
+    const u32 count = u32(roundUp(s.count, blockSize));
     Slot* reuse = nullptr;
     auto select = [&](bool pressure) {
         // Rebuild in the same BLAS object. No GPU handle is destroyed while
@@ -827,7 +836,10 @@ RigidPool::Slot* RigidPool::acquire(Geometry& g, const Shape& s, u64 frame, bool
     u32 available = caster ? limit * 7 / 8 : limit;
     bool canGrow = cursor <= available && count <= available - cursor;
     bool pressure = !canGrow || tail > storage.size * 7 / 8;
-    if (pressure || cursor >= limit / 4)
+    // On larger heaps, keep mesh pages seen earlier in the orbit. A
+    // visible horizon can change in a few frames and return a second
+    // later. Once the reserve is reached the normal LRU still applies.
+    if (pressure || (limit < 16 * 1024 * 1024 && cursor >= limit / 4))
         select(pressure);
     if (!reuse && canGrow) {
         // A size query only covers matching geometry flags. Query both
@@ -1283,7 +1295,7 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, u32 opaqueB
             bent += item.panelBend;
             entry.mask = panel ? 8 : caster ? 4 : 2;
             entry.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-            entry.instanceCustomIndex = slot->offset;
+            entry.instanceCustomIndex = blockIndex(slot->offset);
             if (shape.terrain)
                 ++(caster ? terrainHidden : terrainVisible);
             entry.accelerationStructureReference = slot->address;

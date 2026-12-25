@@ -414,7 +414,7 @@ Restir::~Restir() {
         d.vk.DestroySampler(d.handle, linearClamp, nullptr);
 }
 bool Restir::create(u32 w, u32 h, bool performance) {
-    strideX = std::clamp(envInt("BG3PT_GI_STRIDE_X", 2), 1, 3);
+    strideX = std::clamp(envInt("BG3PT_GI_STRIDE_X", performance ? 3 : 2), 1, 3);
     strideY = std::clamp(envInt("BG3PT_GI_STRIDE_Y", performance ? 3 : 2), 1, 3);
     sampleGlossy = envInt("BG3PT_SAMPLE_GLOSSY", performance) != 0;
     glossyRoulette = envInt("BG3PT_GLOSSY_ROULETTE", performance) != 0;
@@ -823,7 +823,7 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
     // A fog path often meets a surface that receives no direct light.
     // Continue it to the sky or another emitter with the same survival
     // policy as surface GI. Never import screen-space emission into fog.
-    weatherFlags = (p.flags & (4u | 8u | 16u)) | rig;
+    weatherFlags = (p.flags & (4u | 8u | 16u | 512u)) | rig;
     previous = camera;
     lastMode = p.mode;
     if (c.trace || p.frame % 600 == 0)

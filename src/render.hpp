@@ -172,11 +172,11 @@ struct Restir {
     u32 menuLights = envInt("BG3PT_MENU_LIGHTS", 1) ? (7u | (8u << 5) | (9u << 10) | (8u << 15)) : 0;
     // Independent controls for isolating the two atmospheric contributions in a trace.
     bool volumeLighting = true, aerialLighting = true;
-    bool interleave = envInt("BG3PT_VOLUME_INTERLEAVE", 0) != 0;
-    bool split = envInt("BG3PT_VOLUME_SPLIT", 0) != 0;
+    bool interleave = envInt("BG3PT_VOLUME_INTERLEAVE", 1) != 0;
+    bool split = envInt("BG3PT_VOLUME_SPLIT", 1) != 0;
     int volumeMode = 8;
     bool multipleSky = envInt("BG3PT_MULTI_SKY", 1) != 0;
-    int hazePercent = std::clamp(envInt("BG3PT_HAZE_PERCENT", 16), 0, 50);
+    int hazePercent = std::clamp(envInt("BG3PT_HAZE_PERCENT", 12), 0, 50);
     bool multiBounce = envInt("BG3PT_SECOND_BOUNCE", 1);
     bool roulette = envInt("BG3PT_ROULETTE", 1) != 0;
     bool edgeReuse = envInt("BG3PT_EDGE_REUSE", 1) != 0;

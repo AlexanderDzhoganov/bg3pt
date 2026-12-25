@@ -23,6 +23,9 @@ bool supported(uint id,PackedGI history,Path path){
     other.kind=(history.b.w>>16)&7;
     Connection c=connect(other,path);
     if(dot(other.n,c.direction)<=0 && backProbability(other)==0)return false;
+    // Both proposals can sample the sky regardless of local occlusion.
+    // Visibility belongs to the final receiver, after selection.
+    if(path.environment)return true;
     if(!path.environment && (c.distance<footprint(other)*5 || c.jacobian<0.18 || c.jacobian>5.5))return false;
     // The current acceleration structure is the only one held live.
     return visibleConnection(other,path,c);
@@ -54,7 +57,7 @@ void reuseGI(inout GI combined,inout float freshMass,GI fresh,Surface s,int2 p,
         // could not have sampled the path. Do not amplify the *other*
         // candidates in the reservoir when a fresh path wins.
         if(fresh.stream.sum>0 && !supported(id,history,fresh.path))freshMass+=mass;
-        if(weight>0 && !visibleConnection(s,old,c))weight=0;
+        if(weight>0 && !old.environment && !visibleConnection(s,old,c))weight=0;
     }
     if(choose(combined.stream,t,weight,mass,rng)){
         old.invGeometry=c.invGeometry;
@@ -74,7 +77,7 @@ void main(uint2 tile:SV_DispatchThreadID) {
         return;
     }
     uint rng=hash32(id^hash32(params.frame+331u));
-    GI r=initialGI(s,rng);
+    GI r=initialGI(s,rng,params.candidates>=2);
     uint domain=sourceDomain(pixel,s);
     if(params.history!=0 && s.rough>0.15){
         int2 p=previousPixel(pixel);
