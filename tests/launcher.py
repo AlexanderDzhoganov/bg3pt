@@ -1,6 +1,7 @@
 """Exercise the process-scoped Linux launcher without a game or GPU."""
 import ctypes
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -81,6 +82,34 @@ set -eu
     subprocess.run([launcher, *prefix, *plain], env=actual, check=True)
 
 
+def check_shader_files(scratch, launcher, build, game):
+    """Both launchers must catch an incomplete package before starting BG3."""
+    targets = (launcher.parents[1] / "cmake/Shaders.cmake").read_text()
+    names = re.findall(r"^bg3pt_shader\((\w+)\)$", targets, re.MULTILINE)
+    if "continuation" not in names:
+        raise RuntimeError("Missing GI continuation shader in the build")
+    win = launcher.with_name("run-windows.ps1").read_text()
+    win_list = re.search(r"\$shaders\s*=\s*@\(([^)]*)\)", win)
+    if not win_list or sorted(re.findall(r"'(\w+)'", win_list[1])) != sorted(names):
+        raise RuntimeError("Windows shader checks and the build list disagree")
+    dest = scratch / "incomplete"
+    shaders = dest / "shaders"
+    shaders.mkdir(parents=True)
+    for name in ("bg3pt.json", "bg3pt.so"):
+        (dest / name).symlink_to(build / name)
+    for name in names:
+        (shaders / f"{name}.spv").symlink_to(build / "shaders" / f"{name}.spv")
+    env = dict(os.environ, BG3PT_BIN=str(dest), BG3PT_DATA=str(scratch / "check"))
+    env.pop("BG3PT_NGX_DIR", None)
+    for name in names:
+        missing = shaders / f"{name}.spv"
+        missing.unlink()
+        result = subprocess.run([launcher, "--check", game], env=env, capture_output=True)
+        if result.returncode == 0 or os.fsencode(missing) not in result.stderr:
+            raise RuntimeError(f"Missing shader was not diagnosed: {name}")
+        missing.symlink_to(build / "shaders" / missing.name)
+
+
 def run(build):
     launcher = Path(__file__).resolve().parents[1] / "tools/run-linux"
     with tempfile.TemporaryDirectory(dir=build) as temp:
@@ -88,6 +117,7 @@ def run(build):
         executable = scratch / "Game with spaces/bin/bg3"
         executable.parent.mkdir(parents=True)
         executable.symlink_to(sys.executable)
+        check_shader_files(scratch, launcher, build, executable)
         for name in ["default", "Mods & shaders", "Тест: BG3PT $ORIGIN"]:
             dest = scratch / name
             dest.mkdir()
