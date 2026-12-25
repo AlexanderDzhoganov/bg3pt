@@ -4,6 +4,7 @@ vkAllocateCommandBuffers
 vkBeginCommandBuffer
 vkCmdClearColorImage
 vkCmdCopyBuffer
+vkCmdCopyBufferToImage
 vkCmdCopyImageToBuffer
 vkCmdUpdateBuffer
 vkCreateCommandPool

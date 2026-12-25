@@ -97,6 +97,7 @@ if(BUILD_TESTING)
   add_dependencies(test_material shaders)
   if(MINGW)
     find_program(DLLTOOL x86_64-w64-mingw32-dlltool REQUIRED)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tests/vulkan.def)
     set(IMPLIB "${CMAKE_BINARY_DIR}/libvulkan.a")
     execute_process(COMMAND "${DLLTOOL}" -d "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan.def" -l "${IMPLIB}"
       COMMAND_ERROR_IS_FATAL ANY)
