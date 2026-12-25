@@ -204,6 +204,13 @@ TextureCache::~TextureCache() {
         d.vk.DestroySampler(d.handle, clamp, nullptr);
 }
 namespace {
+// A mapped upload ring may live in write-combined memory. Read contiguous
+// controls in bulk and keep the existing byte-for-byte key on the CPU.
+template <size_t N> u64 mappedKey(const std::byte* ptr) {
+    std::array<std::byte, N> data;
+    std::memcpy(data.data(), ptr, N);
+    return hashBytes(data.data(), N);
+}
 // The depth and colour passes are recorded by independent workers. Cache
 // only the immutable coverage inputs shared by emitters on this mesh.
 // Never key those by the transient instance count or camera-relative origin.
@@ -215,7 +222,7 @@ u64 sheetKey(Device& d, Command& c, u64 mesh) {
         return 0;
     // The non-animated mask has its own UV controls, absent from the
     // colour pass. Distinguish it from the timed atlas variant.
-    auto variant = c.raster.dissolve ? 0xf6725aa3a0b83aa3ull : hashBytes(cell, 16);
+    auto variant = c.raster.dissolve ? 0xf6725aa3a0b83aa3ull : mappedKey<16>(cell);
     return mesh ^ variant ^ (vb->serial * 0x94d049bb133111ebull) ^ (ib ? ib->serial * 1099511628211ull : 0);
 }
 u64 sampledImage(Device& d, VkDescriptorImageInfo info) {
@@ -412,11 +419,13 @@ static AlphaKeys alphaKeys(const Device& d, const Command& c, u64 mesh, u32 copi
         } else
             camera = nullptr;
         for (u32 j = 0; j < copies; ++j) {
-            auto ptr = p + u64(j) * l.matrixStride;
-            key = (key ^ hashBytes(ptr, 48)) * 1099511628211ull;
+            // This mapping can be write-combined. Copy the three rows
+            // once before hashing bytes or adjusting the translation.
+            VkTransformMatrixKHR pose;
+            static_assert(sizeof(pose) == 48);
+            std::memcpy(&pose, p + u64(j) * l.matrixStride, sizeof(pose));
+            key = (key ^ hashBytes(&pose, sizeof(pose))) * 1099511628211ull;
             if (camera) {
-                VkTransformMatrixKHR pose;
-                std::memcpy(&pose, ptr, sizeof(pose));
                 for (u32 i = 0; i < 3; ++i) {
                     auto& t = pose.matrix[i][3];
                     t = std::round((t + origin[i]) * 128.f);
@@ -1049,7 +1058,7 @@ u32 TextureCache::albedoTile(Command& c, const Shader& shader) {
         }
         uniform.buffer.range = bytes;
         job.material = uniform.buffer;
-        key = hashBytes(params, bytes) ^ shader.hash;
+        key = mappedKey<bytes>(params) ^ shader.hash;
         VkDescriptorImageInfo valid{};
         for (u32 j = 2; j <= 17; ++j) {
             if (!(active & (1u << j)))

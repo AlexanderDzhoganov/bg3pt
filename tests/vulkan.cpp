@@ -2099,6 +2099,15 @@ struct SceneTest {
         geo.textures.matchAlpha(c, 1, 2);
         require(r.alphaInput && r.alphaInput->images[0].imageView == mask.view,
                 "relocated instance material");
+        // Preserve the last row, including its translation, and ignore
+        // padding after this matrix in the mapped ring.
+        values[36] = 4;
+        geo.textures.matchAlpha(c, 1, 2);
+        require(r.alphaInput && r.alphaInput->images[0].imageView == mask.view, "matrix tail padding");
+        values[35] = 1;
+        geo.textures.matchAlpha(c, 1, 2);
+        require(!r.alphaInput, "last transform row missing from coverage key");
+        values[35] = 0;
         values[24] = 3;
         geo.textures.matchAlpha(c, 1, 2);
         require(!r.alphaInput, "unmatched placement selected a different alpha texture");
