@@ -7,7 +7,7 @@
 #include <fstream>
 
 namespace pt {
-bool Inputs::resolve(Device& d, const BoundSets& bound) {
+bool Inputs::resolve(Device& d, const BoundSets& bound, const BoundSets* next) {
     std::shared_lock lock(d.mutex);
     auto at = [&](u32 binding) { return bound.read(d, 1, binding); };
     lighting = bound.read(d, 0, 1);
@@ -23,6 +23,20 @@ bool Inputs::resolve(Device& d, const BoundSets& bound) {
     base = at(2);
     material = at(3);
     fiber = at(4);
+    if (next) {
+        // Variant 1 supplies an explicit strand view. It must light exactly
+        // the same inputs into the same targets as the deferred variant 0.
+        for (u32 slot : {1u, 2u, 3u, 5u, 10u, 11u}) {
+            auto a = at(slot), b = next->read(d, 1, slot);
+            if (a.image.imageView != b.image.imageView || a.image.imageLayout != b.image.imageLayout)
+                return false;
+        }
+        fiber = next->read(d, 1, 4);
+        if (!fiber.image.imageView || fiber.image.imageLayout != material.image.imageLayout ||
+            fiber.image.imageView == base.image.imageView ||
+            fiber.image.imageView == material.image.imageView)
+            return false;
+    }
     // The first indirect dispatch (offset zero) omits set 1 binding 4.
     // Later variants bind the fourth colour attachment of the same G-buffer
     // there. The replacement runs once, before any of those variants. Match
@@ -31,6 +45,11 @@ bool Inputs::resolve(Device& d, const BoundSets& bound) {
         material.image.imageView && material.image.imageLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
         normal.image.imageLayout == material.image.imageLayout &&
         base.image.imageLayout == material.image.imageLayout) {
+        // The game caches framebuffers across changes to the fourth target.
+        // Prefer a G-buffer recorded this frame. Two *active* candidates are
+        // still ambiguous, as are two cached candidates without a current one.
+        const u64 stamp = d.frame.load() + 1;
+        bool current = false, ambiguous = false;
         for (auto& [_, fb] : d.framebuffers) {
             const auto& g = fb.gbuffer;
             if (g[0] != normal.image.imageView || g[1] != base.image.imageView ||
@@ -40,10 +59,21 @@ bool Inputs::resolve(Device& d, const BoundSets& bound) {
             auto target = view ? lookup(d.images, view->image) : nullptr;
             if (!target || target->serial != fb.fiberSerial || !(target->usage & VK_IMAGE_USAGE_SAMPLED_BIT))
                 continue;
-            if (fiber.image.imageView && fiber.image.imageView != g[3])
-                return false;
+            const bool active = fb.recordedFrame.load(std::memory_order_relaxed) == stamp;
+            if (current && !active)
+                continue;
+            if (active && !current) {
+                current = true;
+                ambiguous = false;
+            } else if (fiber.image.imageView && fiber.image.imageView != g[3]) {
+                ambiguous = true;
+            }
             fiber.type = ReadImage;
             fiber.image = {VK_NULL_HANDLE, g[3], material.image.imageLayout};
+        }
+        if (ambiguous) {
+            ambiguousFiber = true;
+            return false;
         }
     }
     depth = at(5);
@@ -216,6 +246,7 @@ void Renderer::beginPass(Command& c) {
         }
         if (!rp->gbuffer() || !matches(r.width, r.height))
             return;
+        fb->recordedFrame.store(d.frame.load() + 1, std::memory_order_relaxed);
     }
     r.visibleMasks = coverage.read(d.frame.load());
     {
@@ -287,6 +318,9 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
                          p->fragment() == 0xd2a89c0b3eadad6eull;
         auto pair = [&](Hash vs, Hash fs) { return p && p->vertex() == vs && p->fragment() == fs; };
         c.raster.stone = pair(0x8f0668e2f8ef19d1ull, 0x7073be65810658aeull)   ? 3
+                         : pair(0x13adfb47500e8b05ull, 0x5d89234c5cc2890full) ? 4
+                         : pair(0x8f0668e2f8ef19d1ull, 0xd1bb5aeaf5529ee1ull) ? 5
+                         : pair(0x13adfb47500e8b05ull, 0x6880f5b156f7bb61ull) ? 6
                          : pair(0x488f76b04f9c272aull, 0x2e8f39e446dc6f34ull) ? 1
                          : pair(0xb614eb2334cf553aull, 0x03e4a5a417d5d429ull) ? 2
                                                                               : 0;
@@ -302,7 +336,8 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
         using Source = Command::AlphaSource;
         c.raster.alphaSource = Source::None;
         if (pair(0x99ec1fc85d14e593ull, 0x1308712ce8f72b67ull) ||
-            pair(0xd243be1870c9851dull, 0x70970bd37fe57de3ull))
+            pair(0xd243be1870c9851dull, 0x70970bd37fe57de3ull) ||
+            pair(0x72cdf3494e529e56ull, 0xe9901924adae00d0ull))
             c.raster.alphaSource = Source::Albedo;
         else if (pair(0x2285e12bbe434fd2ull, 0x66af33c30a5e2f14ull) ||
                  pair(0x7ae3c74d121a9aadull, 0x2b802cc9790e77a0ull))
@@ -329,7 +364,7 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
             c.raster.alphaSource = Source::Cutout20;
         else if (p)
             c.raster.alphaSource = Command::coverageMaterial(p->vertex(), p->fragment());
-        c.raster.alphaTest = c.raster.stone == 3 || c.raster.panel || c.raster.foliage ||
+        c.raster.alphaTest = c.raster.stone >= 3 || c.raster.panel || c.raster.foliage ||
                              c.raster.alphaSource != Source::None || (p && p->fs && p->fs->cutout);
         c.raster.dissolve = pair(0x731bd3beb2db55a8ull, 0xdf48afcce01db487ull) ||
                             pair(0xeff2f50caedd3dedull, 0xed43980530894600ull);
@@ -488,7 +523,26 @@ bool Renderer::replacesFill(VkBuffer buffer) const {
     auto b = lookup(d.buffers, buffer);
     return b && b->size == 4 && b->serial && b->serial == assignmentCounter.load();
 }
-bool Renderer::dispatch(Command& c, bool indirect, VkDeviceSize offset) {
+void Command::flushCluster(Device& d) {
+    if (!deferred)
+        return;
+    // Unrecognized sequence or rejected replacement. Replay the postponed
+    // stock dispatch with its own dynamic offsets, then restore the caller.
+    std::swap(compute, deferred->pipeline);
+    std::swap(csSets, deferred->sets);
+    restoreCompute(d, *this);
+    d.vk.CmdDispatchIndirect(handle, deferred->arguments, 0);
+    ++stats.stock;
+    std::swap(compute, deferred->pipeline);
+    std::swap(csSets, deferred->sets);
+    restoreCompute(d, *this);
+    deferred.reset();
+}
+
+bool Renderer::dispatch(Command& c, bool indirect, VkDeviceSize offset, VkBuffer arguments) {
+    if (c.deferred &&
+        (!indirect || offset != 12 || c.program != Program::Cluster || c.deferred->arguments != arguments))
+        c.flushCluster(d);
     if (failed.load())
         return false;
     if (enabled.load() && c.program == Program::ClusterAssignment && !indirect) {
@@ -546,12 +600,19 @@ bool Renderer::dispatch(Command& c, bool indirect, VkDeviceSize offset) {
     }
     if (!indirect || c.program != Program::Cluster)
         return false;
-    if (offset == 0) {
+    if (offset == 0 || c.deferred) {
         c.replaced = false;
         if (!mode.load() || (!raw && !geo.ready.load()))
             return false;
         Inputs v{};
-        bool complete = v.resolve(d, c.csSets);
+        bool complete = c.deferred ? v.resolve(d, c.deferred->sets, &c.csSets) : v.resolve(d, c.csSets);
+        if (!complete && v.ambiguousFiber && arguments && c.compute && !c.deferred && !raw) {
+            // The cluster worker can get here before the G-buffer worker
+            // even begins its pass. Use the very next dispatch's binding,
+            // without a CPU wait or guessing from last frame's camera.
+            c.deferred = std::make_unique<Command::Cluster>(Command::Cluster{c.compute, arguments, c.csSets});
+            return true;
+        }
         if (raw && complete && !matches(v.width, v.height)) {
             log("diagnostic input %ux%u without reconstruction", v.width, v.height);
             resolution(v.width, v.height, false);
@@ -560,8 +621,15 @@ bool Renderer::dispatch(Command& c, bool indirect, VkDeviceSize offset) {
         if (!geo.ready.load())
             return false;
         if (!complete || !matches(v.width, v.height)) {
-            if (c.trace || d.frame.load() % 240 == 0)
-                log("unsupported input signature %ux%u", v.width, v.height);
+            if (shouldReportInputs(c) || d.frame.load() % 240 == 0)
+                log("unsupported input signature %ux%u frame=%llu complete=%u images=%d%d%d%d%d%d%d "
+                    "uniforms=%llu/%llu/%llu/%llu buffers=%d/%d/%d/%d/%d",
+                    v.width, v.height, id(d.frame.load()), u32(complete), !!v.normal.image.imageView,
+                    !!v.base.image.imageView, !!v.material.image.imageView, !!v.fiber.image.imageView,
+                    !!v.depth.image.imageView, !!v.diffuse.image.imageView, !!v.specular.image.imageView,
+                    id(v.lighting.buffer.range), id(v.camera.buffer.range), id(v.viewport.buffer.range),
+                    id(v.params.buffer.range), int(v.scale.type), int(v.clusters.type), int(v.indices.type),
+                    int(v.lights.type), int(v.projectors.type));
             return false;
         }
         if (!recordGuides(c, v))
@@ -571,6 +639,13 @@ bool Renderer::dispatch(Command& c, bool indirect, VkDeviceSize offset) {
         else {
             diffuseSerial.store(v.diffuseSerial);
             specularSerial.store(v.specularSerial);
+        }
+        if (c.deferred) {
+            c.deferred.reset();
+            ++drops;
+            ++c.stats.skips;
+            if (c.trace || shouldReportInputs(c))
+                log("resolved competing strand views from cluster 1 frame=%llu", id(d.frame.load()));
         }
         c.replaced = true;
         c.stats.mode = mode.load();

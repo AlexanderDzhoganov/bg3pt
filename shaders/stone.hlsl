@@ -29,13 +29,17 @@ float maskWeight(float a,float exponent) {
 
 [numthreads(8,8,1)]
 void main(uint2 t:SV_DispatchThreadID) {
-    if(p.kind==3){
-        uint patch=(t.x>>7)+((t.y>>7)<<1);
-        float2 coord=((t&127u)+0.5)/128.0;
+    if(p.kind>=3){
+        // Fit two through five independent maps into one 256x256 page.
+        uint2 size=uint2(p.kind==5?85:128,p.kind==6?256:128);
+        uint patch=t.x/size.x+(t.y/size.y)*(p.kind==5?3:2);
+        float2 coord=((t%size)+0.5)/size;
         float4 texel=0;
         if(patch==0)texel=bed.SampleLevel(wrapLinear,coord*p.primary,0);
         else if(patch==1)texel=vein.SampleLevel(wrapLinear,coord*p.secondary,0);
         else if(patch==2)texel=deposit.SampleLevel(wrapLinear,coord*p.detail,0);
+        else if(patch==3)texel=weights.SampleLevel(wrapLinear,coord*p.blendBias,0);
+        else if(patch==4)texel=noise.SampleLevel(wrapLinear,coord*p.blendPower,0);
         uint4 rgba=uint4(saturate(texel)*255+0.5);
         cache[t.y*p.width+t.x]=rgba.r|(rgba.g<<8)|(rgba.b<<16)|(rgba.a<<24);
         return;

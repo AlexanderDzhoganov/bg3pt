@@ -304,6 +304,21 @@ void checkMeshEviction() {
 void checkMaterialReuse() {
     Device device{};
     RigidPool pool{device};
+    {
+        TextureCache atlas{device};
+        atlas.slots.resize(TextureCache::limit + 1);
+        bool smallMask = false;
+        for (u32 k = 1; k <= TextureCache::large; ++k) {
+            auto slot = atlas.acquire(k, true, 100);
+            require(slot > TextureCache::reserved && atlas.acquire(k, true, 101) == slot,
+                    "ordinary opacity lost under pressure");
+            smallMask |= TextureCache::width(slot) == 128;
+        }
+        auto layers = atlas.acquire(5000, true, 101, true);
+        require(smallMask && layers > TextureCache::reserved && layers <= TextureCache::large,
+                "packed opacity displaced into a small slot");
+        require(atlas.ids.size() == TextureCache::large + 1, "active alpha tile evicted");
+    }
     TextureCache cache{device};
     cache.slots.resize(27);
     cache.slots[22] = {813, 100, 100, true};
@@ -839,6 +854,31 @@ struct SceneTest {
         alt.gbuffer[3] = primaryMaterial->view;
         alt.fiberSerial = d.images[primaryMaterial->image].serial;
         require(!resolve(), "ambiguous strand attachment accepted");
+        fb.recordedFrame.store(d.frame.load() + 1);
+        require(resolve(), "cached framebuffer hid the current strand attachment");
+        alt.recordedFrame.store(d.frame.load() + 1);
+        require(!resolve(), "conflicting current strand attachments accepted");
+        auto setNext = reinterpret_cast<VkDescriptorSet>(uintptr_t(155));
+        BoundSets next = sets;
+        next.slots[1].handle = setNext;
+        auto& nextBindings = d.sets[setNext].bindings;
+        nextBindings = b;
+        nextBindings[4] = v.fiber;
+        nextBindings[4].image.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        auto resolveNext = [&] {
+            Inputs input{};
+            return input.resolve(d, sets, &next) && input.fiber.image.imageView == primaryFiber->view;
+        };
+        require(resolveNext(), "next cluster did not disambiguate strand views");
+        std::swap(nextBindings[10], nextBindings[11]);
+        require(!resolveNext(), "deferred cluster accepted different lighting targets");
+        std::swap(nextBindings[10], nextBindings[11]);
+        nextBindings.erase(4);
+        require(!resolveNext(), "deferred cluster did not require explicit strands");
+        d.sets.erase(setNext);
+        ++d.frame;
+        require(!resolve(), "stale frame disambiguated the strand attachment");
+        --d.frame;
         d.framebuffers.erase(other);
         d.framebuffers.erase(handle);
         require(!resolve(), "missing strand view accepted");
@@ -3647,7 +3687,7 @@ struct SceneTest {
         GpuBuffer paint{d}, controls{d};
         require(solid.create(1, 1, VK_FORMAT_R8G8B8A8_UNORM) &&
                     paint.create(32, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true) &&
-                    controls.create(16, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true),
+                    controls.create(64, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true),
                 "vertex paint resources");
         f.begin();
         clear(solid, {0, 1, 0, 1});
@@ -3660,7 +3700,7 @@ struct SceneTest {
                                       controls.memory};
         d.memories[controls.memory] = {controls.size, static_cast<std::byte*>(controls.ptr), 0,
                                        controls.size};
-        std::fill_n(static_cast<float*>(controls.ptr), 4, 1.f);
+        std::fill_n(static_cast<float*>(controls.ptr), 16, 1.f);
         auto colours = static_cast<u32*>(paint.ptr);
         std::fill_n(colours, 4, 0xffu);
         std::fill_n(colours + 4, 4, 0xff00u);
@@ -3695,6 +3735,31 @@ struct SceneTest {
                 std::swap_ranges(colours, colours + 4, colours + 4);
                 ++d.buffers[paint.buffer].serial;
             }
+        }
+        // The four-layer variant repeats its second texture at a different
+        // scale. Select it with blue. Only alpha selects the fifth layer.
+        for (u32 kind : {4u, 5u, 6u}) {
+            r.stone = kind;
+            const u32 selector = kind == 4 ? 0x00ff0000u : kind == 5 ? 0xff000000u : 0xffu;
+            std::fill_n(colours, 4, selector);
+            std::fill_n(colours + 4, 4, 0u);
+            ++d.buffers[paint.buffer].serial;
+            auto& bindings = d.sets[set].bindings;
+            const u32 solidLayer = kind == 4 ? 9 : kind == 5 ? 11 : 7;
+            for (u32 i = 6; i <= 11; ++i)
+                bindings[i] = {ReadImage, i == solidLayer ? solid.descriptor() : mask.descriptor()};
+            d.frame += 17;
+            r.textures = std::make_shared<TextureBatch>();
+            r.tile = geo.textures.find(c);
+            require(r.tile > 1536 && r.tile <= 1792, "multi-layer opacity slot");
+            r.rigid = std::make_shared<MeshBatch>();
+            r.rigid->cameraRead = true;
+            require(geo.pool.collect(geo, c, 12, 1, 0, 0, 0), "multi-layer painted geometry");
+            plane(4, 100);
+            render(6);
+            require(average(0, w / 2) < .003f && fullyLit(average(w / 2, w)),
+                    "wrong layer selected by vertex paint");
+            r.textures.reset();
         }
         std::cout << "vertex-painted opacity and recycled colour streams passed\n";
         r.masked = false;

@@ -33,6 +33,7 @@ VertexLayout::Source source(Hash hash, u32& param) {
     case 0x488f76b04f9c272aull:
     case 0xb614eb2334cf553aull:
     case 0x26011c7954402b19ull:
+    case 0x13adfb47500e8b05ull:
     case 0x8f0668e2f8ef19d1ull:
         return VertexLayout::Instances;
     case 0xce60e6d2b3982244ull:
@@ -472,7 +473,7 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
                 s.tile = r.tile;
             }
         }
-        if (r.stone == 3 && s.tile) {
+        if (r.stone >= 3 && s.tile) {
             auto& a = r.erosion;
             auto fmt = a.format;
             if (a.binding >= c.vertices.size() || a.rate != VK_VERTEX_INPUT_RATE_VERTEX || !a.stride ||
@@ -483,7 +484,9 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
             item.paint = c.vertices[a.binding];
             auto data = lookup(d.buffers, item.paint);
             auto first = c.vertexOffsets[a.binding] + a.offset;
-            const auto need = fmt == VK_FORMAT_R32G32B32A32_SFLOAT ? 8u : 4u;
+            const auto need = fmt == VK_FORMAT_R32G32B32A32_SFLOAT   ? 16u
+                              : fmt == VK_FORMAT_R16G16B16A16_SFLOAT ? 8u
+                                                                     : 4u;
             if (!data || !(data->usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) || first % 4 ||
                 first > UINT32_MAX || first + need > data->size || !data->serial)
                 return false;
@@ -494,6 +497,8 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
                             : fmt == VK_FORMAT_B8G8R8A8_UNORM      ? 2
                             : fmt == VK_FORMAT_R32G32B32A32_SFLOAT ? 3
                                                                    : 4;
+            // Low bits describe the stream, high bits select the paint packing.
+            s.paintFormat |= (r.stone - 3) << 3;
         }
         // A wind-displaced mesh with no material is often a large fan of
         // almost transparent quads. Reject a proxy without its alpha mask.
@@ -1094,9 +1099,8 @@ void RigidPool::upload(Geometry& g, Command& c, bool castersOnly) {
         u32 maxUV = s.tile && !s.terrain
                         ? 1 + u32((job.uv.range - s.uvStart - (s.uvFormat == 2 ? 8 : 4)) / s.uvStride)
                         : 0;
-        auto maxPaint =
-            s.paint ? 1 + u32((job.paint.range - s.paintStart - (s.paintFormat == 3 ? 8 : 4)) / s.paintStride)
-                    : 0;
+        const auto paintBytes = (s.paintFormat & 7) == 3 ? 16u : (s.paintFormat & 7) == 4 ? 8u : 4u;
+        auto maxPaint = s.paint ? 1 + u32((job.paint.range - s.paintStart - paintBytes) / s.paintStride) : 0;
         u32 push[] = {
             s.start,      s.stride,      s.first,       s.indexSize, u32(s.base), s.unlitBlack ? ~0u : s.tile,
             s.count,      maxVertices,   s.uvStart,     s.uvStride,  s.uvFormat,  maxUV,

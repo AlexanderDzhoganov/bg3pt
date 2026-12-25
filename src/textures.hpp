@@ -237,7 +237,7 @@ struct TextureCache {
     explicit TextureCache(Device& d) : d(d) {}
     bool init(bool tiny);
     u32 find(Command&);
-    u32 acquire(u64 key, bool masked, u64 frame);
+    u32 acquire(u64 key, bool masked, u64 frame, bool packed = false);
     void terrain(Command&, size_t first, u32 count);
     void bakeGround(Command&, TextureBatch::Ground&);
     void upload(Command&);

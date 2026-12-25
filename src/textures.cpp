@@ -594,7 +594,8 @@ void TextureCache::matchAlpha(Command& c, u32 copies, u32 first) {
         // in the colour vertex output. This also covers a mesh entering
         // the view for the first time on an independent recording worker.
         std::shared_lock tracker(d.mutex);
-        auto tex = c.gfxSets.read(d, 1, 4);
+        // The leaner colour variant omits the first material texture.
+        auto tex = c.gfxSets.read(d, 1, r.vertexHash == 0x72cdf3494e529e56ull ? 3 : 4);
         if (tex.type == ReadImage) {
             if (auto serial = sampledImage(d, tex.image)) {
                 r.alphaCopy = {};
@@ -978,24 +979,39 @@ void TextureCache::missingMask(Command& c, bool space) {
         u32(r.alphaSource), r.alphaInput != nullptr);
 }
 
-u32 TextureCache::acquire(u64 key, bool masked, u64 frame) {
+u32 TextureCache::acquire(u64 key, bool masked, u64 frame, bool packed) {
     u32 index = 0;
     if (auto id = lookup(ids, key))
         index = *id;
     else {
-        const u32 first = masked || slots.size() <= large + 1 ? reserved + 1 : large + 1,
-                  last = std::min(u32(slots.size()), masked ? large + 1 : limit + 1);
-        for (u32 i = first; i < last; ++i) {
-            if (!slots[i].key) {
-                index = i;
-                break;
+        const auto end = u32(slots.size());
+        const auto split = std::min(end, large + 1);
+        auto available = [&](u32 first, u32 last) {
+            u32 oldest = 0;
+            for (u32 i = first; i < last; ++i) {
+                if (!slots[i].key)
+                    return i;
+                if (slots[i].seen + 16 < frame && (!oldest || slots[i].seen < slots[oldest].seen))
+                    oldest = i;
             }
-            if (slots[i].seen + 16 < frame && (!index || slots[i].seen < slots[index].seen))
-                index = i;
-        }
-        if (!index) {
+            return oldest;
+        };
+        // Layered cards and packed panels address a whole 256x256 page.
+        // Leave them headroom in dense streets. Ordinary alpha can use
+        // either page size and must not disappear when the large pool fills.
+        if (end == split || packed)
+            index = available(reserved + 1, split);
+        else if (masked) {
+            constexpr u32 first = reserved + 1 + 32;
+            index = available(first, split);
+            if (!index)
+                index = available(split, end);
+            if (!index)
+                index = available(reserved + 1, first);
+        } else
+            index = available(split, end);
+        if (!index)
             return 0;
-        }
         auto& old = slots[index];
         ids.erase(old.key);
         old = {key, frame, frame, false};
@@ -1260,26 +1276,43 @@ u32 TextureCache::find(Command& c) {
             if (c.trace)
                 log("foliage age=%llu warp=%.4g/%.4g mask=%.4g/%.4g", id(age), item.leaves.mask[0],
                     item.leaves.mask[1], item.leaves.mask[2], item.leaves.mask[3]);
-        } else if (r.stone == 3) {
-            // Blend weights come from the geometry. The three RGBA maps
-            // use the same UVs as depth, with a different scale per map.
-            float scale[3];
-            auto params = d.mapped(c.gfxSets.read(d, 1, 1).buffer, sizeof(scale));
-            if (!params || !r.masked)
+        } else if (r.stone >= 3) {
+            // The authored UV layers are independent of view-dependent fade.
+            // Two variants also apply a world-space weathering overlay, which
+            // this object-space cache cannot reconstruct from UVs alone.
+            struct Layers {
+                u32 count, image[5], scale[5];
+            };
+            static constexpr Layers layouts[] = {
+                {3, {5, 6, 7}, {0, 1, 2}},
+                {4, {8, 9, 10, 9}, {3, 7, 11, 12}},
+                {5, {7, 8, 9, 10, 11}, {0, 1, 2, 3, 4}},
+                {2, {6, 7}, {3, 7}},
+            };
+            if (!r.masked || r.stone - 3 >= std::size(layouts))
                 return 0;
-            std::memcpy(scale, params, sizeof(scale));
-            for (float v : scale)
-                if (!(std::abs(v) <= 1024))
-                    return 0;
+            const auto& layers = layouts[r.stone - 3];
+            const auto bytes = (layers.scale[layers.count - 1] + 1) * sizeof(float);
+            auto params = d.mapped(c.gfxSets.read(d, 1, 1).buffer, bytes);
+            if (!params)
+                return 0;
             auto& p = item.stone;
-            p.kind = 3;
-            p.primary = scale[0];
-            p.secondary = scale[1];
-            p.detail = scale[2];
+            p.kind = r.stone;
+            float* scales[] = {&p.primary, &p.secondary, &p.detail, &p.blendBias, &p.blendPower};
+            for (u32 j = 0; j < layers.count; ++j) {
+                std::memcpy(scales[j], params + layers.scale[j] * sizeof(float), sizeof(float));
+                if (!(std::abs(*scales[j]) <= 1024))
+                    return 0;
+            }
             key = hashBytes(&p, sizeof(p)) ^ 0x88fa2143e516b1b1ull;
-            VkDescriptorImageInfo* targets[] = {&item.page, &item.pool, &item.third};
-            for (u32 j = 0; j < 3; ++j) {
-                auto src = c.gfxSets.read(d, 1, j + 5);
+            VkDescriptorImageInfo* targets[] = {&item.page, &item.pool, &item.third, &item.weight,
+                                                &item.noise};
+            for (u32 j = 0; j < std::size(targets); ++j) {
+                if (j >= layers.count) {
+                    *targets[j] = item.page;
+                    continue;
+                }
+                auto src = c.gfxSets.read(d, 1, layers.image[j]);
                 auto serial = sampledImage(d, src.image);
                 if (src.type != ReadImage || !serial) {
                     ++batch.skipped;
@@ -1289,7 +1322,6 @@ u32 TextureCache::find(Command& c) {
                 auto view = lookup(d.views, src.image.imageView);
                 key = (key ^ serial ^ (u64(view->range.baseMipLevel) << 32)) * 1099511628211ull;
             }
-            item.weight = item.noise = item.page;
         } else if (r.stone && !r.masked) {
             // The camera shader has three authored diffuse layers. Capture
             // their current views, scale controls and mask for bounce rays.
@@ -1376,7 +1408,7 @@ u32 TextureCache::find(Command& c) {
     }
     const auto frame = d.frame.load();
     std::lock_guard lock(mutex);
-    auto index = acquire(key, r.masked, frame);
+    auto index = acquire(key, r.masked, frame, r.panel || r.stone >= 3);
     if (!index) {
         ++batch.missing;
         return 0;
@@ -1394,7 +1426,7 @@ u32 TextureCache::find(Command& c) {
     }
     // The unused high IDs encode a packed opacity field in an ordinary
     // large slot. They cannot overlap the animated sheets (2048+).
-    return r.panel ? limit + index : r.stone == 3 ? limit + large + index : index;
+    return r.panel ? limit + index : r.stone >= 3 ? limit + large + index : index;
 }
 void TextureCache::upload(Command& c) {
     if (!c.raster.textures)

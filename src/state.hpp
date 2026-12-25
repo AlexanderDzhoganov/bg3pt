@@ -142,6 +142,8 @@ struct Framebuffer {
     std::vector<VkImageView> attachments;
     std::array<VkImageView, 4> gbuffer{};
     u64 fiberSerial{};
+    // Multiple command buffers can record under the device's shared lock.
+    mutable std::atomic<u64> recordedFrame{};
 };
 struct Descriptor {
     VkDescriptorType type = VK_DESCRIPTOR_TYPE_MAX_ENUM;
@@ -348,6 +350,13 @@ struct Command {
     } raster;
     Program program{};
     bool replaced{};
+    struct Cluster {
+        VkPipeline pipeline;
+        VkBuffer arguments;
+        BoundSets sets;
+    };
+    std::unique_ptr<Cluster> deferred;
+    void flushCluster(Device&);
     FrameCounts stats;
     // Retain every resolution referenced by this recording until a legal
     // command buffer reset or free. Resizing cannot free in-flight resources.

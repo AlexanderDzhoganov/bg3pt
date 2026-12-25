@@ -38,15 +38,17 @@ uint texelAt(uint tri,float2 bary,bool opacityOnly=false){
         return (ground>>24)==254 ? ground : 0xffffffffu;
     }
     if(tile>1536 && tile<=1792){
-        uv+=expandDelta(dx)*bary.x+expandDelta(dy)*bary.y;
+        uint mode=(header>>18)&3;
+        uv=float2((header>>9)&511,header&511)/512.0+expandDelta(dx)*bary.x+expandDelta(dy)*bary.y;
         uint w=(dx>>20)|((dy>>20)<<12);
-        float2 blend=unpackPaint(w)*(1-bary.x-bary.y)+unpackPaint(w>>8)*bary.x+unpackPaint(w>>16)*bary.y;
-        uint2 ij=uint2(frac(uv)*128);
+        float4 blend=unpackPaint(w,mode)*(1-bary.x-bary.y)+unpackPaint(w>>8,mode)*bary.x+unpackPaint(w>>16,mode)*bary.y;
+        uint2 size=uint2(mode==2?85:128,mode==3?256:128);
+        uint2 ij=min(uint2(frac(uv)*size),size-1);
         uint index=32*(256*256+64*64)+(tile-1537)*65536+ij.y*256+ij.x;
-        float4 first=layerRGBA(materialAtlas[index]);
-        float4 second=layerRGBA(materialAtlas[index+128]);
-        float4 third=layerRGBA(materialAtlas[index+32768]);
-        float4 combined=lerp(lerp(first,second,blend.x),third,blend.y);
+        float4 combined=lerp(layerRGBA(materialAtlas[index]),layerRGBA(materialAtlas[index+size.x]),blend.x);
+        if(mode!=3)combined=lerp(combined,layerRGBA(materialAtlas[index+(mode==2?170:32768)]),blend.y);
+        if(mode==1 || mode==2)combined=lerp(combined,layerRGBA(materialAtlas[index+32768+(mode==2?0:128)]),blend.z);
+        if(mode==2)combined=lerp(combined,layerRGBA(materialAtlas[index+32768+85]),blend.w);
         if(opacityOnly)return combined.a>=0.5?0xfe000000u:0;
         uint3 c=uint3(saturate(combined.rgb)*255+0.5);
         return c.x|(c.y<<8)|(c.z<<16)|(combined.a>=0.5?0xfe000000u:0);

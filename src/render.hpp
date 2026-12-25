@@ -74,7 +74,8 @@ struct Inputs {
     u64 diffuseSerial{}, specularSerial{};
     Descriptor lighting, camera, viewport, params, scale, clusters, indices, lights, projectors;
     Descriptor normal, base, material, fiber, depth, diffuse, specular;
-    bool resolve(Device& d, const BoundSets& bound);
+    bool ambiguousFiber{};
+    bool resolve(Device& d, const BoundSets& bound, const BoundSets* next = nullptr);
 };
 
 struct Guides {
@@ -266,6 +267,10 @@ struct Renderer {
     std::atomic<u64> lightingFrame{};
     std::atomic<u64> diffuseSerial{}, specularSerial{}, assignmentCounter{};
     std::atomic<u32> replacements{}, drops{};
+    std::atomic<u32> inputWarnings{};
+    bool shouldReportInputs(const Command& c) {
+        return c.trace || (lightingFrame.load() && inputWarnings.fetch_add(1) < 16);
+    }
     Forward forward{d};
     Geometry geo{d};
     DepthCoverage coverage;
@@ -297,7 +302,7 @@ struct Renderer {
     bool beginDraw(Command&, u32 count, u32 instances, u32 first = 0, int offset = 0, u32 firstInstance = ~0u,
                    bool indexed = false);
     void endDraw(Command&);
-    bool dispatch(Command&, bool indirect, VkDeviceSize offset);
+    bool dispatch(Command&, bool indirect, VkDeviceSize offset, VkBuffer arguments = VK_NULL_HANDLE);
     bool replacesClear(VkImage image) const;
     bool replacesFill(VkBuffer buffer) const;
     void present();

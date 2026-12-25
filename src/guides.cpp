@@ -83,13 +83,21 @@ bool Renderer::recordGuides(Command& c, const Inputs& v) {
     {
         std::shared_lock tracker(d.mutex);
         auto p = d.mapped(v.camera.buffer, 224);
-        if (!p)
+        if (!p) {
+            if (shouldReportInputs(c))
+                log("camera unavailable frame=%llu offset=%llu range=%llu", id(d.frame.load()),
+                    id(v.camera.buffer.offset), id(v.camera.buffer.range));
             return false;
+        }
         std::memcpy(camera.view, p, 64);
         std::memcpy(camera.projection, p + 64, 64);
         if (!std::isfinite(camera.projection[0]) || camera.projection[0] <= 0 ||
-            camera.projection[11] != 1.f || camera.projection[15] != 0.f)
+            camera.projection[11] != 1.f || camera.projection[15] != 0.f) {
+            if (shouldReportInputs(c))
+                log("unsupported projection frame=%llu x=%g w=%g/%g", id(d.frame.load()),
+                    camera.projection[0], camera.projection[11], camera.projection[15]);
             return false;
+        }
         camera.jitter[0] = camera.projection[8];
         camera.jitter[1] = camera.projection[9];
         camera.projection[8] = camera.projection[9] = 0.f;

@@ -13,6 +13,7 @@ void Command::reset() {
     program = Program::Other;
     raster = {};
     replaced = false;
+    deferred.reset();
     stats = {};
     framebuffer = nullptr;
     for (auto sets : {&gfxSets, &csSets})
@@ -173,8 +174,8 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice device, VkPipelineCache p
             const bool procedural =
                 p.vertex() == 0x553ecc702c11316eull || p.vertex() == 0x659fd4a55ca25708ull;
             if (auto inputs = ci.pVertexInputState;
-                inputs &&
-                (procedural || p.vertex() == 0xeff2f50caedd3dedull || p.vertex() == 0x8f0668e2f8ef19d1ull)) {
+                inputs && (procedural || p.vertex() == 0xeff2f50caedd3dedull ||
+                           p.vertex() == 0x8f0668e2f8ef19d1ull || p.vertex() == 0x13adfb47500e8b05ull)) {
                 for (u32 n = 0; n < inputs->vertexAttributeDescriptionCount; ++n) {
                     const auto& a = inputs->pVertexAttributeDescriptions[n];
                     if (a.location != (procedural ? 0u : 5u))
@@ -715,6 +716,7 @@ VkResult VKAPI_CALL onBeginCommandBuffer(VkCommandBuffer commandBuffer,
 }
 VkResult VKAPI_CALL onEndCommandBuffer(VkCommandBuffer commandBuffer) {
     auto& d = dev(commandBuffer);
+    d.cmd(commandBuffer).flushCluster(d);
     return d.vk.EndCommandBuffer(commandBuffer);
 }
 bool PendingPass::hold(const VkRenderPassBeginInfo& begin, VkSubpassContents contents, u32 width,
@@ -741,6 +743,7 @@ void VKAPI_CALL onCmdBeginRenderPass(VkCommandBuffer commandBuffer,
                                      VkSubpassContents contents) {
     auto& d = dev(commandBuffer);
     auto& c = d.cmd(commandBuffer);
+    c.flushCluster(d);
     c.pass = pRenderPassBegin->renderPass;
     c.framebuffer = pRenderPassBegin->framebuffer;
     if (d.renderer)
@@ -905,8 +908,9 @@ void VKAPI_CALL onCmdDispatch(VkCommandBuffer commandBuffer, uint32_t groupCount
 void VKAPI_CALL onCmdDispatchIndirect(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset) {
     auto& d = dev(commandBuffer);
     auto& c = d.cmd(commandBuffer);
-    if (d.renderer && d.renderer->dispatch(c, true, offset))
+    if (d.renderer && d.renderer->dispatch(c, true, offset, buffer))
         return;
+    c.flushCluster(d);
     if (isStockLighting(c.program))
         ++c.stats.stock;
     if (c.trace)
@@ -1082,6 +1086,8 @@ void VKAPI_CALL onCmdPipelineBarrier(VkCommandBuffer commandBuffer, VkPipelineSt
                                      const VkImageMemoryBarrier* pImageMemoryBarriers) {
     auto& d = dev(commandBuffer);
     auto& c = d.cmd(commandBuffer);
+    if (c.deferred)
+        c.flushCluster(d);
     c.raster.pending.start(d.vk, commandBuffer);
     if (c.trace && imageMemoryBarrierCount) {
         std::string info;
@@ -1164,6 +1170,8 @@ static void traceSubmit2(Device& d, VkQueue queue, u32 count, const VkSubmitInfo
 }
 static void traceBarrier2(Device& d, VkCommandBuffer cb, const VkDependencyInfo* info) {
     auto& c = d.cmd(cb);
+    if (c.deferred)
+        c.flushCluster(d);
     c.raster.pending.start(d.vk, cb);
     if (!d.trace.capture.load() || !info->imageMemoryBarrierCount)
         return;

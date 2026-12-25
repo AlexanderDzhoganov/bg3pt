@@ -310,11 +310,19 @@ bool Geometry::init(u32 capacity) {
         return false;
     maxTriangles = std::min(capacity, d.props.limits.maxStorageBufferRange / triangleStride) / batch * batch;
     u32 space = d.props.limits.maxStorageBufferRange / triangleStride - maxTriangles;
+    bool large = false;
+    if (d.gameBuild && d.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+        for (u32 j = 0; j < d.memProps.memoryHeapCount; ++j) {
+            const auto& heap = d.memProps.memoryHeaps[j];
+            if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && heap.size >= (20ull << 30))
+                large = true;
+        }
     // Foliage often dominates the feedback stream. Reserving three opaque
     // triangles for every masked one used to leave most of this memory idle.
     u32 masked = capacity < 65536
                      ? maxTriangles / 3
-                     : u32(std::clamp(envInt("BG3PT_MAX_CUTOUTS", 2 * 1024 * 1024), 0, 16000000));
+                     : u32(std::clamp(envInt("BG3PT_MAX_CUTOUTS", large ? 7 * 512 * 1024 : 2 * 1024 * 1024),
+                                      0, 16000000));
     maxCutouts = envInt("BG3PT_CUTOUTS", 1) ? std::min(space / batch, groups(masked, batch)) * batch : 0;
     u32 start = maxTriangles + maxCutouts;
     static_assert(batch % RigidPool::blockSize == 0);
@@ -324,14 +332,7 @@ bool Geometry::init(u32 capacity) {
     // One turn through the wreck requests over 15 million static
     // triangles across the view and all shadow cascades. Leave room
     // for the camera reserve, padding and changes of level of detail.
-    bool large = false;
-    if (d.gameBuild && d.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
-        for (u32 j = 0; j < d.memProps.memoryHeapCount; ++j) {
-            const auto& heap = d.memProps.memoryHeaps[j];
-            if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && heap.size >= (20ull << 30))
-                large = true;
-        }
-    int rigid = capacity < 65536 ? 8192 : (large ? 20 * 1024 * 1024 : RigidPool::smallBudget);
+    int rigid = capacity < 65536 ? 8192 : (large ? 24 * 1024 * 1024 : RigidPool::smallBudget);
     u32 requested = u32(std::clamp(envInt("BG3PT_RIGID_TRIANGLES", rigid), 0, 32 * 1024 * 1024));
     u32 count = std::min(budget, requested) / 256 * 256;
     u32 limit = count ? (capacity < 65536 ? 32u : 16384u) : 1u;
@@ -615,8 +616,8 @@ void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int o
         return;
     }
     // Transform feedback only carries clip position and UV. Do not claim
-    // valid coverage for a three-layer mesh without vertex weights.
-    if (r.stone == 3)
+    // valid coverage for a painted mesh without vertex weights.
+    if (r.stone >= 3)
         r.tile = 0;
     bool cutout = r.masked && tris <= maxCutouts - r.cutoutTriangles;
     if (r.masked && !cutout)
