@@ -26,7 +26,9 @@ python3 tools/package.py both
 
 You can run just one build script and pass `linux` or `windows` to the packaging tool. It produces launchable folders and ZIPs under `out/`. See [the launch instructions](PLAY.md) for runtime requirements. Do not mix libraries and shaders from different builds.
 
-The Windows package includes a native file picker and a PowerShell launcher. CMake generates the native launcher's shader list before adding test fixtures. On Windows, run `python tests/windows_launcher.py path\to\bg3pt-windows` with a current Python 3 interpreter to check the extracted files without launching the game. Packaging the same compiled files again with the same toolchain uses a fixed ZIP date and honors `SOURCE_DATE_EPOCH` for the PE timestamp.
+The Windows package includes a native file picker and a PowerShell launcher. CMake generates the native launcher's shader list before adding test fixtures. On Windows, run `python tests/windows_launcher.py path\to\bg3pt-windows` with a current Python 3 interpreter to check the extracted files without launching the game.
+
+To compare builds, run `sha256sum out/bg3pt-*.zip` in each checkout. Use the same toolchain, runtime notices and `SOURCE_DATE_EPOCH` setting. Packaging fixes the ZIP entry dates and honors `SOURCE_DATE_EPOCH` for the Windows executable headers. The MinGW linker zeros the separate DLL export timestamp. Two builds in different directories on the same Linux machine produced identical archives for each platform.
 
 ## In-game measurements
 

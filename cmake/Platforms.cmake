@@ -10,7 +10,8 @@ if(WIN32)
   target_link_libraries(bg3pt PRIVATE minhook)
   configure_file("${minhook_SOURCE_DIR}/LICENSE.txt" "${CMAKE_BINARY_DIR}/MinHook-LICENSE.txt" COPYONLY)
   if(MINGW)
-    target_link_options(bg3pt PRIVATE -static)
+    # Strip normalizes the PE header, but leaves the DLL export timestamp intact.
+    target_link_options(bg3pt PRIVATE -static -Wl,--no-insert-timestamp)
     find_program(CLANG_ABI NAMES clang++ REQUIRED)
     set(BRIDGE "${CMAKE_BINARY_DIR}/ngx_params.obj")
     add_custom_command(OUTPUT "${BRIDGE}"
