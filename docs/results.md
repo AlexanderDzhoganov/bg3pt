@@ -2,6 +2,10 @@
 
 This is a work in progress. The test target is the native Linux Vulkan game on a Ryzen 9 9950X3D and RTX 4090, NVIDIA 620.85.02, 3840 × 2160 output, DLSS Quality at 2560 × 1440, with Ray Reconstruction and no frame generation. Measurements use a headless Gamescope session.
 
+## Startup
+
+One launch of the portable Linux build stopped at the title screen before loading the save. The last layer entry recorded the first successful RR evaluation. The crash reporter identified a fault inside the game executable. An older report from the same isolated profile had the same instruction offset. This does not establish whether the mod contributed. A retry loaded the forest and completed both timing passes. Four more launches reached the menu and exited normally. The cause remains unresolved.
+
 ## Lighting and removal checks
 
 - The layer recorded GPU geometry in the main view and assembled additional terrain and rigid instances from draws whose stock shadow rendering was suppressed. One outdoor capture contained 413 camera draws with zero missed, plus 750 additional rigid instances with 2,799,417 triangles. Deformation and incomplete visibility limit coverage beyond the camera.
@@ -81,9 +85,46 @@ The 3 × 3 profile previously averaged 0.445 with a peak of 4.52. In a separate 
 
 ## Timing
 
-The RTX 4090 results below predate the dark-sample fix for direct lights, the latest GI visibility correction, solar scattering, adaptive refit thresholds and batched geometry builds. They are historical measurements of specific scenes.
+We check average FPS and the minimum over rolling one-second windows during at least 60 seconds of uninterrupted gameplay. We also flag p99 intervals over 16.67 ms and verify per-frame light, resolution and reconstruction counters. Host timing uses presents. GPU timing uses intervals between completed RR evaluations.
 
-We check both average FPS and the minimum over rolling one-second windows during at least 60 seconds of uninterrupted gameplay. We also flag p99 intervals over 16.67 ms and verify per-frame light, resolution and reconstruction counters. Host timing uses presents. GPU timing uses intervals between completed RR evaluations.
+### Linux package at 4K Quality
+
+Each row covers one minute of left and right camera turns after loading a save and warming the shader cache. The test used the Steam wrapper from the portable Linux archive in a 120 Hz session. Per-stage profiling and diagnostic readback were off. The frame limit is optional and defaults to off. A rolling second can meet the 60 FPS target while individual frames still exceed 16.67 ms.
+
+| Scene | BG3PT limit | Frames | Average FPS | Lowest host / GPU 1 s | Host p99 | GPU p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Wreck | 70 | 4,138 | 68.955 | 63 / 63 | 18.949 ms | 19.289 ms |
+| Wreck | Off | 4,354 | 72.565 | 64 / 64 | 20.235 ms | 16.830 ms |
+| Forest | 70 | 4,105 | 68.406 | 62 / 62 | 17.601 ms | 17.390 ms |
+| Forest | Off | 4,335 | 72.241 | 61 / 62 | 18.738 ms | 17.093 ms |
+
+All 16,932 frames had one RR evaluation, direct and indirect lighting enabled, cloud lighting, aerial scattering and volume history. The counters recorded no SR fallbacks, RR resets, known stock lighting passes, missed camera draws, unresolved masks or shadow-caster requests declined for lack of cache space. The game used SR during startup before it had reconstruction guides. None of these four runs passed the stricter p99 checks.
+
+Two earlier profiling runs at the wreck on the same machine averaged 69.05 and 64.48 FPS. The slowest seconds fell to 37 and 29 frames during spikes in CPU scheduling delays. In the first run, one 61.27 ms interval contained 10.23 ms of timed renderer and RR work. The rest includes game work and scheduling. We cannot assign all of that time to one cause. With the same settings, the torchlit crypt averaged 69.99 FPS with the 70 FPS cap and 119.32 FPS with it off. Its slowest seconds delivered 69 and 114 frames respectively. The uncapped crypt run passed both p99 checks.
+
+### Geometry reuse during camera turns
+
+For each run the camera turned left for 5.85 seconds and right for 5.85 seconds, with a second between turns. It repeated this sequence four times during a 60-second sample. All runs used the 70 FPS limiter, a warm shader cache, the 3 × 3 GI grid and per-stage GPU timestamps. Other applications shared the machine. The two p99 columns are milliseconds between frames. The last column counts frames where the direct lighting and resolve stage alone exceeded 4 ms.
+
+| Scene and rebuild rule | Frames | Average FPS | Lowest host / GPU 1 s | Host p99 | GPU p99 | Full builds | Resolve over 4 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Forest, 12.5% overall | 4,195 | 69.91 | 67 / 66 | 14.582 | 17.782 | 363 | 36 |
+| Forest, 5% overall | 4,196 | 69.92 | 66 / 65 | 14.330 | 16.456 | 831 | 5 |
+| Forest, 12.5% overall and per group | 4,194 | 69.89 | 66 / 66 | 14.339 | 16.850 | 500 | 0 |
+| Forest, repeat | 4,192 | 69.86 | 63 / 62 | 14.303 | 16.559 | 498 | 0 |
+| Wreck, 12.5% overall and per group | 4,183 | 69.72 | 66 / 65 | 16.794 | 16.662 | 656 | 8 |
+| Wreck, repeat | 4,154 | 69.22 | 62 / 60 | 17.255 | 16.867 | 666 | 11 |
+| Wreck, rebuild on visibility changes | 4,106 | 68.42 | 53 / 53 | 17.580 | 16.637 | 3,054 | 0 |
+
+In the forest, most triangles belong to foliage. The visible solid geometry can change substantially while the overall number of changed triangles stays low. Checking solid and alpha-tested geometry separately kept the full build count below the 5% setting and eliminated the long resolve times in both forest runs. At the wreck, the same check left short spikes at particular angles. Rebuilding the whole scene whenever visibility changed removed the spikes but spent more time on geometry and had the slowest rolling second.
+
+All seven runs used one RR evaluation per frame, with no SR fallback, missing opacity masks, missed camera draws, rejected shadow-caster requests or known stock lighting. Both repeat tests kept at least 60 frames in every rolling second. Only one of the two forest runs with separate limits also passed both p99 checks. Neither wreck run with those limits did.
+
+Two instanced cutout shaders at the wreck reused a draw identifier while samples moved over eight metres within a refit. Moving those draws into the separate animated geometry stream reduced displacement-triggered full builds from 265 to zero on the same route. The next two runs recorded 491 and 482 total full builds. They are the two profiling runs with CPU scheduling delays described above.
+
+### Earlier measurements
+
+The tables below were collected during development. Their sampling, scattering, cache settings and geometry updates vary. Treat the results as measurements of the indicated configurations.
 
 | Outdoor checkpoint | Duration | Frames | Average FPS | Lowest 1 s | Host p99 | GPU p99 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -206,6 +247,8 @@ A standalone Vulkan test starts with 262,144 opaque triangles, 1,310,720 masked 
 The Windows row is the middle of three runs by refit time. Both systems ran with Vulkan validation enabled. These isolated GPU timings exclude shading, RR and other game work.
 
 ## Windows
+
+The native Windows launcher passed file checks against a temporary installation with a non-ASCII path and spaces. It rejected the DirectX filename and an incomplete installation. These checks use inert test files. The PowerShell script parsed successfully, but the test machine’s script policy prevented running it. Neither the file picker nor an actual game launch has been tested on Windows.
 
 An RTX 3090 running Windows passed the standalone renderer, DLL, buffer device address and shader tests with Vulkan validation enabled. A standalone NGX host submitted SR once before the lighting guides became available, then four RR frames per configuration. Each frame was read back at nine locations using the quarter, half and three-quarter positions along each axis. The host supplied a constant linear input of 0.2 per channel.
 

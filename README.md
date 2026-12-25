@@ -7,7 +7,7 @@ BG3PT traces light from the sun, torches and other sources through the game worl
 [Try it on Linux](#try-it-on-linux) · [Windows setup](docs/PLAY.md#windows) · [Settings and troubleshooting](docs/PLAY.md) · [Benchmarks](docs/results.md#timing)
 
 > [!IMPORTANT]
-> This is an **experimental source preview**. You’ll need to build it first. Try it on a separate save and keep your usual Steam launch options handy. Hair can look too bright, light shafts can flicker as the camera moves, and objects outside the camera view can cast incomplete shadows.
+> This is an **experimental source preview**. You’ll need to build it first. Try it on a separate save and keep your usual Steam launch options handy. One Linux startup crashed at the title screen. [Five subsequent starts succeeded](docs/results.md#startup). Hair can still look brighter from behind. Thin shafts of sunlight can be softer and less stable in motion, and objects outside the camera view can cast incomplete shadows. See [the lighting comparisons](docs/results.md#sunlight-through-the-wreck).
 
 ## Can I run it?
 
@@ -16,7 +16,7 @@ Use **Baldur’s Gate 3 build 4.1.1.7854485** and a **GeForce RTX** GPU with a d
 | Platform | Status |
 | --- | --- |
 | Native Linux x86-64 | Tested in game on an RTX 4090. Start here. |
-| Windows x64 | The Vulkan layer and Ray Reconstruction passed standalone tests on an RTX 3090. In-game testing is still pending. |
+| Windows x64 | The Vulkan layer and RR rendered test frames on an RTX 3090. [NGX shutdown stalled in the remote test](docs/results.md#windows). In-game testing is pending. |
 | DirectX 11 or Proton | Outside the tested setup. Select the native Vulkan executable. |
 
 ## Try it on Linux
@@ -73,7 +73,7 @@ Quit BG3 and restore your previous Steam launch options. If you’d like to keep
 
 ## How fast is it?
 
-The target is **60 FPS at 3840 × 2160 with DLSS Quality on an RTX 4090**, without frame generation. In [one earlier outdoor test](docs/results.md#linux-worker-placement-and-geometry-updates), a minute of camera turns averaged **71.83 FPS**. The slowest rolling second delivered **63 frames**. Some individual frames took longer than 16.67 ms, and performance across the full game remains unverified.
+The target is **60 FPS at 3840 × 2160 with DLSS Quality on an RTX 4090**, without frame generation. In [one-minute camera turns with the Linux package](docs/results.md#linux-package-at-4k-quality), BG3PT averaged **72.6 FPS at the wreck** and **72.2 FPS in the forest** with its limiter off. The slowest seconds delivered 64 and 61 frames respectively. Some frames took longer than 16.67 ms. Other runs dipped below 60 during heavy system load. Performance across the full game remains unverified.
 
 ## How it works
 

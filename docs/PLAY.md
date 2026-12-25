@@ -1,6 +1,12 @@
 # Trying BG3PT
 
-BG3PT is an experimental lighting replacement for the **Vulkan** version of Baldur’s Gate 3. It targets the native Linux and Windows x64 executables reporting engine build **7854485**. The Linux native game has been tested. On Windows the Vulkan DLL and Ray Reconstruction have been exercised in test applications. A full Windows game session remains unverified.
+BG3PT replaces direct light, bounced light and shadows in **Baldur’s Gate 3 on Vulkan**. This is an experimental build for game version **4.1.1.7854485**. Start with a separate save.
+
+- **Linux** has been tested with the native game on an RTX 4090. One launch crashed at the title screen. Five subsequent launches succeeded. The cause is still unknown.
+- **Windows x64** has passed standalone renderer and Ray Reconstruction tests on an RTX 3090. The remote test stalled during NGX shutdown. The game itself still needs testing. Use `bg3.exe` for Vulkan.
+- For an easy way back, keep a copy of your Steam launch options. You can [compare lighting in game](#compare-lighting-in-game) or [disable the mod](#scope-and-removal).
+
+### Before you launch
 
 Use a GeForce RTX GPU with Vulkan ray queries, transform feedback and a driver providing DLSS Ray Reconstruction. Keep the game’s original files. The launcher enables the Vulkan layer and NGX adapter for that launch only. It doesn't install a system-wide layer or ship NVIDIA models.
 
@@ -24,7 +30,7 @@ game="$HOME/.steam/steam/steamapps/common/Baldurs Gate 3/bin/bg3"
 ./run-linux "$game"
 ```
 
-If your extractor didn't retain the executable bit, run `chmod +x run-linux`. If the library check reports missing OpenSSL 1.1 libraries, set `BG3PT_SNIPER` to your installed SteamLinuxRuntime_sniper directory. Only the two required compatibility libraries are linked into the mod’s own state directory.
+If the launcher gives a permission error after extraction, run `chmod +x run-linux run-steam`. If the library check reports missing OpenSSL 1.1 libraries, set `BG3PT_SNIPER` to your installed SteamLinuxRuntime_sniper directory. Only the two required compatibility libraries are linked into the mod’s own state directory.
 
 ### When the Linux driver has no RR library
 
@@ -41,7 +47,13 @@ The layer keeps the game’s existing paths and adds the directory containing th
 
 ### Launch from Steam on Linux
 
-Keep the extracted Linux folder on a drive visible to Steam. Make both `run-steam` and `run-linux` executable. In BG3’s **Properties → General → Launch Options**, put the absolute path to `run-steam` just before `%command%`. For a folder installed at `~/.local/share/bg3pt`, this keeps an existing X11 preference.
+From the extracted Linux folder, run this command to print a launch option with the exact path to the launcher. Keep the quotes around paths with spaces.
+
+```bash
+printf '"%s/run-steam" %%command%%\n' "$PWD"
+```
+
+In Steam, right-click Baldur’s Gate 3 and open **Properties → General → Launch Options**. Save the original text, then paste the line you just printed. Keep the folder where Steam can reach it. If you already use X11, keep `SDL_VIDEODRIVER=x11` at the beginning. A setup in `~/.local/share/bg3pt` would look like this.
 
 ```text
 SDL_VIDEODRIVER=x11 "$HOME/.local/share/bg3pt/run-steam" %command%
@@ -51,15 +63,17 @@ With the native Linux version selected, press **Play**. The script runs the laye
 
 ## Windows
 
-Use a regular 64-bit PowerShell window in the extracted `bg3pt-windows` folder. Choose the Vulkan executable `bg3.exe`. The DirectX 11 executable and Proton are outside this build's scope. Adjust the drive and path for your Steam library.
+Keep Steam running for the Steam version. Double-click `run-windows.exe` and select **Baldurs Gate 3 → bin → bg3.exe**. Use a regular Windows account without elevation. Leave the console window open while you play.
+
+You can also use a terminal to check the extracted files first. These examples use PowerShell in the extracted `bg3pt-windows` folder. Adjust the drive and path for your Steam library.
 
 ```powershell
 $game = 'D:\SteamLibrary\steamapps\common\Baldurs Gate 3\bin\bg3.exe'
-.\run-windows.ps1 -Game $game -Check
-.\run-windows.ps1 -Game $game
+.\run-windows.exe --check $game
+.\run-windows.exe $game
 ```
 
-The check only verifies paths and files. Windows can ignore user-selected Vulkan layers for elevated processes. If your system blocks the script, check its contents and your local PowerShell policy.
+The check verifies the file paths and that the required layer and shader files have content. It does not initialize Vulkan or test RR. The separate `run-windows.ps1` launcher remains available for existing shortcuts. The native launcher works without PowerShell. Use the Vulkan executable. The DirectX 11 executable and Proton are outside this build’s scope.
 
 ## Verify the renderer
 
@@ -70,7 +84,21 @@ Read `bg3pt.log` in `$XDG_STATE_HOME/bg3pt` (defaults to `~/.local/state/bg3pt`)
 - At 4K DLSS Quality on the supported build, `GI stride=3x3` means the faster sampling profile is active. Native DLAA uses `GI stride=2x2`. Set `BG3PT_PERFORMANCE=0` before launch to keep the denser sampling grid at Quality.
 - Unsupported builds, missing features or a failed RR setup can leave the game renderer active. Check for `unavailable`, `rejected`, `missed` or growing SR fallback counts. An image on screen alone doesn't prove the mod is active.
 
-To compare lighting, write a single integer to a file named `mode` without an extension in that directory. Use **0** for the game renderer, **6** for direct light, **7** for indirect light and **8** for combined lighting. Mode **14** isolates emission and unlit content by switching off surface, sky, cloud and fog lighting. The file persists across launches. Restore 8 before comparing performance. Exposure and temporal history need a few frames to settle.
+### Compare lighting in game
+
+In the same folder as `bg3pt.log`, save a single number in a file called `mode` without an extension. In Windows, check that the filename does not end with `.txt`. Leave the camera still for a few seconds so the exposure settles.
+
+| Number | Lighting |
+| ---: | --- |
+| 8 | BG3PT with direct and bounced light. This is the default. |
+| 0 | Original game lighting |
+| 6 | Direct light only |
+| 7 | Indirect light only |
+| 14 | Emission and unlit content, with surface, sky, cloud and fog lighting disabled |
+
+The number persists between launches. Restore `8` before measuring performance. To remove the layer entirely, [start without the launcher](#scope-and-removal).
+
+### Optional settings
 
 Two settings let you compare the lighting at launch. In the title cave, four additional spherical lights illuminate the set through ray-traced visibility and indirect bounces. Set `BG3PT_MENU_LIGHTS=0` to remove them. In levels with atmospheric daylight, `BG3PT_HAZE_PERCENT` controls how much of the sun's energy is scattered into the sky. It defaults to 12 and accepts 0 to 50. Lower values give stronger directional light. Occluders still block sky illumination.
 
@@ -78,25 +106,27 @@ An optional frame limiter is available when replacement is active. Set `BG3PT_FR
 
 On Linux the launcher checks the CPU affinity it inherited. When all CPUs are available and the processor has a distinct high-capacity L3 cache, BG3PT lets the game threads share the cores attached to that cache. Look for `CPU affinity policy=cache` in the log. This helped with contention on our Ryzen 9 9950X3D. Set `BG3PT_CPU_AFFINITY=game` to leave BG3's assignments alone. Set it to `inherit` to let the workers use the launcher's original CPU set. These options only affect threads of the launched game.
 
-### Reproduce the outdoor test settings
+### Try the 4K performance settings
 
-The RTX 4090 test used a 66 FPS limit. Reuse of compatible GI samples at edges and Russian roulette on the second bounce are enabled by default. To reproduce the test on Linux, launch from the extracted directory with
+The latest Linux tests used **3840 × 2160**, **DLSS Quality**, no frame generation and a **70 FPS limit**. At the wreck and in the forest, the test camera turned left and right for a minute. Some frames took longer than 16.67 ms even when the average stayed above 60 FPS.
+
+For Steam, add `BG3PT_FRAME_LIMIT=70` at the beginning of the launch option. From a Linux terminal, use the same `game` path as before.
 
 ```bash
-BG3PT_FRAME_LIMIT=66 ./run-linux "$game"
+BG3PT_FRAME_LIMIT=70 ./run-linux "$game"
 ```
 
 In Windows PowerShell, set the limit in the same window that launches the game.
 
 ```powershell
-$env:BG3PT_FRAME_LIMIT = '66'
-.\run-windows.ps1 -Game $game
+$env:BG3PT_FRAME_LIMIT = '70'
+.\run-windows.exe $game
 ```
 
-The measured Linux result covers one camera and save. Check that the `mode` and `limit` files, if present, contain 8 and 66. To compare edge detail and indirect noise at a higher ray cost, launch with `BG3PT_EDGE_REUSE=0` or `BG3PT_ROULETTE=0`.
+If the limit has no effect, check the `mode` and `limit` files in the log directory. If present, they should contain `8` and `70` respectively. To try the denser GI grid at the same output resolution, set `BG3PT_PERFORMANCE=0` before launching. This costs more GPU time.
 
 ## Scope and removal
 
-The game still supplies the camera, primary surfaces, lights as scene data, visible emissive art, post-processing and UI. A Vulkan layer can only trace geometry it observes. Expect possible shadows or reflections missing beyond the submitted scene, inaccurate secondary materials, noise, occasional ghosting and lighting differences. Split screen, all cinematics and all areas have yet to be verified. No minimum frame rate has been established across the game.
+The game still supplies the camera, primary surfaces, lights as scene data, visible emissive art, post-processing and UI. A Vulkan layer can only trace geometry it observes. Expect occasional missing shadows and reflections outside the camera view, approximate secondary materials, noise and ghosting. Hair can still look brighter from behind. Narrow shafts of sunlight can be softer and less stable in motion than the originals. Split screen, all cinematics and all areas have yet to be verified. No minimum frame rate has been established across the game.
 
 To turn BG3PT off completely, close BG3 and launch it normally without the wrapper. To uninstall, delete the extracted mod folder and, if desired, its dedicated state directory. No files need to be removed from the game directory.

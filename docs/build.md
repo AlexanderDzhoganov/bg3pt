@@ -26,6 +26,8 @@ python3 tools/package.py both
 
 You can run just one build script and pass `linux` or `windows` to the packaging tool. It produces launchable folders and ZIPs under `out/`. See [the launch instructions](PLAY.md) for runtime requirements. Do not mix libraries and shaders from different builds.
 
+The Windows package includes a native file picker and a PowerShell launcher. CMake generates the native launcher's shader list before adding test fixtures. On Windows, run `python tests/windows_launcher.py path\to\bg3pt-windows` with a current Python 3 interpreter to check the extracted files without launching the game. Packaging the same compiled files again with the same toolchain uses a fixed ZIP date and honors `SOURCE_DATE_EPOCH` for the PE timestamp.
+
 ## In-game measurements
 
 Use a separate run directory and an offline save for reproducible tests. On this workstation the optional `tools/test-linux 1` developer harness copies the second most recently modified save to a private home under `.local/test`. It expects a native installation, an existing local profile and graphics settings, Gamescope with a headless backend, Bubblewrap, and Steam Linux Runtime. The harness runs for a bounded time. It takes a snapshot of the layer and prevents writes to the original profile. It sets DLSS Quality on the copy by default. Launch with `TEST_DLAA=1 tools/test-linux 1` for native 3840 × 2160 with DLAA. The timing check deliberately excludes these captures. It does not automate menu input. The default 420-second timeout includes shader compilation. Allow extra time on a machine with an empty shader cache, for example `BG3PT_TEST_SECONDS=3600 TEST_DLAA=1 tools/test-linux 1`.
@@ -50,6 +52,8 @@ The frame audit checks that recognized opaque dye and layered materials have a s
 The material probe traces one independent proposal per sample. For an unresolved secondary hit on a streamed mesh, the report matches the triangle to its vertex and fragment shaders using the recorded draw order. A gap represents a culled draw. Both auxiliary geometry streams are included. For a cached mesh, check `bounce fallback` in the layer log for the buffer serials and index range.
 
 The default `BG3PT_GI_REUSE=2` draws a previous receiver from the reprojected pixel or a nearby disk, with 60% and 40% probability respectively at the default spatial budget. It caps their history weights at two and one samples. Raise `BG3PT_SPATIAL` above 1 to include additional neighbors. Use reuse mode 0 for fresh pilots only, 1 to diagnose uncorrected reuse, or 3 for corrected temporal reuse alone. In a profiling session the `gi_reuse` file selects the same values. A manual mode 8 capture also reports independent path estimates and the locations and components of the brightest samples for each linear output.
+
+### Sampling at 4K
 
 With RR on build 4.1.1.7854485, a 2560 × 1440 input and 3840 × 2160 output select the faster sampling profile. Look for `GI stride=3x3 sampleGlossy=1 glossyRoulette=1` in the layer log. Native DLAA uses 2 × 2 and leaves both options off. Set `BG3PT_PERFORMANCE=0` or `1` to override the automatic selection with RR enabled. The following settings override individual parts of the profile.
 
@@ -103,7 +107,33 @@ Without `--seconds`, the tool reads an existing `timings.tsv`. The host check co
 
 When every GPU timestamp is valid, `gpu_reconstruction.geometry_groups` groups intervals by the geometry work in the frame that ends each interval. It distinguishes full builds and refits and, when available, frames with or without new static geometry uploads. The first frame supplies the initial timestamp. An interval over 16.67 ms includes work outside the geometry pass, so use the stage timings to investigate the association.
 
-For a profiling run, set `BG3PT_STAGE_TIMESTAMPS=1` before launch. The report adds medians, p99 and worst GPU times for geometry, indirect lighting, direct lighting and resolve, refinement rays, volume lighting, sky, aerial scattering and light selection. The geometry summary separates full builds of the main dynamic acceleration structure from refits. It counts particle builds and reports how many refits accommodated changes to camera visibility. `entered_triangles_peak` and `hidden_triangles_peak` describe the largest differences against the last full build. To compare against rebuilding on every change in view geometry, set `BG3PT_VIEW_REFIT=0` before launch. The maximum number of triangles that can enter and leave before rebuilding is controlled by `BG3PT_REFIT_PERMILLE`. The default `-1` allows 12.5% change relative to the last full build. Large displacements trigger an immediate rebuild and tighten the allowance to 1% for the next 120 builds. A value from 0 to 250 sets a fixed limit in thousandths. When profiling, write a value to `refit_permille` next to `mode` to override the setting, or `-1` to resume automatic selection. Set `BG3PT_PARTICLE_BLAS=0` to keep all animated triangles in the main structure and disable both optimizations. The camera, transient and newly visible geometry use a single Vulkan build command when there is enough disjoint scratch space. Set `BG3PT_BATCH_BLAS=0` to issue the builds separately. The `static_mesh_builds` summary counts newly built static meshes, separating the camera from the additional shadow geometry. `caster_declined` counts requests that exceeded the cache. Redundant requests can still share an existing textured mesh when the scene is assembled. Stage measurements use extra timestamp commands. Use the default settings for a final timing run.
+### Profiling a change
+
+Set `BG3PT_STAGE_TIMESTAMPS=1` before launch to time geometry, indirect lighting, direct lighting and resolve, refinement rays, volumes, sky, aerial scattering and light selection separately. The report includes medians, p99 and the slowest frame for each stage. Repeat the final test with the extra timestamp commands off.
+
+**Sampling**
+
+These settings isolate parts of the [sampling profile](#sampling-at-4k). The GI grid controls the spacing between proposals. Shading and final visibility still run at the input resolution.
+
+| Experiment | Launch setting | What changes |
+| --- | --- | --- |
+| Denser sampling at DLSS Quality | `BG3PT_PERFORMANCE=0` | Select the native profile for GI and glossy transport. |
+| Isolate GI grid density | `BG3PT_GI_STRIDE_X=2 BG3PT_GI_STRIDE_Y=2` | Change just the sampling strides. Both accept 1 through 3. |
+| Check diffuse path continuation | `BG3PT_COMPACT=0` | Continue paths inline instead of dispatching a separate pass for the active rays. |
+| Check moving shafts of light | `BG3PT_VOLUME_INTERLEAVE=0` | Disable cycling through the four corners of each 2 × 2 block in the fog grid. |
+| Check sun visibility in fog | `BG3PT_VOLUME_SPLIT=0` | Take one depth sample instead of one in each half of a slice. |
+
+Change one setting at a time. Use [the moving fog comparison](#comparing-hair-and-fog) to check stability. A timing capture alone cannot reveal shifts in brightness or holes in the image.
+
+**Geometry**
+
+Look at `static_mesh_builds` for newly built meshes in the camera and extra shadow geometry. `caster_declined` counts requests that exceeded the cache. Some declined requests can share a textured mesh already in the scene. The default cache holds up to 20,971,520 triangles on a discrete GPU with at least 20 GiB in one device-local heap. On other GPUs the game requests 7,340,032. The larger allocation can fall back to the smaller one. Set `BG3PT_RIGID_TRIANGLES` to override the request. Buffer limits and alignment can reduce the actual capacity.
+
+The geometry summary separates full builds from refits, counts particle builds and identifies refits that kept the layout while visibility changed. `entered_triangles_peak` and `hidden_triangles_peak` are the largest differences from the last full build. A change counts both incoming and outgoing triangles. The renderer checks the overall count and each of the opaque and alpha-tested groups separately, so a lot of foliage cannot hide a large change to the opaque geometry. Each group can change by at least one 4,096-triangle batch within the overall limit.
+
+- `BG3PT_REFIT_PERMILLE` sets a fixed limit in thousandths from 0 to 250. The larger cache profile defaults to 125 (12.5%). Other GPUs default to `-1`, which uses 12.5% and tightens to 1% for 120 stable frames after a large displacement. Displacement still triggers a rebuild with a fixed limit. With `BG3PT_STAGE_TIMESTAMPS=1`, you can change the setting between runs by writing the value to `refit_permille` next to `mode`.
+- `BG3PT_VIEW_REFIT=0` forces a rebuild on changes to view geometry. `BG3PT_PARTICLE_BLAS=0` also keeps transient triangles in the main structure.
+- `BG3PT_BATCH_BLAS=0` issues separate Vulkan build commands for the camera, transient and newly visible geometry. By default these builds share a command when they have enough disjoint scratch space.
 
 For a short diagnostic run, `BG3PT_TRACE_MOTION=1` logs the four draws with the most displaced samples after a refit. Each record includes a vertex shader identifier, mesh and instance references, and the previous owner of a sample at the same primitive offset. It also samples new mesh uploads every eight frames and records any batch of at least 16 jobs. For each category, the two counts give the number of acceleration structures and their total triangles. During timing it also reports unique mesh requests over 300 frames, including those that exceeded the cache. `distinctPositions` is the minimum storage in triangles if opaque surfaces could share geometry across material variants. The diagnostic adds GPU readback and logging. Leave it off during timing runs.
 
