@@ -540,6 +540,16 @@ void Geometry::retryCoverage(Command& c) {
     }
     batch.pending.clear();
 }
+bool Geometry::transientDraw(const Command::Raster& r, bool cutout, u32 vertices, u32 triangles) const {
+    if (!maxTransient || !cutout)
+        return false;
+    // The same mesh and instance count can describe a different group
+    // after visibility culling. At the wreck, samples of these two shaders
+    // moved over eight metres within a refit. Rebuild them with the debris
+    // while keeping the original transform feedback and alpha coverage.
+    return r.particles || (vertices <= 96 && triangles <= 128) || r.vertexHash == 0xe9155f3cdd7f8825ull ||
+           r.vertexHash == 0xb65fcbdf1bf5e77cull;
+}
 void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int offsetVertex,
                        u32 firstInstance, bool indexed) {
     auto& r = c.raster;
@@ -654,9 +664,7 @@ void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int o
     d.vk.CmdBindTransformFeedbackBuffersEXT(c.handle, 0, r.hasUV ? 2u : 1u, buffers, offsets, sizes);
     d.vk.CmdBeginTransformFeedbackEXT(c.handle, 0, 0, nullptr, nullptr);
     u32 allocated = u32(tris);
-    // Animated instances change size, placement and primitive count rapidly.
-    // Repack them at the end so they can be rebuilt separately without padding.
-    const bool animated = maxTransient && cutout && (r.particles || (vertices <= 96 && allocated <= 128));
+    const bool animated = transientDraw(r, cutout, vertices, allocated);
     if (!animated &&
         ((r.particles && vertices == 96) || (ordered && cutout && vertices <= 96 && allocated < 128))) {
         // These animated debris instances shrink to singular matrices.

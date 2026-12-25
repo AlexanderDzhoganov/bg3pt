@@ -1565,6 +1565,14 @@ struct SceneTest {
         // stale opaque triangle that must never appear in the BLAS.
         auto& r = f.c.raster;
         const auto capacity = geo.maxTransient;
+        Command::Raster group{};
+        require(!geo.transientDraw(group, true, 510, 850), "unclassified mesh became transient");
+        for (auto program : {0xe9155f3cdd7f8825ull, 0xb65fcbdf1bf5e77cull}) {
+            group.vertexHash = program;
+            require(!geo.transientDraw(group, false, 510, 850), "opaque mesh entered the cutout stream");
+            require(geo.transientDraw(group, true, 510, 850) == (capacity != 0),
+                    "moving cutout group did not follow transient capacity");
+        }
         for (u32 j = 0; j < (capacity ? 9u : 3u); ++j) {
             // Entries 3..7 move the foreground quad into the independent
             // stream, remove it for one frame and change optional geometry.
@@ -1615,7 +1623,9 @@ struct SceneTest {
                 }
                 vkCmdUpdateBuffer(cb, geo.scratch.buffer, geo.clipOffset() + first * 48ull,
                                   distant.size() * sizeof(Vec), distant.data());
-                r.textures->input[1].push_back({first, moving, moving, 6, 3, 0, 7, true});
+                group.vertexHash = j % 2 ? 0xe9155f3cdd7f8825ull : 0xb65fcbdf1bf5e77cull;
+                const bool animate = geo.transientDraw(group, true, moving * 3, moving);
+                r.textures->input[1].push_back({first, moving, moving, moving * 3, 3, 0, 7, animate});
                 r.textures->track(first, moving, true, 0);
                 first += moving;
                 moving += 2;

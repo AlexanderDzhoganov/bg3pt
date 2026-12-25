@@ -62,6 +62,7 @@ struct Geometry {
     bool recoverUV(Command&, u32 vertices, u32 instances, u32 first, int offset, u32 dst);
     void uploadUV(Command&);
     void retryCoverage(Command&);
+    bool transientDraw(const Command::Raster&, bool cutout, u32 vertices, u32 triangles) const;
     void capture(Command&, u32 vertices, u32 instances, u32 first, int offset, u32 firstInstance,
                  bool indexed);
     void finish(Command&);
