@@ -57,7 +57,7 @@ void main(uint2 t:SV_DispatchThreadID) {
     // atomics and preserving the layout of older diagnostic captures.
     if(i<126){
         uint glossy=0;
-        [loop]for(uint j=i;j<work[1].y;j+=126)glossy+=work[2+j].x>>31;
+        [loop]for(uint j=i;j<work[1].y;j+=126)glossy+=work[4+j].x>>31;
         data[extra+i].w=glossy;
     }
     if(i==126)data[extra+i].w=-1;

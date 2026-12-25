@@ -241,8 +241,7 @@ float3 specularAlbedo(Surface s){
     // RR's specular guide must describe the material, including the tint
     // of transmitted paths. A grazing card normal is not a strand mirror.
     [branch] if(s.kind==5){
-        float transmission=(s.fiber>>24)*(1.0/255);
-        return fiberEscape*s.f0+sq(fiberEscape)*transmission*s.diffuse*s.diffuse;
+        return fiberEscape*s.f0+fiberInternal(s,s.f0,1,1);
     }
     [branch] if(s.kind>=6){
         float3 sheen=clothColor(s);

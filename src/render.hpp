@@ -139,7 +139,7 @@ struct Restir {
             : GpuImage(d), paths(d), indirect(d), filtered{GpuImage(d), GpuImage(d)} {}
     };
     Device& d;
-    Kernel indirect{d}, resolve{d}, refine{d}, volume{d}, volumeFilter{d}, emitters{d};
+    Kernel indirect{d}, resolve{d}, refine{d}, continuation{d}, volume{d}, volumeFilter{d}, emitters{d};
     std::shared_ptr<MediumField> fogField;
     Kernel volumeGI{d}, volumeSmooth{d};
     Kernel scatter{d}, atmosphere{d}, clouds{d}, cloudFilter{d}, aerial{d};
@@ -172,14 +172,17 @@ struct Restir {
     u32 menuLights = envInt("BG3PT_MENU_LIGHTS", 1) ? (7u | (8u << 5) | (9u << 10) | (8u << 15)) : 0;
     // Independent controls for isolating the two atmospheric contributions in a trace.
     bool volumeLighting = true, aerialLighting = true;
+    bool interleave = envInt("BG3PT_VOLUME_INTERLEAVE", 0) != 0;
+    bool split = envInt("BG3PT_VOLUME_SPLIT", 0) != 0;
     int volumeMode = 8;
     bool multipleSky = envInt("BG3PT_MULTI_SKY", 1) != 0;
     int hazePercent = std::clamp(envInt("BG3PT_HAZE_PERCENT", 16), 0, 50);
     bool multiBounce = envInt("BG3PT_SECOND_BOUNCE", 1);
     bool roulette = envInt("BG3PT_ROULETTE", 1) != 0;
     bool edgeReuse = envInt("BG3PT_EDGE_REUSE", 1) != 0;
-    bool sampleGlossy = envInt("BG3PT_SAMPLE_GLOSSY", 0) != 0;
-    bool create(u32 w, u32 h);
+    bool sampleGlossy{}, glossyRoulette{};
+    bool compact = envInt("BG3PT_COMPACT", 1) != 0;
+    bool create(u32 w, u32 h, bool performance = false);
     bool fog(Command&, Geometry&);
     bool assign(Command&);
     void run(Command&, const Inputs&, Guides&, Geometry&, const CameraSnapshot&, int mode, bool rr,
@@ -266,6 +269,7 @@ struct Renderer {
     Geometry geo{d};
     DepthCoverage coverage;
     std::shared_ptr<Targets> active;
+    bool performance{};
     u64 generation{};
     Kernel inspect{d};
     Kernel guidesKernel{d};
@@ -283,7 +287,7 @@ struct Renderer {
     std::mutex skyMutex;
     bool initialized{};
     explicit Renderer(Device& d) : d(d) { mode = envInt("BG3PT_MODE", 8); }
-    u64 resolution(u32 w, u32 h, bool rr);
+    u64 resolution(u32 w, u32 h, bool rr, u32 outputW = 0, u32 outputH = 0);
     void disable(u64 epoch);
     bool matches(u32 w, u32 h) const { return inputSize.load() == ((u64(w) << 32) | h); }
     void beginPass(Command&);

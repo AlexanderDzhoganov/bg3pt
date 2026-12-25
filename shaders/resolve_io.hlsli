@@ -11,16 +11,22 @@
 [[vk::binding(23),vk::image_format("rgba16f")]] RWTexture2D<float4> guideNormal;
 [[vk::binding(24),vk::image_format("r16f")]] RWTexture2D<float> guideDistance;
 [[vk::binding(26)]] Texture2D<float3> emission;
-// Two uint2 header entries hold a VkDispatchIndirectCommand and a
-// pixel count. Split large frames over Y so even a full queue fits the
-// Vulkan workgroup-count limits. Each pixel contributes at most one task.
-#ifdef BG3PT_REFINE
+// Each pair of uint2 header entries holds a VkDispatchIndirectCommand
+// and a task count. The first is for primary tasks, the second for
+// compacted continuations. Split large frames across Y.
+#ifdef BG3PT_CONTINUE
 [[vk::binding(27)]] StructuredBuffer<uint2> work;
 #else
 [[vk::binding(27)]] RWStructuredBuffer<uint2> work;
 #endif
 uint workRows() {
     return 1+(params.size.x*params.size.y-1)/(128*32768);
+}
+uint continuationCapacity() {
+    return (params.size.x*params.size.y+7)/8;
+}
+uint continuationOffset(uint entry) {
+    return 4+params.size.x*params.size.y+8*entry;
 }
 float glossyBlend(Surface s) {
     // A one-sided GGX proposal cannot sample the transmitted fiber lobe.

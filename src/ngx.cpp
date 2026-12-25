@@ -254,8 +254,8 @@ Result create(VkCommandBuffer cb, NVSDK_NGX_Feature f, Params* p, Handle** h) {
             if (request && !ready)
                 log("RR unavailable, keeping the engine renderer");
             entry->owner = d.renderer;
-            entry->generation =
-                r.resolution(request && !ready ? 0 : w, request && !ready ? 0 : height, ready);
+            entry->generation = r.resolution(request && !ready ? 0 : w, request && !ready ? 0 : height, ready,
+                                             entry->targetW, entry->targetH);
             std::lock_guard guard(featuresMutex);
             features[*h] = entry;
         }

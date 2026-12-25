@@ -78,7 +78,7 @@ def populate(folder, build, windows):
     runtime_notices(folder / "notices", windows)
     targets = (ROOT / "cmake" / "Shaders.cmake").read_text()
     shaders = re.findall(r"^bg3pt_shader\((\w+)\)$", targets, re.MULTILINE)
-    if not {"indirect", "resolve", "forward", "particle", "scatter", "transport", "detail", "volume_probe", "volume_smooth", "cloud", "cloud_filter", "coverage_uv", "coverage_map", "albedo_map"}.issubset(shaders):
+    if not {"indirect", "resolve", "refine", "continuation", "forward", "particle", "scatter", "transport", "detail", "volume_probe", "volume_smooth", "cloud", "cloud_filter", "coverage_uv", "coverage_map", "albedo_map"}.issubset(shaders):
         raise ValueError("Unable to read the shader list")
     for name in shaders:
         shader = Path("shaders") / (name + ".spv")

@@ -95,8 +95,11 @@ uint tileIndex(uint2 tile) {
 }
 uint2 pilotAt(uint2 tile,uint frame) {
     uint selection=hash32(tileIndex(tile))+frame;
-    return min(params.size-1,uint2(tile.x*params.strideX+(selection%params.strideX),
-                    tile.y*params.strideY+((selection/params.strideX)%params.strideY)));
+    uint2 stride=uint2(params.strideX,params.strideY);
+    uint2 first=tile*stride;
+    // Visit each valid pixel once per rotation, even in a partial tile.
+    uint2 span=min(stride,params.size-first);
+    return first+uint2(selection%span.x,(selection/span.x)%span.y);
 }
 uint2 pilotPixel(uint2 tile){return pilotAt(tile,params.frame);}
 uint2 tileOf(uint2 pixel) {

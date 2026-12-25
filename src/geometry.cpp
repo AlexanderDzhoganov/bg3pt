@@ -318,17 +318,27 @@ bool Geometry::init(u32 capacity) {
     maxCutouts = envInt("BG3PT_CUTOUTS", 1) ? std::min(space / batch, groups(masked, batch)) * batch : 0;
     u32 start = maxTriangles + maxCutouts;
     u32 budget = std::min(space - maxCutouts, start > 0xffffff ? 0u : 0x1000000u - start);
+    // The highest-detail outdoor views can request over ten million
+    // static triangles across the view and all shadow cascades. Allow
+    // that working set on large discrete GPUs. Preserve the 24-bit
+    // instance offset limit and smaller cards' memory budget.
+    bool large = false;
+    if (d.gameBuild && d.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+        for (u32 j = 0; j < d.memProps.memoryHeapCount; ++j) {
+            const auto& heap = d.memProps.memoryHeaps[j];
+            if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && heap.size >= (20ull << 30))
+                large = true;
+        }
+    int rigid = capacity < 65536 ? 8192 : (large ? 12 : 7) * 1024 * 1024;
     u32 count =
-        std::min(budget,
-                 u32(std::clamp(envInt("BG3PT_RIGID_TRIANGLES", capacity < 65536 ? 8192 : 7 * 1024 * 1024), 0,
-                                16000000))) /
-        256 * 256;
+        std::min(budget, u32(std::clamp(envInt("BG3PT_RIGID_TRIANGLES", rigid), 0, 16000000))) / 256 * 256;
     u32 limit = count ? (capacity < 65536 ? 32u : 16384u) : 1u;
     // Each TLAS custom index is a 24-bit triangle offset. Leave room for
     // a separate nonopaque stream without reducing the rigid mesh budget.
     if (ordered && start <= 0x1000000 && envInt("BG3PT_PARTICLE_BLAS", 1))
         maxTransient = std::min(maxCutouts, 256u * 1024);
-    layout.changeLimit = capacity < 65536 ? 250 : std::clamp(envInt("BG3PT_REFIT_PERMILLE", -1), -1, 250);
+    layout.changeLimit =
+        capacity < 65536 ? 250 : std::clamp(envInt("BG3PT_REFIT_PERMILLE", large ? 125 : -1), -1, 250);
     if (maxTransient && envInt("BG3PT_VIEW_REFIT", 1))
         maxNewOpaque = std::min(maxTriangles, 128u * 1024);
     const u32 instanceCapacity = limit + u32(maxTransient != 0) + u32(maxNewOpaque != 0);

@@ -18,11 +18,16 @@ struct Filter { uint history; };
 [[vk::binding(11)]] Texture3D<float4> indirect;
 
 #include "volume_history.hlsli"
+#include "beam.hlsli"
 
 float3 accumulate(float3 L,float3 center) {
     float3 location;
     float scale;
     if(!previousPosition(center,location,scale))return L;
+    // A subpixel projection jitter on a fixed camera must not repeatedly
+    // blur an otherwise stationary beam through the trilinear history.
+    float3 motion=abs(location-center);
+    if((config.history&2) && all(motion<float3(.16,.16,.001)))location=center;
     float3 old=previous.SampleLevel(linearClamp,previousSamplePoint(location),0);
     if(!all(isfinite(old)))return L;
     return lerp(L,old*scale,0.89);
@@ -39,13 +44,26 @@ void main(uint3 id:SV_DispatchThreadID) {
     // neither light nor weight. This also covers newly exposed pixels
     // whose history is unavailable during a pan.
     float3 uvw=center/float3(2*field.xy,field.z);
-    float3 radius=float3(0.45/field.xy,0);
-    float4 sample=incident.SampleLevel(linearClamp,uvw,0)*12;
-    sample+=incident.SampleLevel(linearClamp,uvw+radius,0);
-    sample+=incident.SampleLevel(linearClamp,uvw-radius,0);
-    radius.x=-radius.x;
-    sample+=incident.SampleLevel(linearClamp,uvw+radius,0);
-    sample+=incident.SampleLevel(linearClamp,uvw-radius,0);
+    float4 sample;
+    if(config.history&2) {
+        // Account for the measured corner when reconstructing. A sample
+        // at this texel's exact centre passes through at full weight.
+        float2 offset=beamOffset(config.history>>2,id.z);
+        float2 coord=(center.xy-offset)*.5;
+        // The last texel of an odd grid has a one-wide footprint.
+        if(id.x+1==size.x && (size.x&1))coord.x=field.x-0.5;
+        if(id.y+1==size.y && (size.y&1))coord.y=field.y-0.5;
+        sample=incident.SampleLevel(linearClamp,float3(coord/field.xy,uvw.z),0);
+        if(sample.w<=0)sample=incident[uint3(id.xy/2,id.z)];
+    }else{
+        float3 radius=float3(0.45/field.xy,0);
+        sample=incident.SampleLevel(linearClamp,uvw,0)*12;
+        sample+=incident.SampleLevel(linearClamp,uvw+radius,0);
+        sample+=incident.SampleLevel(linearClamp,uvw-radius,0);
+        radius.x=-radius.x;
+        sample+=incident.SampleLevel(linearClamp,uvw+radius,0);
+        sample+=incident.SampleLevel(linearClamp,uvw-radius,0);
+    }
     float3 L=sample.xyz/max(sample.w,0.001);
     // The indirect estimate varies more slowly with position than
     // sun visibility. Blend adjacent depth slabs before normalizing.
@@ -54,7 +72,7 @@ void main(uint3 id:SV_DispatchThreadID) {
     float3 dz=float3(0,0,0.6/coarse.z);
     float4 gi=indirect.SampleLevel(linearClamp,c-dz,0)+indirect.SampleLevel(linearClamp,c+dz,0);
     L+=gi.rgb/max(gi.w,0.001);
-    if(config.history!=0 && repro.row[9].w==0)
+    if((config.history&1) && repro.row[9].w==0)
         L=accumulate(L,center);
     // Truncating R11G11B10 at every history step progressively removes
     // energy, especially from blue. Round before the formatted write.

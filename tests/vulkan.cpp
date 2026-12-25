@@ -224,7 +224,7 @@ void checkMeshEviction() {
         slot->seen = seen;
         slot->requested = requested;
         pool.cursor += size;
-        pool.table.emplace(slot->shape.key(), slot.get());
+        pool.table.emplace(slot->shape, slot.get());
         return pool.slots.emplace_back(std::move(slot)).get();
     };
     auto recent = page(8192, 67, 82);
@@ -250,6 +250,19 @@ void checkMeshEviction() {
             "evicted visible mesh or reused undersized page");
     patch.count = 90;
     require(pool.acquire(geo, patch, 100) == small, "missed smaller page");
+    // Both vertex/index pairs used to produce the same lookup key.
+    // Keep the first page live while a second shadow caster requests
+    // exactly the same range in a different pair of GPU buffers.
+    patch.count = 8192;
+    patch.vertex = 8;
+    patch.index = 9;
+    auto* a = pool.acquire(geo, patch, 150, true);
+    const auto first = patch;
+    patch.vertex = 12;
+    patch.index = 11;
+    auto* b = pool.acquire(geo, patch, 150, true);
+    require(a && b && a != b && pool.find(first) == a && pool.find(patch) == b,
+            "independent shadow casters displaced one another");
 }
 void checkMaterialReuse() {
     Device device{};
@@ -636,7 +649,7 @@ struct SceneTest {
     GpuImage diffuse{d}, specular{d};
     Vec *world{}, *lights{}, *eyeRows{};
     float* exposure{};
-    GpuImage *primaryDepth{}, *primaryMaterial{}, *primaryFiber{};
+    GpuImage *primaryDepth{}, *primaryBase{}, *primaryMaterial{}, *primaryFiber{};
     u32* cell{};
     explicit SceneTest(Fixture& f) : f(f) {}
     void* buffer(Descriptor& out, u32 bytes, VkDescriptorType type = SSBO) {
@@ -669,7 +682,7 @@ struct SceneTest {
         require(geo.init(capacity), "geometry");
         require(g.create(w, h), "guides");
         require(restir.create(w, h), "kernels");
-        require(readback.create(w * h * 4 + 16, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true), "readback");
+        require(readback.create(w * h * 4 + 32, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true), "readback");
         require(reservoir.create(w * h * 16, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true), "reservoir readback");
         f.begin();
         v.width = w;
@@ -711,6 +724,7 @@ struct SceneTest {
         }
         image(v.normal, VK_FORMAT_R16G16_SFLOAT, {0.5f, 0.5f, 0, 0});
         image(v.base, VK_FORMAT_R8G8B8A8_UNORM, {128.f / 255, 128.f / 255, 128.f / 255, 0});
+        primaryBase = images.back().get();
         image(v.material, VK_FORMAT_R8G8B8A8_UNORM, {128.f / 255, 0, 0, 0});
         primaryMaterial = images.back().get();
         image(v.fiber, VK_FORMAT_R8G8B8A8_UNORM, {1, 248.f / 255, 0, 1});
@@ -924,9 +938,9 @@ struct SceneTest {
                     u32 x = (id ^ (id >> 16)) * 0x7feb352du;
                     x = (x ^ (x >> 15)) * 0x846ca68bu;
                     u32 index = (x ^ (x >> 16)) + restir.pass - 1;
-                    u32 i = id % restir.tilesX * restir.strideX + index % restir.strideX;
-                    u32 j = id / restir.tilesX * restir.strideY + (index / restir.strideX) % restir.strideY;
-                    return std::min(h - 1, j) * w + std::min(w - 1, i);
+                    u32 i = id % restir.tilesX * restir.strideX, j = id / restir.tilesX * restir.strideY;
+                    u32 spanX = std::min(w - i, restir.strideX), spanY = std::min(h - j, restir.strideY);
+                    return (j + (index / spanX) % spanY) * w + i + index % spanX;
                 };
                 for (int j = 0; j < 12; ++j) {
                     render(7, 1, false);
@@ -1160,6 +1174,49 @@ struct SceneTest {
         restir.roulette = savedRoulette;
         std::cout << "spot indirect mean=" << full << " roulette=" << thinned << "\n";
         require(full > .02 && std::abs(thinned - full) < full * .065, "diffuse continuation probability");
+        // A smooth dielectric reflects the same unlit wall. Any light
+        // in the specular output must survive the extra diffuse bounce.
+        // Check the compensation and the number of paths reaching the wall.
+        f.begin();
+        clear(*primaryMaterial, {0.1f, 0.5f, 0, 0});
+        f.submit();
+        const bool savedGlossy = restir.glossyRoulette;
+        const bool savedCompact = restir.compact;
+        restir.roulette = false;
+        restir.compact = false;
+        restir.pass = first;
+        render(7, 1, true, true);
+        auto pixels = static_cast<const u32*>(readback.ptr);
+        std::vector<u32> reference(pixels, pixels + w * h);
+        restir.compact = true;
+        restir.pass = first;
+        render(7, 1, true, true);
+        require(pixels[w * h + 7] > groups(w * h, 8), "missing continuation queue overflow");
+        require(std::equal(reference.begin(), reference.end(), pixels),
+                "compaction changed the reflected path sample");
+        auto reflected = [&](bool thin) {
+            restir.roulette = restir.glossyRoulette = thin;
+            restir.pass = first;
+            double sum = 0;
+            constexpr int frames = 96;
+            for (int j = 0; j < frames; ++j) {
+                render(7, 1, true, true);
+                auto counts = static_cast<const u32*>(readback.ptr) + w * h;
+                require(counts[3] == w * h, "missing reflection tasks");
+                sum += average();
+            }
+            return sum / frames;
+        };
+        double reflectedFull = reflected(false), reflectedThin = reflected(true);
+        std::cout << "spot reflected mean=" << reflectedFull << " roulette=" << reflectedThin << "\n";
+        require(reflectedFull > .0001 && std::abs(reflectedThin - reflectedFull) < reflectedFull * .07,
+                "reflection continuation probability");
+        restir.roulette = savedRoulette;
+        restir.glossyRoulette = savedGlossy;
+        restir.compact = savedCompact;
+        f.begin();
+        clear(*primaryMaterial, {128.f / 255, 0, 0, 0});
+        f.submit();
         // A disabled or reassigned emitter can keep exactly the same slot
         // and type. Indirect energy from *either* vertex must be retired on
         // the first frame, even when the light count does not change.
@@ -1210,6 +1267,21 @@ struct SceneTest {
         require(old.expired(), "resize resources did not retire");
         r.disable(next);
         require(!r.inputSize && !r.useRR, "feature shutdown");
+        if (!std::getenv("BG3PT_PERFORMANCE")) {
+            const auto prior = d.gameBuild;
+            d.gameBuild = 7854485;
+            r.resolution(2560, 1440, true, 2560, 1440);
+            require(!r.performance, "native 1440p inherited the 4K sampling profile");
+            r.active = std::make_shared<Targets>(d);
+            r.active->guides.width = 2560;
+            r.active->guides.height = 1440;
+            r.resolution(2560, 1440, true, 3840, 2160);
+            require(r.performance && !r.active, "4K Quality retained the native resolution history");
+            r.resolution(3840, 2160, true, 3840, 2160);
+            require(!r.performance, "4K DLAA inherited the upscaling profile");
+            r.disable(r.generation);
+            d.gameBuild = prior;
+        }
         std::cout << "resize and history retirement passed\n";
     }
     void emitterScene() {
@@ -4348,7 +4420,7 @@ struct SceneTest {
         copy.imageExtent = {w, h, 1};
         vkCmdCopyImageToBuffer(cb, readSpecular ? specular.image : diffuse.image, VK_IMAGE_LAYOUT_GENERAL,
                                readback.buffer, 1, &copy);
-        VkBufferCopy header{0, VkDeviceSize(w) * h * 4, 16};
+        VkBufferCopy header{0, VkDeviceSize(w) * h * 4, 32};
         vkCmdCopyBuffer(cb, restir.work.buffer, readback.buffer, 1, &header);
         VkBufferCopy range{0, 0, reservoir.size};
         vkCmdCopyBuffer(cb, current.direct.buffer, reservoir.buffer, 1, &range);
@@ -4359,6 +4431,11 @@ struct SceneTest {
         require(q[1] == groups(w * h, 128 * 32768) && q[2] == 1 && q[3] <= w * h &&
                     q[0] == groups(q[3], 128 * q[1]),
                 "indirect dispatch dimensions");
+        require(q[5] == q[1] && q[6] == 1 && q[7] <= q[3] &&
+                    q[4] == groups(std::min(q[7], groups(w * h, 8)), 128 * q[1]),
+                "continuation dispatch dimensions");
+        if (!restir.compact)
+            require(!q[7], "unexpected continuation tasks");
         if (mode == 6 || mode == 14 || mode == 9 || mode == 10)
             require(q[3] == 0, "unnecessary fresh paths");
     }
@@ -4432,8 +4509,9 @@ struct SceneTest {
     // descriptors, reservoir selection and output conversion. The card
     // itself stays fixed, so an isotropic response cannot pass.
     void fiberScene() {
-        auto setup = [&](bool vertical, float scatter, float transmit) {
+        auto setup = [&](bool vertical, float scatter, float transmit, float pigment = 128.f / 255) {
             f.begin();
+            clear(*primaryBase, {pigment, pigment, pigment, 0});
             clear(*primaryMaterial, {108.f / 255, .5f, scatter, 5.f / 255});
             // Two 12-bit octahedral axes: (2048,4095) and (4095,2048).
             clear(*primaryFiber,
@@ -4469,6 +4547,16 @@ struct SceneTest {
         render(6, 1, true, true);
         float transmitted = center();
         require(transmitted > opaque + 0.01f, "fiber transmission missing");
+        // Differencing the transmission mask removes the reflected paths.
+        // At fixed incidence, TT crosses the pigment exactly once.
+        setup(true, 1, 0, 64.f / 255);
+        render(6, 1, true, true);
+        float blockedHalf = center();
+        setup(true, 1, 1, 64.f / 255);
+        render(6, 1, true, true);
+        float ttRatio = (center() - blockedHalf) / (transmitted - opaque);
+        std::cout << "strand TT at half pigment=" << ttRatio << "\n";
+        require(std::abs(ttRatio - .5f) < .035f, "incorrect attenuation of a single fiber traversal");
         world[0] = sun;
         setup(false, 1, 1);
         render(7, 6);

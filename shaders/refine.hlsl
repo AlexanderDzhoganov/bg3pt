@@ -1,14 +1,51 @@
 // Run divergent fresh reflection / disocclusion paths in full subgroups.
 // Continue the RNG after the pilot lookup to preserve its proposal law.
-#define BG3PT_REFINE
 #include "resolve_io.hlsli"
 #include "bounce.hlsli"
+
+#ifndef BG3PT_CONTINUE
+// Most first hits require no diffuse continuation. Pack the surviving
+// rays tightly to avoid running a nearly empty wave at the third vertex.
+// The bounded queue is an optimization. Overflow paths finish in place.
+bool deferRay(uint2 task,float3 radiance,Continuation ray,uint rng) {
+    uint count=WaveActiveCountBits(true);
+    uint prefix=WavePrefixCountBits(true);
+    uint first=0;
+    uint capacity=continuationCapacity();
+    if(WaveIsFirstLane()){
+        InterlockedAdd(work[3].y,count,first);
+        if(first<capacity) {
+            uint stride=128*workRows();
+            uint groups=(min(first+count,capacity)+stride-1)/stride;
+            if(first<=stride*(groups-1))InterlockedMax(work[2].x,groups);
+        }
+    }
+    uint entry=WaveReadLaneFirst(first)+prefix;
+    if(entry>=capacity)return false;
+    uint base=continuationOffset(entry);
+    work[base]=task;
+    work[base+1]=asuint(ray.origin.xy);
+    work[base+2]=asuint(float2(ray.origin.z,ray.direction.x));
+    work[base+3]=asuint(ray.direction.yz);
+    work[base+4]=asuint(ray.weight.xy);
+    work[base+5]=uint2(asuint(ray.weight.z),rng);
+    work[base+6]=asuint(radiance.xy);
+    work[base+7]=uint2(asuint(radiance.z),0);
+    return true;
+}
+#endif
 
 [numthreads(128,1,1)]
 void main(uint2 group:SV_GroupID,uint lane:SV_GroupIndex) {
     uint entry=(group.x*workRows()+group.y)*128+lane;
+#ifdef BG3PT_CONTINUE
+    if(entry>=min(continuationCapacity(),work[3].y))return;
+    uint base=continuationOffset(entry);
+    uint2 task=work[base];
+#else
     if(entry>=work[1].y)return;
-    uint2 task=work[2+entry];
+    uint2 task=work[4+entry];
+#endif
     uint index=task.x&0x7fffffffu;
     uint2 pixel=uint2(index%params.size.x,index/params.size.x);
     uint rng=task.y;
@@ -23,12 +60,46 @@ void main(uint2 group:SV_GroupID,uint lane:SV_GroupIndex) {
         l=sampleDirection(s,pdf,rng);
     }
     Lobes fresh=(Lobes)0;
-    float distance=65504;
+#ifndef BG3PT_CONTINUE
+    if(params.flags&1)guideDistance[pixel]=65504;
+#endif
     if(pdf>1.e-9){
-        Path ray=tracePath(s,l,rng);
-        fresh=weighted(bsdf(s,l),ray.radiance/pdf);
-        if(!ray.environment && (support||dot(l,reflect(-s.v,s.n))>0.85))
-            distance=length(ray.endpoint-pathOrigin(s,l));
+#ifdef BG3PT_CONTINUE
+        // Replay only the primary direction draw from its seed. Keep
+        // both vertex estimates in float until the final formatted write.
+        Continuation next;
+        next.origin=asfloat(uint3(work[base+1],work[base+2].x));
+        next.direction=asfloat(uint3(work[base+2].y,work[base+3]));
+        next.weight=asfloat(uint3(work[base+4],work[base+5].x));
+        uint state=work[base+5].y, lamps=0;
+        float3 radiance=asfloat(uint3(work[base+6],work[base+7].x));
+        radiance+=shadeContinuation(next,lamps,state);
+#else
+        // A dielectric's faint reflected light rarely needs as many
+        // continuations as a mirror. Always trace the first hit and its
+        // direct lighting. Thin only the next diffuse bounce, compensating
+        // surviving paths in sampleContinuation.
+        float importance=1;
+        if(support && (params.flags&(1u<<30))) {
+            float3 f=specularAlbedo(s);
+            importance=clamp(1.5*sqrt(max(f.x,max(f.y,f.z))),0.3,1);
+        }
+        Surface bounce;
+        Path ray=traceVertex(s,l,rng,bounce);
+        float3 radiance=ray.radiance;
+        if(!ray.environment) {
+            if((params.flags&1) && (support||dot(l,reflect(-s.v,s.n))>0.85))
+                guideDistance[pixel]=length(ray.endpoint-pathOrigin(s,l));
+            Continuation next;
+            if(sampleContinuation(bounce,rng,importance,next)){
+                if(params.flags>>31) {
+                    if(deferRay(task,radiance,next,rng))return;
+                }
+                radiance+=shadeContinuation(next,ray.lamps,rng);
+            }
+        }
+#endif
+        fresh=weighted(bsdf(s,l),radiance/pdf);
     }
     // The full-resolution resolve has already added the eye-ray source.
     // Extra contributions see only its transmittance.
@@ -40,5 +111,4 @@ void main(uint2 group:SV_GroupID,uint lane:SV_GroupIndex) {
         diffuse[pixel]=sanitize(diffuse[pixel]+fresh.diffuse);
     }
     specular[pixel]=sanitize(specular[pixel]+fresh.specular*(support?glossyBlend(s):1));
-    if(params.flags&1)guideDistance[pixel]=distance;
 }

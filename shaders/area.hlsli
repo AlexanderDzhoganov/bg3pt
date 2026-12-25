@@ -47,7 +47,7 @@ float4 menuSphere(uint i){
     return float4(970,-133,-1076,8);
 }
 bool inMenuSet(){
-    return params.mode!=10 && (params.flags>>10)!=0 &&
+    return params.mode!=10 && ((params.flags>>10)&0xfffffu)!=0 &&
            all(abs(world.row[15].xy-float2(350,600))<0.01) &&
            dot(world.row[0].xyz,float3(-0.072416,0.64550,-0.76032))>0.9999;
 }

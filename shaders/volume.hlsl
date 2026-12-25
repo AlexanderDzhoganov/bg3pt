@@ -8,6 +8,7 @@
 [[vk::binding(13)]] StructuredBuffer<PackedGI> candidates;
 [[vk::binding(17),vk::image_format("rgba16f")]] RWTexture3D<float4> bounced;
 #include "medium.hlsli"
+#include "beam.hlsli"
 
 // Reconnect paths sampled in the local volume, including paths that
 // escape to the sky even when there is no visible surface on the camera
@@ -41,13 +42,22 @@ float3 indirectScattering(Surface s,uint3 cell,float3 forward,float g,inout uint
 // Direct sun visibility can change within one depth interval of the
 // bounce grid. Project the two depth strata separately so that a thin
 // sun shaft cannot blink out along both layers on a single shadow miss.
-float4 directAt(float3 L,float3 ray,float3 forward,float slice,float g) {
+float3 sunlightAt(float3 ray,float slice) {
+    Surface s=(Surface)0;
+    s.p=ray*distanceAt(slice);
+    Incident sun=incidentAt(s,SUN);
+    if(any(sun.radiance>0) && unblocked(s,sun.l,sun.distance,true))return sun.radiance;
+    return 0;
+}
+float4 directAt(float3 L,float3 ray,float z,float jitter,float g) {
     if(params.mode!=7 && world.row[15].w>0){
-        Surface s=(Surface)0;
-        s.p=ray*distanceAt(slice);
-        Incident sun=incidentAt(s,SUN);
-        if(any(sun.radiance>0) && unblocked(s,sun.l,sun.distance,true))
-            L+=sun.radiance*(phase(sun.l,forward,g)*world.row[15].w);
+        // A thin shaft can traverse just part of a far depth slice.
+        // Paired samples cover both halves without widening it in XY.
+        bool split=(params.flags&(1u<<30))!=0;
+        float u=jitter*(split?0.5:1);
+        float3 sun=sunlightAt(ray,z+u);
+        if(split)sun=(sun+sunlightAt(ray,z+u+0.5))*0.5;
+        L+=sun*(phase(world.row[0].xyz,normalize(ray),g)*world.row[15].w);
     }
     return float4(all(isfinite(L))?clamp(L*32.0,0,64000):0,1);
 }
@@ -120,21 +130,34 @@ void main(uint3 id:SV_DispatchThreadID) {
     if(params.mode!=6)B=indirectScattering(s,id,fwd,g,seed);
     // Integration expects the light field in 32 times pre-exposed units.
     // A Bayer permutation gives each 2x2 neighbourhood all four depth
-    // quartiles. Advance by a base-two radical inverse so every ray also
-    // covers all sixteen bins in a sixteen-frame stationary sequence.
+    // quartiles. Advance by a base-two radical inverse so every ray
+    // visits all sixteen bins over sixteen visits to the same corner.
     // Neighbours share the scramble to retain their relative positions.
     uint scramble=hash32((id.x>>2)+extent.x*((id.y>>2)+extent.y*id.z));
     uint a=id.x^id.y;
     uint bin=((a&1)<<3)|((id.y&1)<<2)|(a&2)|((id.y>>1)&1);
-    uint zbin=bin^(reversebits(params.frame)>>28)^(scramble&15);
+    bool interleave=(params.flags>>31)!=0;
+    // Sweep all four depth quartiles on consecutive frames. Each
+    // corner also covers every stratum over the next sixteen cycles.
+    uint phase=params.frame&3;
+    uint sequence=interleave?((params.frame>>2)^phase):params.frame;
+    uint zbin=bin^(reversebits(sequence)>>28)^(scramble&15);
     float jitterZ=(zbin+random01(seed))*(1.0/16);
     float2 center=first+min(float2(2,2),float2(size)-first)*0.5;
     float2 dx=(xy-center)*0.38;
-    float3 ray=froxelRay(froxelUV(center+dx,size));
-    incident[lower]=directAt(L,ray,normalize(ray),z+jitterZ,g);
+    if(interleave) {
+        center=first+1.0;
+        dx=beamOffset(params.frame,z);
+    }
+    float3 ray=froxelRay(froxelUV(min(center+dx,float2(size)-0.5),size));
+    incident[lower]=directAt(L,ray,z,jitterZ,g);
     if(second){
-        ray=froxelRay(froxelUV(center-dx,size));
-        incident[upper]=directAt(L,ray,normalize(ray),z+1+jitterZ,g);
+        if(interleave) {
+            dx=-beamOffset(params.frame,z+1);
+            jitterZ=1-jitterZ;
+        }
+        ray=froxelRay(froxelUV(min(center-dx,float2(size)-0.5),size));
+        incident[upper]=directAt(L,ray,z+1,jitterZ,g);
     }
     bounced[id]=float4(all(isfinite(B))?clamp(B*32.0,0,64000):0,1);
 }

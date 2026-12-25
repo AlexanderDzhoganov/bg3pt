@@ -6,7 +6,7 @@ float4 layerRGBA(uint rgba){
     return float4(rgba&255,(rgba>>8)&255,(rgba>>16)&255,rgba>>24)/255.0;
 }
 float2 groundUV(uint v){return float2((v>>8)&255,v&255)/128.0;}
-uint texelAt(uint tri,float2 bary){
+uint texelAt(uint tri,float2 bary,bool opacityOnly=false){
     uint header=asuint(vertices[tri*3].w);
     uint tile=header>>20;
     if(tile==0){
@@ -19,9 +19,11 @@ uint texelAt(uint tri,float2 bary){
         if(cell.x+cell.y<7 && f.x+f.y>1)cell=7u-cell;
         uint bit=cell.x+8*cell.y;
         uint mask=asuint(vertices[tri*3+1+(bit>>5)].w);
+        bool covered=(mask&(1u<<(bit&31)))!=0;
+        if(opacityOnly)return covered?0xfe000000u:0;
         uint3 rgb=uint3(header,header>>6,header>>12)&63;
         rgb=(rgb*255+31)/63;
-        return rgb.x|(rgb.y<<8)|(rgb.z<<16)|((mask&(1u<<(bit&31)))?0xfe000000u:0);
+        return rgb.x|(rgb.y<<8)|(rgb.z<<16)|(covered?0xfe000000u:0);
     }
     float2 uv=float2((header>>10)&1023,header&1023)/1024.0;
     uint dx=asuint(vertices[tri*3+1].w),dy=asuint(vertices[tri*3+2].w);
@@ -44,6 +46,7 @@ uint texelAt(uint tri,float2 bary){
         float4 second=layerRGBA(materialAtlas[index+128]);
         float4 third=layerRGBA(materialAtlas[index+32768]);
         float4 combined=lerp(lerp(first,second,blend.x),third,blend.y);
+        if(opacityOnly)return combined.a>=0.5?0xfe000000u:0;
         uint3 c=uint3(saturate(combined.rgb)*255+0.5);
         return c.x|(c.y<<8)|(c.z<<16)|(combined.a>=0.5?0xfe000000u:0);
     }
@@ -77,7 +80,9 @@ float3 texelColor(uint t){
 // its depth prepass. For a cutout in front of that first surface there
 // cannot be a visible texel at the candidate. Keep unknown coverage opaque.
 bool covered(float3 position,uint2 size,uint index,float2 bary){
-    uint t=texelAt(index,bary);
+    // Any-hit queries only need alpha and the unknown-coverage sentinel.
+    // Delay colour unpacking and three-layer paint until the closest hit.
+    uint t=texelAt(index,bary,true);
     bool known=t!=0xffffffffu;
     if(known && (t>>24)>=128)return true;
 

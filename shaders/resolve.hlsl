@@ -25,8 +25,14 @@ Lobes sharedLighting(Surface s,uint2 pixel,out float distance,out bool support,i
         // A random nearby pixel can map straight back to the tile we
         // just rejected. Test the other three tiles meeting at this
         // pixel's corner, closer axial neighbours before the diagonal.
-        int2 adjacent=2*int2(pixel-tile*uint2(params.strideX,params.strideY))-1;
-        uint axis=hash32(pixel.x+pixel.y*params.size.x+params.frame)&1;
+        uint order=hash32(pixel.x+pixel.y*params.size.x+params.frame);
+        uint2 stride=uint2(params.strideX,params.strideY);
+        uint2 local=pixel-tile*stride;
+        // Pick the nearest edge on each axis. A centre pixel in an odd
+        // tile is equidistant from both neighbours, so alternate sides.
+        uint2 side=(2*local+(uint2(order>>1,order>>2)&1))>=stride;
+        int2 adjacent=2*int2(side)-1;
+        uint axis=order&1;
         bool found=false;
         [loop] for(uint j=0;j<3;++j) {
             int2 offset=j==2?adjacent:((axis^j)?int2(adjacent.x,0):int2(0,adjacent.y));
@@ -112,7 +118,7 @@ Lobes indirectLighting(Surface s,uint2 pixel,out float distance,inout uint rng) 
     }
     uint entry=WaveReadLaneFirst(first)+prefix;
     uint index=pixel.y*params.size.x+pixel.x;
-    work[2+entry]=uint2(index|(support?0x80000000u:0),rng);
+    work[4+entry]=uint2(index|(support?0x80000000u:0),rng);
     if(support)reused.specular*=1-blend;
     return reused;
 }

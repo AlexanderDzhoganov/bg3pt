@@ -267,8 +267,11 @@ VertexLayout rigidLayout(const VkGraphicsPipelineCreateInfo& ci, Hash hash) {
     return r;
 }
 u64 Shape::key() const {
-    u64 h = vertex ^ (index << 1);
+    // Independent resource generations often advance by the same small
+    // steps. Fold them in separately to preserve their order.
+    u64 h = vertex * 1099511628211ull;
     auto mix = [&](u64 x) { h = (h ^ x) * 1099511628211ull; };
+    mix(index);
     mix((u64(start) << 32) | stride);
     mix((u64(first) << 32) | indexSize);
     mix((u64(count) << 32) | u32(base));
@@ -744,16 +747,15 @@ bool RigidPool::init(u32 start, u32 count, u32 instanceCount) {
     return true;
 }
 RigidPool::Slot* RigidPool::find(const Shape& s) {
-    auto it = table.find(s.key());
-    return it != table.end() && it->second->shape == s ? it->second : nullptr;
+    auto it = table.find(s);
+    return it != table.end() ? it->second : nullptr;
 }
 RigidPool::Slot* RigidPool::acquire(Geometry& g, const Shape& s, u64 frame, bool caster) {
     if (auto slot = find(s)) {
         slot->seen = frame;
         return slot;
     }
-    const auto key = s.key();
-    if (table.contains(key) || !s.count || s.count > limit)
+    if (!s.count || s.count > limit)
         return nullptr;
     // The gather range starts at offset * 48. A 64-triangle block keeps
     // this aligned even on devices with 256 byte storage buffer alignment.
@@ -876,13 +878,13 @@ RigidPool::Slot* RigidPool::acquire(Geometry& g, const Shape& s, u64 frame, bool
     }
     if (reuse->shape.count) {
         ++recycled;
-        table.erase(reuse->shape.key());
+        table.erase(reuse->shape);
     }
     reuse->shape = s;
     reuse->seen = reuse->requested = frame;
     reuse->usable = 0;
     reuse->ready = false;
-    table.emplace(key, reuse);
+    table.emplace(s, reuse);
     return reuse;
 }
 

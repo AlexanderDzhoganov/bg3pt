@@ -17,6 +17,9 @@ struct Shape {
     bool operator==(const Shape&) const = default;
     u64 key() const;
 };
+struct ShapeHash {
+    size_t operator()(const Shape& s) const { return size_t(s.key()); }
+};
 
 struct TerrainSource {
     struct Params {
@@ -89,7 +92,8 @@ struct RigidPool {
     void measureRequests(u64 frame, const MeshBatch&, bool caster);
     std::vector<Observation> casters;
     std::vector<std::unique_ptr<Slot>> slots;
-    Map<u64, Slot*> table;
+    // Distinct meshes must coexist even if their lookup keys coincide.
+    std::unordered_map<Shape, Slot*, ShapeHash> table;
     // The shadow pass frequently omits UVs and binds no diffuse maps.
     // Reuse a matching textured BLAS only for an unambiguous opaque mesh.
     struct Material {

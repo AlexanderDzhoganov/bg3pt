@@ -58,9 +58,11 @@ float3 shadeVertex(float3 position,Hit hit,float3 incoming,out Surface bounce,ou
 #endif
     return result;
 }
-float3 shadeSecondary(float3 end,Hit hit,float3 incoming,out uint lamps,inout uint rng) {
-    Surface bounce;
-    float3 result=shadeVertex(end,hit,incoming,bounce,lamps,rng);
+struct Continuation {
+    float3 origin,direction,weight;
+};
+bool sampleContinuation(Surface bounce,inout uint rng,float importance,out Continuation ray) {
+    ray=(Continuation)0;
     // Diffuse continuation at the second vertex. In this cosine-weighted
     // proposal the cosine and 1/pi cancel the pdf. A finite third vertex
     // receives direct illumination and emission, never an ambient constant.
@@ -72,8 +74,8 @@ float3 shadeSecondary(float3 end,Hit hit,float3 incoming,out uint lamps,inout ui
         float survive=1;
 #ifndef BG3PT_TRANSPORT
         if(params.flags&16){
-            survive=clamp(1.5*max(albedo.x,max(albedo.y,albedo.z)),0.25,1);
-            if(random01(rng)>=survive)return result;
+            survive=max(0.1,importance*clamp(1.5*max(albedo.x,max(albedo.y,albedo.z)),0.25,1));
+            if(random01(rng)>=survive)return false;
         }
 #endif
         float2 u=random2(rng);
@@ -85,16 +87,6 @@ float3 shadeSecondary(float3 end,Hit hit,float3 incoming,out uint lamps,inout ui
         float fiberPdf=1;
         if(bounce.kind==5)l=sampleFiber(bounce,u,random01(rng),fiberPdf);
 #endif
-        float3 origin=pathOrigin(bounce,l);
-        Hit h=intersect(origin,l,350);
-        float3 radiance;
-        if(h.index==INVALID)radiance=skyRadiance(l);
-        else{
-            Surface third;
-            uint thirdLamp;
-            radiance=shadeVertex(origin+l*h.distance,h,l,third,thirdLamp,rng);
-            lamps|=thirdLamp<<10;
-        }
         float response=diffuseResponse(bounce.rough,max(0.035,dot(bounce.n,bounce.v)),
                                        saturate(dot(l,bounce.n)),saturate(0.5+0.5*dot(l,bounce.v)));
         response=transmitted?thinTransmission/max(1e-6,back):response/(1-back);
@@ -104,14 +96,28 @@ float3 shadeSecondary(float3 end,Hit hit,float3 incoming,out uint lamps,inout ui
             response=rcp(fiberPdf);
         }
 #endif
-        result+=albedo*(radiance*(response/survive));
+        ray.origin=pathOrigin(bounce,l);
+        ray.direction=l;
+        ray.weight=albedo*(response/survive);
+        return true;
     }
-    return result;
+    return false;
 }
-Path tracePath(Surface s,float3 l,inout uint rng) {
+float3 shadeContinuation(Continuation ray,inout uint lamps,inout uint rng) {
+    float3 l=ray.direction;
+    Hit h=intersect(ray.origin,l,350);
+    if(h.index==INVALID)return ray.weight*skyRadiance(l);
+    Surface third;
+    uint thirdLamp;
+    float3 L=shadeVertex(ray.origin+l*h.distance,h,l,third,thirdLamp,rng);
+    lamps|=thirdLamp<<10;
+    return ray.weight*L;
+}
+Path traceVertex(Surface s,float3 l,inout uint rng,out Surface bounce) {
     float3 origin=pathOrigin(s,l);
     Hit h=intersect(origin,l,350);
     Path p=(Path)0;
+    bounce=(Surface)0;
     if(h.index==INVALID) {
         p.environment=true;
         p.endpoint=l;
@@ -121,7 +127,17 @@ Path tracePath(Surface s,float3 l,inout uint rng) {
         p.endpoint=origin+l*h.distance;
         p.normal=h.normal;
         p.invGeometry=sq(h.distance)/max(0.0001,dot(p.normal,-l));
-        p.radiance=shadeSecondary(p.endpoint,h,l,p.lamps,rng);
+        p.radiance=shadeVertex(p.endpoint,h,l,bounce,p.lamps,rng);
+    }
+    return p;
+}
+Path tracePath(Surface s,float3 l,inout uint rng) {
+    Surface bounce;
+    Path p=traceVertex(s,l,rng,bounce);
+    if(!p.environment) {
+        Continuation ray;
+        if(sampleContinuation(bounce,rng,1,ray))
+            p.radiance+=shadeContinuation(ray,p.lamps,rng);
     }
     return p;
 }

@@ -28,6 +28,14 @@ float longitudinal(float x,float width) {
 // This escape probability is an approximation for cards, calibrated
 // against the range of direct and indirect responses on pale and dark hair.
 static const float fiberEscape=0.36;
+// Approximate the transmittance for one traversal with the authored
+// pigment. TT crosses the fiber once. TRT crosses it again after an
+// internal reflection, losing pigment and bundle throughput each time.
+float3 fiberInternal(Surface s,float3 F,float tt,float trt) {
+    float3 T=s.diffuse*fiberEscape;
+    float back=(s.fiber>>24)*(1.0/255);
+    return fiberEscape*(1-F)*(1-F)*T*(back*tt+T*F*trt);
+}
 Lobes fiberResponse(Surface s,float3 l) {
     float3 t=strandAxis(s.fiber);
     float sinI=clamp(dot(t,l),-1,1);
@@ -42,15 +50,13 @@ Lobes fiberResponse(Surface s,float3 l) {
     float3 F=s.f0+(1-s.f0)*fifth(1-sqrt(saturate(0.5+0.5*dot(l,s.v))));
     float3 through=1-F;
     float3 pigment=s.diffuse;
-    float back=(s.fiber>>24)*(1.0/255);
     // Each azimuthal profile integrates to one. The primary reflection
     // stays uncoloured. Passing through pigment tints both internal paths.
     float R=longitudinal(y+0.065*cosO,width)*c*0.25;
     float TT=longitudinal(y-0.032*cosO,0.8*width)*sq(1-h2)*(4*INV_PI/3);
     float TRT=longitudinal(y-0.098*cosO,2*width)*sq(h2)*(4*INV_PI/3);
     Lobes f;
-    float3 internal=pigment*through*through;
-    f.specular=fiberEscape*F*R+sq(fiberEscape)*internal*(pigment*(TT*back)+fiberEscape*F*TRT);
+    f.specular=fiberEscape*F*R+fiberInternal(s,F,TT,TRT);
     // Broad multiple scattering. The integral of cosI over the sphere
     // is pi squared. The card includes a small population of paths
     // that travel only half the pigment thickness.

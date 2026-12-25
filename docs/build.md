@@ -51,7 +51,12 @@ The material probe traces one independent proposal per sample. For an unresolved
 
 The default `BG3PT_GI_REUSE=2` draws a previous receiver from the reprojected pixel or a nearby disk, with 60% and 40% probability respectively at the default spatial budget. It caps their history weights at two and one samples. Raise `BG3PT_SPATIAL` above 1 to include additional neighbors. Use reuse mode 0 for fresh pilots only, 1 to diagnose uncorrected reuse, or 3 for corrected temporal reuse alone. In a profiling session the `gi_reuse` file selects the same values. A manual mode 8 capture also reports independent path estimates and the locations and components of the brightest samples for each linear output.
 
-Set `BG3PT_SAMPLE_GLOSSY=1` to test stochastic blending of new and reused specular paths. This affects the roughness transition only. In a profiling session the control file `sample_glossy` accepts 0 or 1 and resets history. Compare `Fresh paths`, especially the glossy-only count, at a fixed camera and let RR settle before judging shimmer.
+With RR on build 4.1.1.7854485, a 2560 × 1440 input and 3840 × 2160 output select the faster sampling profile. Look for `GI stride=2x3 sampleGlossy=1 glossyRoulette=1` in the layer log. Native DLAA uses 2 × 2 and leaves both options off. Set `BG3PT_PERFORMANCE=0` or `1` to override the automatic selection with RR enabled. The following settings override individual parts of the profile.
+
+- `BG3PT_GI_STRIDE_X` and `BG3PT_GI_STRIDE_Y` set the indirect sampling footprint from 1 to 3 pixels per axis. The resolve still visits every pixel, including partial tiles at the edge.
+- `BG3PT_SAMPLE_GLOSSY=1` stochastically blends new and reused specular paths through the roughness transition. In a profiling session the control file `sample_glossy` accepts 0 or 1 and resets history. Compare `Fresh paths`, especially the glossy-only count, at a fixed camera and let RR settle before judging shimmer.
+- `BG3PT_GLOSSY_ROULETTE=1` reduces the chance of tracing an additional diffuse bounce for weak reflections. It keeps first hits and direct light, and compensates surviving paths for their selection probability.
+- `BG3PT_COMPACT=0` disables the separate dispatch that groups surviving continuation rays together. The default queue holds one eighth of the input pixel count, rounded up. Overflow paths finish in the first dispatch. The renderer test compares both routes with identical seeds.
 
 ### Comparing hair and fog
 

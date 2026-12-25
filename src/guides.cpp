@@ -21,7 +21,7 @@ void Guides::end(VkCommandBuffer cb) {
     for (auto g : {&diffuse, &specular, &normal, &distance})
         g->transition(cb, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
-u64 Renderer::resolution(u32 w, u32 h, bool rr) {
+u64 Renderer::resolution(u32 w, u32 h, bool rr, u32 outputW, u32 outputH) {
     std::lock_guard lock(guideMutex);
     enabled = false;
     useRR = rr;
@@ -29,8 +29,13 @@ u64 Renderer::resolution(u32 w, u32 h, bool rr) {
     lightingFrame = 0;
     resetFrame.store(d.frame.load() + 2);
     inputSize.store((u64(w) << 32) | h);
-    if (active && (active->guides.width != w || active->guides.height != h))
+    // A native 1440p view and a 4K Quality view have the same input
+    // dimensions. Only select the faster profile for the tested upscale.
+    bool upscale = d.gameBuild == 7854485 && w == 2560 && h == 1440 && outputW == 3840 && outputH == 2160;
+    bool next = rr && envInt("BG3PT_PERFORMANCE", upscale);
+    if (active && (active->guides.width != w || active->guides.height != h || next != performance))
         active.reset();
+    performance = next;
     if (active) {
         active->camera = {};
         active->restir.previous = {};
@@ -93,7 +98,7 @@ bool Renderer::recordGuides(Command& c, const Inputs& v) {
     }
     int current = mode.load();
     if (current >= 6) {
-        if (!restir.width && !restir.create(v.width, v.height)) {
+        if (!restir.width && !restir.create(v.width, v.height, performance)) {
             log("ReSTIR unavailable, retaining game lighting");
             failed.store(true);
             return false;

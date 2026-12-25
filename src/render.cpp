@@ -684,6 +684,28 @@ void Renderer::present() {
                 option("roulette", &Restir::roulette);
                 option("edge_reuse", &Restir::edgeReuse);
                 option("sample_glossy", &Restir::sampleGlossy);
+                option("glossy_roulette", &Restir::glossyRoulette);
+                option("compact", &Restir::compact);
+                std::ifstream stride(dataDir() / "gi_stride");
+                u32 x, y;
+                if (stride >> x >> y && x >= 1 && x <= 3 && y >= 1 && y <= 3) {
+                    std::lock_guard lock(guideMutex);
+                    if (active) {
+                        auto& r = active->restir;
+                        auto w = groups(r.width, x), h = groups(r.height, y);
+                        // Only the active prefix of each history buffer changes.
+                        // An old pilot index is meaningless in the new grid.
+                        if ((r.strideX != x || r.strideY != y) &&
+                            u64(w) * h * 32 <= r.history[0].indirect.size) {
+                            r.strideX = x;
+                            r.strideY = y;
+                            r.tilesX = w;
+                            r.tilesY = h;
+                            r.previous = {};
+                            log("GI stride=%ux%u tiles=%ux%u", x, y, w, h);
+                        }
+                    }
+                }
                 option("multi_sky", &Restir::multipleSky);
                 std::ifstream medium(dataDir() / "volume_mode");
                 if (medium >> value && value >= 6 && value <= 8) {
@@ -695,6 +717,8 @@ void Renderer::present() {
                     }
                 }
                 option("volume_light", &Restir::volumeLighting);
+                option("volume_interleave", &Restir::interleave);
+                option("volume_split", &Restir::split);
                 option("aerial_light", &Restir::aerialLighting);
             }
         }

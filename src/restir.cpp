@@ -413,9 +413,13 @@ Restir::~Restir() {
     if (linearClamp)
         d.vk.DestroySampler(d.handle, linearClamp, nullptr);
 }
-bool Restir::create(u32 w, u32 h) {
-    strideX = std::clamp(envInt("BG3PT_GI_STRIDE_X", 2), 1, 2);
-    strideY = std::clamp(envInt("BG3PT_GI_STRIDE_Y", 2), 1, 2);
+bool Restir::create(u32 w, u32 h, bool performance) {
+    strideX = std::clamp(envInt("BG3PT_GI_STRIDE_X", 2), 1, 3);
+    strideY = std::clamp(envInt("BG3PT_GI_STRIDE_Y", performance ? 3 : 2), 1, 3);
+    sampleGlossy = envInt("BG3PT_SAMPLE_GLOSSY", performance) != 0;
+    glossyRoulette = envInt("BG3PT_GLOSSY_ROULETTE", performance) != 0;
+    log("GI stride=%ux%u sampleGlossy=%u glossyRoulette=%u compact=%u", strideX, strideY, u32(sampleGlossy),
+        u32(glossyRoulette), u32(compact));
     spatial = std::clamp(envInt("BG3PT_SPATIAL", 1), 0, 4);
     candidates = std::clamp(envInt("BG3PT_LOCAL_CANDIDATES", 4), 1, 32);
     tilesX = groups(w, strideX);
@@ -426,9 +430,11 @@ bool Restir::create(u32 w, u32 h) {
     if (!parameters.create(sizeof(Push),
                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT))
         return false;
-    if (!work.create(16 + u64(w) * h * 8,
-                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
-                         VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
+    const u64 pixels = u64(w) * h;
+    const u64 workBytes = 32 + pixels * 8 + ((pixels + 7) / 8) * 64;
+    if (workBytes > d.props.limits.maxStorageBufferRange ||
+        !work.create(workBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                                    VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
         return false;
     for (auto& set : history)
         if (!set.create(w, h, tilesX, tilesY))
@@ -445,7 +451,8 @@ bool Restir::create(u32 w, u32 h) {
                        sizeof(Push)))
         return false;
     if (!resolve.create("resolve", resolveBindings, sizeof(Push)) ||
-        !refine.create("refine", resolveBindings, sizeof(Push)))
+        !refine.create("refine", resolveBindings, sizeof(Push)) ||
+        !continuation.create("continuation", resolveBindings, sizeof(Push)))
         return false;
     const std::initializer_list<VkDescriptorType> fogLayout{
         UBO,       UBO,        UBO,  UBO,       SSBO, SSBO,  SSBO, SSBO, SSBO,
@@ -775,6 +782,10 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
         p.flags |= 128u;
     if (sampleGlossy)
         p.flags |= 256u;
+    if (glossyRoulette && mode != 10)
+        p.flags |= 1u << 30;
+    if (compact && mode != 10)
+        p.flags |= 1u << 31;
     if (mode != 10 && giReuse >= 2)
         p.flags |= 512u;
     if (mode == 10)
@@ -834,7 +845,8 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
             VK_ACCESS_TRANSFER_WRITE_BIT);
     d.vk.CmdUpdateBuffer(cb, parameters.buffer, 0, sizeof(p), &p);
     // Keep Y in sync with workRows() for images above 4,194,304 pixels.
-    const u32 header[] = {0, groups(width * height, 128 * 32768), 1, 0};
+    const u32 rows = groups(width * height, 128 * 32768);
+    const u32 header[] = {0, rows, 1, 0, 0, rows, 1, 0};
     d.vk.CmdUpdateBuffer(cb, work.buffer, 0, sizeof(header), header);
     barrier(d, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, queueStages, queueAccess);
     g.begin(cb);
@@ -955,6 +967,12 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
             d.trace.stamp(d, c, GpuPass::Refine, true);
         refine.bind(cb, resolveArgs, &p);
         d.vk.CmdDispatchIndirect(cb, work.buffer, 0);
+        if (compact) {
+            barrier(d, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, queueStages,
+                    queueAccess);
+            continuation.bind(cb, resolveArgs, &p);
+            d.vk.CmdDispatchIndirect(cb, work.buffer, 16);
+        }
         if (timing)
             d.trace.stamp(d, c, GpuPass::Refine, false);
         if (c.trace)
@@ -1064,7 +1082,7 @@ bool Restir::fog(Command& c, Geometry& geo) {
     if (!volumeLighting)
         reuse = 0;
     c.stats.volumeHistory += reuse;
-    p.flags = weatherFlags;
+    p.flags = weatherFlags | (interleave ? 1u << 31 : 0u) | (split ? 1u << 30 : 0u);
     p.cookieMask = cookieMask;
     p.alphaBase = geo.maxTriangles;
     // Volumetric candidates have their own 3D grid and no dependency on
@@ -1126,8 +1144,9 @@ bool Restir::fog(Command& c, Geometry& geo) {
     computeBarrier(d, c.handle);
     Arg resolveArgs[] = {params,  repro, viewport,  *fogField, prevField, maxSlice,
                          prevMax, scale, prevScale, linear,    output,    filtered};
+    u32 filter = reuse | (interleave ? 2u | ((p.frame & 3u) << 2) : 0u);
     volumeFilter.run(c.handle, groups(size.width, 8), groups(size.height, 4), groups(size.depth, 4),
-                     resolveArgs, &reuse);
+                     resolveArgs, &filter);
     if (timing)
         d.trace.stamp(d, c, GpuPass::Volume, false);
     computeBarrier(d, c.handle);
