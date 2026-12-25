@@ -95,6 +95,10 @@ include(cmake/Shaders.cmake)
 
 if(BUILD_TESTING)
   add_dependencies(test_material shaders)
+  if(WIN32 AND Python3_Interpreter_FOUND)
+    add_test(NAME windows_launcher COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_launcher.py" "$<TARGET_FILE_DIR:run-windows>")
+  endif()
   if(MINGW)
     find_program(DLLTOOL x86_64-w64-mingw32-dlltool REQUIRED)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tests/vulkan.def)

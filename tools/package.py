@@ -57,18 +57,29 @@ def populate(folder, build, windows):
     layer = "bg3pt.dll" if windows else "bg3pt.so"
     launcher = "run-windows.ps1" if windows else "run-linux"
     obj = "x86_64-w64-mingw32-" if windows else ""
+
+    # MinGW strip rewrites the PE timestamp and checksum. Keep both
+    # stable across repeated exports of the same compiled files.
+    def strip(name):
+        env = os.environ.copy()
+        env.setdefault("SOURCE_DATE_EPOCH", "315532800")  # ZIP epoch, 1980-01-01 UTC
+        subprocess.run([obj + "strip", "--strip-unneeded", "-o", folder / name, build / name],
+                       check=True, env=env)
+        (folder / name).chmod(0o755)
+
     manifest = json.loads((build / "bg3pt.json").read_text())["layer"]
     if manifest["library_path"] != f"./{layer}" or manifest["name"] != "VK_LAYER_BG3PT_lighting":
         raise ValueError("Unexpected layer manifest")
     copy(ROOT / "tools" / launcher, folder / launcher)
     (folder / launcher).chmod(0o755)
-    if not windows:
+    if windows:
+        strip("run-windows.exe")
+    else:
         copy(ROOT / "tools/run-steam", folder / "run-steam")
         (folder / "run-steam").chmod(0o755)
     copy(build / "bg3pt.json", folder / "bg3pt.json")
     copy(ROOT / "docs" / "PLAY.md", folder / "README.md")
-    subprocess.run([obj + "strip", "--strip-unneeded", "-o", folder / layer, build / layer], check=True)
-    (folder / layer).chmod(0o755)
+    strip(layer)
     binary = (folder / layer).read_bytes()
     if b"vkNegotiateLoaderLayerInterfaceVersion" not in binary or b"bg3ptNgxTestFrame" in binary:
         raise ValueError("Layer exports missing or built with test hooks")
@@ -109,6 +120,7 @@ def archive(folder, output):
         digest = hashlib.sha256((folder / rel).read_bytes()).hexdigest()
         listing.append(f"{digest}  {rel.as_posix()}\n")
     (folder / "SHA256SUMS").write_text("".join(listing), encoding="ascii", newline="\n")
+    (folder / "SHA256SUMS").chmod(0o644)
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as writer:
         for rel in members(folder):
             info = zipfile.ZipInfo(f"{folder.name}/{rel.as_posix()}")
