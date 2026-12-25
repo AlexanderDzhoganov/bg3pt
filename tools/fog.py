@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Compare incident fog light at a fixed camera across opt-in frame captures."""
+import argparse
+import json
+import math
+from pathlib import Path
+import statistics
+import struct
+
+import probes
+
+
+def sample(folder):
+    with (folder / "trace.txt").open() as trace:
+        header = trace.readline().split()
+    if len(header) != 2 or header[0] != "frame":
+        raise ValueError(f"Missing frame number in {folder}")
+    data = probes.read(folder)
+    if len(data) < probes.PEAKS:
+        raise ValueError(f"Missing volume data in {folder}")
+    field = data[probes.VOLUME:probes.VOLUME + probes.WIDTH * probes.HEIGHT]
+    return int(header[1]), tuple(data[3][:3]), columns(field, folder)
+
+
+def series(file):
+    """Read consecutive, exposure-independent columns from the GPU sequence."""
+    header = struct.Struct("<IIIIQ")
+    with file.open("rb") as stream:
+        w, h, count, mode, first = header.unpack(stream.read(header.size))
+        if (w, h, count) != (probes.WIDTH, probes.HEIGHT, 64) or mode not in (0, 6, 7, 8, 14):
+            raise ValueError(f"Unknown fog series in {file}")
+        if file.stat().st_size not in (header.size + count*w*h*n for n in (32, 48)):
+            raise ValueError(f"Incomplete fog series in {file}")
+        frames = []
+        for i in range(count):
+            values = list(struct.iter_unpack("<4f", stream.read(w*h*32)))
+            frames.append((first+i, (mode, w, h), columns(values[:w*h], file)))
+    return frames
+
+
+def motion(columns, floor=0, minimum_motion=0):
+    """Compare integrated incident light on the same visible part of each ray."""
+    if not all(math.isfinite(v) and v >= 0 for v in (floor, minimum_motion)):
+        raise ValueError("Invalid light or motion threshold")
+    differences, displacements = [], []
+    dark = bright = low_overlap = total = 0
+    for new, old, fraction, displacement in columns:
+        if not (all(math.isfinite(v) and v >= 0 for v in (new, old, fraction, displacement))
+                and fraction <= 1.0001):
+            raise ValueError("Invalid reprojected fog sample")
+        total += 1
+        if fraction < .8:
+            low_overlap += 1
+            continue
+        if displacement < minimum_motion or max(old, new) <= floor:
+            continue
+        displacements.append(displacement)
+        differences.append(abs(new-old) / (.5*(old+new)))
+        dark += new < .4*old
+        bright += old < .4*new
+    if not differences:
+        raise ValueError("No lit columns with sufficient overlap and motion")
+    return dict(column_pairs=total, low_overlap=low_overlap, matched=len(differences),
+                minimum_light=floor, minimum_motion=minimum_motion,
+                displacement_in_grid_cells=percentiles(displacements),
+                symmetric_relative_change=percentiles(differences),
+                below_40_percent_of_prior=dark, above_250_percent_of_prior=bright)
+
+
+def reprojected(file, floor=0, minimum_motion=0):
+    """The first recorded frame has no predecessor within the series."""
+    header = struct.Struct("<IIIIQ")
+    with file.open("rb") as stream:
+        w, h, count, mode, first = header.unpack(stream.read(header.size))
+        if (w, h, count) != (probes.WIDTH, probes.HEIGHT, 64) or mode not in (0, 6, 7, 8, 14):
+            raise ValueError(f"Unknown fog series in {file}")
+        size = w*h*16
+        if file.stat().st_size != header.size + count * size * 3:
+            raise ValueError(f"Missing reprojected samples in {file}")
+        stream.seek(header.size + (2*count+1)*size)
+        report = motion(struct.iter_unpack("<4f", stream.read()), floor, minimum_motion)
+        return dict(first=first, last=first+count-1, mode=mode, **report)
+
+
+def columns(data, source):
+    if not all(math.isfinite(x) and x >= 0 for row in data for x in row):
+        raise ValueError(f"Invalid volume data in {source}")
+    if not all(0 < row[3] <= 255 and row[3].is_integer() for row in data):
+        raise ValueError(f"Missing or invalid fog depth in {source}")
+    # volume_probe removes the 32x encoding and the pre-exposure already.
+    return [(.2126*r + .7152*g + .0722*b, z) for r, g, b, z in data]
+
+
+def percentiles(values):
+    ordered = sorted(values)
+    def value(p):
+        t = p*(len(ordered)-1)
+        low, high = math.floor(t), math.ceil(t)
+        return ordered[low] + (ordered[high]-ordered[low])*(t-low)
+    return {f"p{p}": value(p*.01) for p in (50, 90, 99)}
+
+
+def summarize(frames, floor=0):
+    """Exclude changing depth and unlit columns. Inputs must use the same camera."""
+    if len(frames) < 3 or not (math.isfinite(floor) and floor >= 0):
+        raise ValueError("Supply at least three frames and a nonnegative light threshold")
+    ids, formats, samples = zip(*frames)
+    if any(b <= a for a, b in zip(ids, ids[1:])) or len(set(formats)) != 1:
+        raise ValueError("Use increasing frame numbers in one mode and resolution")
+    variation, steps = [], []
+    dark = 0
+    for column in zip(*samples, strict=True):
+        light, end = zip(*column)
+        mean = statistics.fmean(light)
+        if max(end)-min(end) > 1 or mean <= floor:
+            continue
+        variation.append(statistics.pstdev(light, mu=mean)/mean)
+        steps.extend(abs(b-a)/mean for a, b in zip(light, light[1:]))
+        threshold = .4*statistics.median(light)
+        dark += sum(v < threshold for v in light)
+    if not variation:
+        raise ValueError("No lit columns with stable depth")
+    return dict(frames=ids, mode=int(formats[0][0]), sample_grid=[probes.WIDTH, probes.HEIGHT],
+                minimum_mean=floor, stable_columns=len(variation),
+                sample_count=len(variation)*len(ids), below_40_percent_of_median=dark,
+                relative_standard_deviation=percentiles(variation),
+                relative_change=percentiles(steps))
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("captures", nargs="+", type=Path, help="A fog.bin or capture directories in frame order")
+    cli.add_argument("--floor", type=float, default=0, help="Minimum mean scene-linear luminance")
+    cli.add_argument("--motion", action="store_true", help="Compare overlapping ray segments in fog.bin")
+    cli.add_argument("--min-motion", type=float, default=0, help="Minimum displacement in fog cells")
+    args = cli.parse_args()
+    if args.motion:
+        if len(args.captures) != 1 or not args.captures[0].is_file():
+            cli.error("--motion needs one fog.bin")
+        print(json.dumps(reprojected(args.captures[0], args.floor, args.min_motion), indent=2))
+        raise SystemExit
+    if args.min_motion:
+        cli.error("--min-motion needs --motion")
+    if len(args.captures) == 1 and args.captures[0].is_file():
+        frames = series(args.captures[0])
+    else:
+        frames = [sample(folder) for folder in args.captures]
+    print(json.dumps(summarize(frames, args.floor), indent=2))

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Portable x86-64 build. Steam Runtime 3 (sniper) supplies glibc 2.31.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+build=${BG3PT_LINUX_BUILD:-"$root/build/linux"}
+include=${VULKAN_HEADERS:-/usr/include}
+mkdir -p "$build/headers"
+for package in vulkan vk_video;do
+    ln -sfn "$include/$package" "$build/headers/$package"
+done
+export ZIG_GLOBAL_CACHE_DIR="$build/zig-global"
+export ZIG_LOCAL_CACHE_DIR="$build/zig-cache"
+zig=$(command -v zig)
+target=x86_64-linux-gnu.2.28
+cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_CXX_COMPILER="$zig;c++;-target;$target" \
+    -DCMAKE_C_COMPILER="$zig;cc;-target;$target" \
+    -DVULKAN_HEADERS="$build/headers" \
+    -DNGX_INCLUDE_DIR="${NGX_INCLUDE_DIR:-$root/build/ngx}" \
+    -DDXC="${DXC:-$root/build/dxc/bin/dxc}" \
+    -DBG3PT_ZIG=ON -DCMAKE_LINK_DEPENDS_USE_LINKER=OFF -DBUILD_TESTING=OFF "$@"
+cmake --build "$build" --parallel "${BG3PT_JOBS:-4}" --target bg3pt

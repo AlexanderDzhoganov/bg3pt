@@ -1,0 +1,337 @@
+"""Check the qualification script with constructed presentation times."""
+import sys
+from pathlib import Path
+import unittest
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from benchmark import analyze, EXPECTED
+import probes
+import fog
+from probes import BOUNCES, EXTRA, OFFSET, OWNERS, draw_ranges, matched_diffuse, matched_lighting, missing_streams
+
+
+def frames(fps, duration):
+    return [dict(EXPECTED, us=round(frame * 1_000_000 / fps), frame=frame, volume=1, forward=7)
+            for frame in range(1, fps*duration+1)]
+
+
+class Benchmark(unittest.TestCase):
+    def test_interleaved_peaks(self):
+        n = probes.WIDTH * probes.HEIGHT
+        data = [(0.,) * 4] * (probes.PEAKS + 7 * n)
+        data[3] = 8, 3840, 2160, 1
+        data[probes.ENERGY+5] = 6, 20, 0, 3600
+        data[probes.PEAKS+5] = 5, 36, 133, 72
+        data[probes.PEAKS+n+5] = 1, 4, 1, .2
+        data[probes.PEAKS+4*n+5] = 16, 4, 0, 1
+        self.assertEqual(list(probes.peak_records(data, 0)), [(6, 5, (1, 4, 1))])
+        self.assertEqual(list(probes.peak_records(data, 1)), [(20, 5, (16, 4, 0))])
+        data[probes.PEAKS+5] = 5, 36, 134, 72
+        with self.assertRaises(ValueError):
+            list(probes.peak_records(data, 1))
+        data[probes.PEAKS+n+5] = 1, 3, 1, .2
+        with self.assertRaises(ValueError):
+            list(probes.peak_records(data, 0))
+
+    def test_fog_temporal_variation(self):
+        # Exclude changing depth and dark columns from the relative metric.
+        samples = [(i, (8, 3840, 2160), [(value, 12), (1, 7), (15, 2*i)])
+                   for i, value in enumerate((10, 2, 10), 1)]
+        stats = fog.summarize(samples, 2)
+        self.assertEqual(stats["stable_columns"], 1)
+        self.assertEqual(stats["below_40_percent_of_median"], 1)
+        self.assertAlmostEqual(stats["relative_change"]["p90"], 24/22)
+        self.assertAlmostEqual(stats["relative_standard_deviation"]["p50"], 8*2**.5/22)
+        for bad in (samples[:2], samples[::-1], samples + [(4, (7, 3840, 2160), samples[-1][2])]):
+            with self.assertRaises(ValueError):
+                fog.summarize(bad)
+        with self.assertRaises(ValueError):
+            fog.summarize(samples, 100)
+
+    def test_reprojected_light(self):
+        samples = [(6, 10, 1, 2), (1, 8, .91, 4), (8, 1, .95, 4), (0, 10, .45, 70),
+                   (0, 0, 1, 7), (0, 8, .8, .03)]
+        report = fog.motion(samples, 2, .5)
+        self.assertEqual(report["matched"], 3)
+        self.assertEqual(report["low_overlap"], 1)
+        self.assertEqual(report["below_40_percent_of_prior"], 1)
+        self.assertEqual(report["above_250_percent_of_prior"], 1)
+        self.assertAlmostEqual(report["symmetric_relative_change"]["p50"], 14/9)
+        for bad in [(0, 0, 1.1, 4), (1, 1, .7, float("nan")), (-1, 1, .7, 4)]:
+            with self.assertRaises(ValueError):
+                fog.motion(samples + [bad])
+        with self.assertRaises(ValueError):
+            fog.motion(samples, minimum_motion=5)
+
+    def test_matched_diffuse(self):
+        ray = [(0.,) * 4] * EXTRA
+        stock = ray.copy()
+        ray[0], stock[0] = (1, 1, 1, .25), (1, 1, 1, .5)
+        for i, kind in enumerate([0, 3, 4, 4, 0, 0]):
+            k = OFFSET + 6 * i
+            ray[k] = stock[k] = (1, 2, 3, kind)
+            ray[k+1] = stock[k+1] = (0, 1, 0, 1)
+            ray[k+2] = stock[k+2] = (.75, .25, .1, .6)
+            ray[k+3], stock[k+3] = (1, 1, 1, 0), (2, 2, 2, 0)
+            stock[k+5] = (1, .9, 8, 0)
+        ray[OFFSET+9] = (.5, .5, .5, 0)
+        ray[OFFSET+11], stock[OFFSET+11] = (2, 0, 1, 1), (0, .9, 8, 0)
+        stock[OFFSET+17] = (1, -.6, 8, 0)  # Thin backface can transmit sunlight.
+        stock[OFFSET+18] = (2, 3, 4, 4)  # Moved.
+        stock[OFFSET+26] = (.15, .12, .9, .7)  # Material change.
+        ray[OFFSET+35] = (0, 0, 0, 2)  # Shadow disagreement.
+        self.assertEqual(matched_diffuse(ray, stock), {
+            "sunlit": (1, 1.), "shade": (1, .5), "skin": (1, .5), "thin": (1, 1.)})
+        # Diffuse and specular share pre-exposure. Specular on skin is
+        # independent of its subsurface albedo, even for strongly tinted skin.
+        ray[OFFSET+4] = stock[OFFSET+4] = (1, 1, 1, 1)
+        ray[OFFSET+10] = (1, 1, 1, 1)
+        ratios = matched_lighting(ray, stock)
+        self.assertAlmostEqual(ratios["sunlit"][2], 4/3)
+        skin_luma = .75 * .2126 + .25 * .7152 + .1 * .0722
+        self.assertAlmostEqual(ratios["skin"][2], .5 + 1/skin_luma)
+        self.assertEqual(ratios["thin"], (1, 1., 1.))
+        ray[OFFSET+10] = (float("nan"), 1, 1, 1)
+        self.assertNotIn("skin", matched_lighting(ray, stock))
+        ray[0] = (0.,) * 4
+        with self.assertRaises(ValueError):
+            matched_diffuse(ray, stock)
+
+    def test_probe_ownership(self):
+        draws = ("  Draw vs=a fs=1 vb=1 geom=stream ends=4:0 mask=0\n"
+                 "  Draw vs=b fs=2 vb=2 geom=stream ends=4:1 mask=1\n"
+                 "  Draw vs=c fs=3 vb=3 geom=stream ends=4:7 mask=1\n")
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            trace = directory / "trace.txt"
+            line = "99 pt-unpack 0 4 ordered=1 intervals=3"
+            trace.write_text(draws + line + " order=0|1,0\n")
+            self.assertEqual(list(draw_ranges(directory)),
+                             [(0, 0, 4, "a fs=1"), (1, 0, 6, "c fs=3"), (1, 6, 7, "b fs=2")])
+            trace.write_text(draws + line + " order=-16,0,-12|1,-20,0\n")
+            self.assertEqual(list(draw_ranges(directory)),
+                             [(0, 16, 20, "a fs=1"), (1, 0, 6, "c fs=3"), (1, 26, 27, "b fs=2")])
+            trace.write_text(draws + line + " order=0|5,1,0,3\n")
+            self.assertEqual(list(draw_ranges(directory)),
+                             [(0, 0, 4, "a fs=1"), (1, 0, 2, "c fs=3"), (1, 2, 4, "c fs=3"),
+                              (1, 4, 5, "b fs=2"), (1, 5, 7, "c fs=3")])
+            trace.write_text(draws + line + " order=0|4,1,0,3\n")
+            with self.assertRaises(ValueError):
+                list(draw_ranges(directory))
+            trace.write_text(draws + line + "\n")
+            self.assertEqual(list(draw_ranges(directory)), [])
+            trace.write_text(draws + line + " order=0|0,0\n")
+            with self.assertRaises(ValueError):
+                list(draw_ranges(directory))
+            trace.write_text(draws)
+            self.assertEqual(list(draw_ranges(directory))[-1], (1, 1, 7, "c fs=3"))
+
+    def test_bounce_ownership(self):
+        ordered = [(0, 0, 9, "first"), (1, 0, 9, "leaves"), (0, 15, 22, "last")]
+        data = [(0., 0., 0., 0.)] * OWNERS
+        self.assertFalse(missing_streams(data, ordered))
+        data[BOUNCES:BOUNCES+4] = [(4, .2, .5, 24), (4, .5, 1., 40),
+                                  (4, .3, 5., 18), (3, .7, 3., 24)]
+        data.extend([(2, 4, 1, 0), (1, 15, 2, 0), (0, 0, 0, 0), (1, 0, 0, 7)])
+        self.assertEqual(missing_streams(data, ordered), {"leaves": 1, "last": 1})
+        data[OWNERS] = (1, 12, 0, 0)
+        self.assertEqual(missing_streams(data, ordered), {"unmapped": 1, "last": 1})
+        data[OWNERS] = (2, -1, 1, 0)
+        with self.assertRaises(ValueError):
+            missing_streams(data, ordered)
+
+    def test_exact_target(self):
+        result = analyze(frames(60, 60))
+        self.assertTrue(result["passes_timing_check"])
+        self.assertEqual(result["minimum_rolling_1s"], 60)
+
+    def test_pause(self):
+        rows = frames(100, 60)
+        for i in range(3000, len(rows)):
+            rows[i]["us"] += 500_000
+        result = analyze(rows)
+        self.assertGreater(result["fps"], 90)
+        self.assertEqual(result["minimum_rolling_1s"], 50)
+        self.assertFalse(result["passes_timing_check"])
+
+    def test_dlaa_is_not_a_quality_benchmark(self):
+        rows = frames(66, 60)
+        for row in rows:
+            row.update(input_w=3840, input_h=2160, quality=5)
+        result = analyze(rows)
+        self.assertFalse(result["passes_timing_check"])
+        self.assertEqual(result["unexpected_frames_by_field"],
+                         {"input_w": len(rows), "input_h": len(rows), "quality": len(rows)})
+
+    def test_air_submission(self):
+        rows = frames(66, 60)
+        for i, row in enumerate(rows):
+            row.update(cloud=1, aerial=1, late_cloud=i % 5 == 0, volume_history=i > 0, rr_reset=i == 0)
+        result = analyze(rows)
+        self.assertTrue(result["passes_timing_check"])
+        self.assertEqual(result["frames_with_aerial"], len(rows))
+        self.assertEqual(result["late_cloud_records"], len(rows)//5)
+        self.assertEqual(result["frames_with_volume_history"], len(rows)-1)
+        self.assertEqual(result["rr_resets"], 1)
+        rows[500].update(aerial=0)
+        result = analyze(rows)
+        self.assertEqual(result["unexpected_frames_by_field"], {"aerial": 1})
+        self.assertFalse(result["passes_timing_check"])
+
+    def test_mixed_sr(self):
+        rows = frames(120, 60)
+        rows[500].update(rr=0, sr=1)
+        result = analyze(rows)
+        self.assertEqual(result["unexpected_frames_by_field"], {"rr": 1, "sr": 1})
+        self.assertFalse(result["passes_timing_check"])
+
+    def test_camera_updates(self):
+        rows = frames(100, 60)
+        for i, row in enumerate(rows):
+            row.update(rebuilds=i % 2, refits=1 - i % 2, recovered_masks=2 if i in (0, 3) else 0)
+        result = analyze(rows)
+        self.assertEqual(result["recovered_masks"], 4)
+        self.assertFalse(result["rebuild_causes"])
+        rows[1].update(rebuild_cause=3, camera_triangles=37000)
+        rows[3].update(rebuild_cause=9, camera_triangles=37001)
+        rows[5].update(rebuild_cause=9)
+        result = analyze(rows)
+        self.assertEqual(result["rebuild_causes"], {"displacement": 1, "visibility": 2})
+        self.assertEqual(result["camera_triangles_peak"], 37001)
+        self.assertEqual(result["frames_with_recovered_masks"], 2)
+        self.assertTrue(result["passes_timing_check"])
+        rows[500].update(rebuilds=0, refits=0)
+        rows[501].update(rebuilds=1, refits=1)
+        result = analyze(rows)
+        self.assertEqual(result["unexpected_frames_by_field"], {"camera_geometry": 2})
+        self.assertFalse(result["passes_timing_check"])
+
+    def test_mesh_builds(self):
+        rows = frames(60, 2)
+        self.assertEqual(analyze(rows)["static_mesh_builds"], {})
+        for row in rows:
+            row.update(view_jobs=0, caster_jobs=0, view_build_tris=0, caster_build_tris=0,
+                       terrain_build_tris=0, caster_declined=0)
+        rows[1].update(caster_jobs=3, caster_build_tris=384, caster_declined=9)
+        rows[7].update(view_jobs=2, view_build_tris=190, caster_jobs=2, caster_build_tris=80)
+        self.assertEqual(analyze(rows)["static_mesh_builds"], dict(
+            view_jobs=2, caster_jobs=5, view_build_tris=190, caster_build_tris=464,
+            terrain_build_tris=0, caster_declined=9, peak_triangles=384, p99_triangles=270, frames=2))
+
+    def test_missing_masks(self):
+        rows = frames(100, 60)
+        for row in rows:
+            row["missing_masks"] = 0
+        self.assertTrue(analyze(rows)["passes_timing_check"])
+        rows[500]["missing_masks"] = 3
+        result = analyze(rows)
+        self.assertEqual(result["unexpected_frames_by_field"], {"missing_masks": 1})
+        self.assertFalse(result["passes_timing_check"])
+
+    def test_masked_capacity(self):
+        rows = frames(100, 60)
+        for row in rows:
+            row.update(opaque_triangles=110, masked_triangles=195, overflow_triangles=0)
+        rows[500].update(opaque_triangles=120, masked_triangles=200)
+        result = analyze(rows)
+        self.assertTrue(result["passes_timing_check"])
+        self.assertEqual(result["opaque_triangles_peak"], 120)
+        self.assertEqual(result["masked_triangles_peak"], 200)
+        self.assertEqual(result["masked_overflow_frames"], 0)
+        rows[501]["overflow_triangles"] = 15
+        result = analyze(rows)
+        self.assertEqual(result["requested_masked_peak"], 210)
+        self.assertEqual(result["masked_overflow_frames"], 1)
+        self.assertEqual(result["unexpected_frames_by_field"], {"overflow_triangles": 1})
+        self.assertFalse(result["passes_timing_check"])
+
+    def test_completion_interval_groups(self):
+        rows = frames(100, 1)
+        end = 0
+        for i, row in enumerate(rows):
+            end += 17_000_000 if i in (0, 1, 3) else 10_000_000
+            row.update(gpu_end_ns=end, ngx_ns=4_000_000, rebuilds=0, refits=1,
+                       view_jobs=0, caster_jobs=0, view_build_tris=0, caster_build_tris=0,
+                       terrain_build_tris=0, caster_declined=0)
+        rows[0].update(rebuilds=1, refits=0)  # No preceding GPU completion.
+        rows[1].update(rebuilds=1, refits=0, view_jobs=2)
+        rows[2].update(rebuilds=1, refits=0)
+        rows[3].update(caster_jobs=2, view_jobs=1)
+        rows[4].update(refits=0)
+        metrics = analyze(rows)["gpu_reconstruction"]
+        groups = metrics["geometry_groups"]
+        self.assertEqual(sum(r["intervals"] for r in groups.values()), 99)
+        self.assertEqual(sum(r["over_16_67ms"] for r in groups.values()), 2)
+        self.assertEqual(metrics["over_16_67ms"], 2)
+        self.assertEqual(groups["rebuild_with_uploads"]["median_ms"], 17)
+        self.assertEqual(groups["rebuild_no_uploads"]["p99_ms"], 10)
+        self.assertEqual(groups["refit_with_uploads"]["over_16_67ms"], 1)
+        self.assertEqual(groups["refit_no_uploads"]["intervals"], 95)
+        self.assertEqual(groups["unknown_no_uploads"]["intervals"], 1)
+        rows[8]["gpu_end_ns"] = 0
+        self.assertNotIn("geometry_groups", analyze(rows)["gpu_reconstruction"])
+
+    def test_gpu_timing(self):
+        rows = frames(100, 60)
+        for row in rows:
+            row.update(gpu_end_ns=8_000_000_000_000 + row["frame"]*10_000_000,
+                       ngx_ns=4_000_000)
+        self.assertTrue(analyze(rows)["passes_gpu_check"])
+        rows[10]["mode"] = 6
+        self.assertFalse(analyze(rows)["passes_gpu_check"])
+        rows[10]["mode"] = 8
+        timing = analyze(rows)["gpu_reconstruction"]
+        self.assertEqual(timing["fps"], 100)
+        self.assertEqual(timing["minimum_rolling_1s"], 100)
+        self.assertEqual(timing["ngx_p99_ms"], 4)
+        self.assertEqual(timing["p99_ms"], 10)
+        rows[10]["gpu_end_ns"] = rows[11]["gpu_end_ns"]
+        self.assertTrue(analyze(rows)["gpu_reconstruction"]["nonmonotonic"])
+        rows[10]["gpu_end_ns"] = 0
+        self.assertEqual(analyze(rows)["gpu_reconstruction"], {"available_frames":5999})
+
+        self.assertFalse(analyze(rows)["passes_gpu_check"])
+
+    def test_slow_gpu(self):
+        rows = frames(100, 60)
+        for row in rows:
+            row.update(gpu_end_ns=row["frame"]*10_000_000, ngx_ns=4_000_000)
+        for row in rows[3000:]:
+            row["gpu_end_ns"] += 500_000_000
+        result = analyze(rows)
+        self.assertTrue(result["passes_timing_check"])
+        self.assertFalse(result["passes_gpu_check"])
+        self.assertEqual(result["gpu_reconstruction"]["minimum_rolling_1s"], 50)
+
+    def test_stages(self):
+        rows = frames(100, 1)
+        self.assertEqual(analyze(rows)["gpu_stages"], {})
+        for row in rows:
+            row.update(geometry_ns=210_000, refits=1, rebuilds=0, refine_ns=1_000_000,
+                       volume_ns=0, sky_ns=0, aerial_ns=0, emitters_ns=0)
+        rows[0].update(geometry_ns=900_000, refits=0, rebuilds=1, refine_ns=0)
+        rows[1].update(geometry_ns=450_000, sky_ns=120_000, aerial_ns=400_000, emitters_ns=20_000)
+        result = analyze(rows)
+        stages = result["gpu_stages"]
+        self.assertEqual(result["geometry_refits"], 99)
+        self.assertEqual(result["geometry_rebuilds"], 1)
+        self.assertEqual(stages["geometry"]["p99_ms"], 0.45)
+        self.assertEqual(stages["refits"]["median_ms"], 0.21)
+        self.assertEqual(stages["rebuilds"]["median_ms"], 0.9)
+        self.assertEqual(stages["refine"]["samples"], 99)
+        self.assertEqual(stages["volume"], {"samples":0})
+        self.assertEqual(stages["sky"]["samples"], 1)
+        self.assertEqual(stages["aerial"]["median_ms"], 0.4)
+        self.assertEqual(stages["emitters"]["median_ms"], 0.02)
+
+    def test_short(self):
+        self.assertFalse(analyze(frames(120, 3))["passes_timing_check"])
+
+    def test_skipped_rows(self):
+        with self.assertRaises(ValueError):
+            analyze(frames(120, 3)[::2])
+
+
+if __name__ == "__main__":
+    unittest.main()

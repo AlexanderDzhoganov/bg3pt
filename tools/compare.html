@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BG3PT · 4K DLAA</title>
+<style>
+:root{color-scheme:dark;--gold:#e7c698;--faint:#a8a6a2;--line:#393939}
+*{box-sizing:border-box}
+body{margin:0;background:#101112;color:#f5f1ea;font:14px/1.45 system-ui,sans-serif}
+article{width:min(96vw,3840px);margin:auto;min-height:100dvh;padding:14px 0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:12px}
+header,footer,nav,aside,.controls,.brand,.links{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+.brand{gap:16px}
+strong{font:normal 30px Georgia,serif;letter-spacing:.03em;color:#e8cba2}
+small{font-size:12px;color:#c5c6c6;letter-spacing:.035em}
+button,a,select{background:transparent;color:inherit;font:inherit;border:1px solid var(--line);border-radius:5px;padding:7px 12px;cursor:pointer;text-decoration:none}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid white;outline-offset:3px}
+button[aria-pressed=true],button:hover,a:hover{color:#151417;background:var(--gold);border-color:var(--gold)}
+nav{gap:5px}
+aside{gap:5px}
+.controls{gap:5px}
+#viewport{min-width:0;min-height:0;display:grid;align-items:center;justify-items:center}
+main{--split:50%;--x:50%;--y:50%;position:relative;isolation:isolate;overflow:hidden;background:#070809;user-select:none;aspect-ratio:16/9;width:100%;touch-action:pan-y}
+.side,main img,input,.divider{position:absolute;inset:0}
+main img{width:100%;height:100%;object-fit:cover;pointer-events:none}
+main.zoom{cursor:grab;touch-action:none}
+main.zoom img{width:var(--nw);height:var(--nh);inset:var(--y) auto auto var(--x);transform:translate(calc(-1 * var(--x)),calc(-1 * var(--y)))}
+#left{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+main b{position:absolute;top:15px;left:15px;pointer-events:none;background:#0d1015dc;border:1px solid #fff2;padding:6px 12px;border-radius:4px;letter-spacing:.02em;font-weight:500;max-width:44%}
+#rightlabel{left:auto;right:15px;text-align:right}
+input{width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
+.divider{pointer-events:none;left:var(--split);width:2px;background:#ffe8bd;box-shadow:0 0 5px #000b}
+.divider::after{content:"↔";position:absolute;left:1px;top:50%;display:grid;place-items:center;transform:translate(-50%,-50%);width:38px;height:38px;background:#ffe8bd;color:#19181a;font-size:23px;border-radius:50%;box-shadow:0 1px 9px #0006}
+input:focus-visible+.divider::after{outline:2px solid #fff;outline-offset:3px}
+main.zoom input{pointer-events:none}
+main.zoom .divider{pointer-events:auto;cursor:ew-resize}
+main.zoom .divider::before{content:"";position:absolute;inset:0 -12px}
+main.edge .divider{display:none}
+main.pending .side,main.pending b,main.pending .divider{visibility:hidden}
+#status{position:absolute;inset:0;display:grid;place-items:center;color:#e7c698;pointer-events:none}
+footer{color:#b6b5b3;font-size:13px}
+footer a{color:var(--gold)}
+footer span{flex:1;min-width:min(100%,28em)}
+[hidden]{display:none!important}
+select{max-width:100%;background:#16181a}
+@media(min-width:1000px){article{height:100dvh}}
+@media(max-width:999px){article{display:flex;flex-direction:column;justify-content:center}.brand{justify-content:space-between;width:100%}main b{font-size:11px;top:8px;left:8px}#rightlabel{right:8px}header{row-gap:12px}nav,aside{gap:4px}button,a,select{font-size:13px;padding:6px 9px}footer{gap:12px}}
+</style>
+</head>
+<body>
+<article>
+  <header>
+    <div class="brand"><strong>BG3PT</strong><small>4K DLAA &nbsp;·&nbsp; 3840 × 2160</small></div>
+    <nav aria-label="Scenes"></nav>
+    <aside><button id="native" aria-pressed="false" title="Inspect native pixels">1:1</button><button id="full">Fullscreen</button></aside>
+  </header>
+  <section id="viewport" aria-label="Lighting comparison">
+    <main>
+      <div class="side"><img id="after" alt="ReSTIR direct and indirect illumination"></div>
+      <div class="side" id="left"><img id="before" alt="Stock lighting"></div>
+      <b id="leftlabel"></b><b id="rightlabel">ReSTIR DI + GI · RR</b>
+      <input type="range" min="0" max="100" step="0.1" value="50" aria-label="Comparison divider">
+      <div class="divider"></div>
+      <span id="status" role="status" hidden></span>
+    </main>
+  </section>
+  <footer>
+    <div class="controls"><select id="layer" aria-label="Reference lighting"></select><button data-pos="100">Left</button><button data-pos="50">Split</button><button data-pos="0">Right</button></div>
+    <span id="caption"></span>
+    <div class="links"><a id="openstock">Stock PNG</a><a id="open">ReSTIR PNG</a></div>
+  </footer>
+</article>
+<script>
+const scenes=/* SCENES */[];
+const $=q=>document.querySelector(q), stage=$('main'), split=$('input'), t=$('#layer');
+const all=q=>[...document.querySelectorAll(q)];
+const viewport=$('#viewport');
+const clamp=x=>Math.max(0,Math.min(1,x));
+let active,zoom=false,pan=[.5,.5],drag;
+function layout(){
+  stage.style.width=innerWidth>=1000?Math.min(viewport.clientWidth,Math.floor(viewport.clientHeight*16/9))+'px':'100%';
+  stage.style.setProperty('--nw',Math.max(3840/devicePixelRatio,stage.clientWidth)+'px');
+  stage.style.setProperty('--nh',Math.max(2160/devicePixelRatio,stage.clientWidth*9/16)+'px');
+}
+function crop(x,y){
+  pan=[clamp(x),clamp(y)];
+  stage.style.setProperty('--x',100*pan[0]+'%');stage.style.setProperty('--y',100*pan[1]+'%');
+}
+function choose(v){
+  split.value=v;
+  const pc=Number(split.value);
+  stage.style.setProperty('--split',pc+'%');
+  $('#leftlabel').hidden=pc<18;
+  $('#rightlabel').hidden=pc>82;
+  stage.classList.toggle('edge',pc===0||pc===100);
+  all('[data-pos]').forEach(n=>n.setAttribute('aria-pressed',String(+n.dataset.pos===pc)));
+  split.setAttribute('aria-valuetext',pc+' percent reference lighting');
+}
+function ready(){
+  const both=[$('#before'),$('#after')], status=$('#status');
+  const loading=both.some(i=>!i.complete);
+  const failed=!loading&&both.some(i=>i.naturalWidth!==3840||i.naturalHeight!==2160);
+  status.hidden=!loading&&!failed;
+  status.textContent=loading?'Loading 4K images…':failed?'Couldn’t load both 4K images. Check the PNG links below.':'';
+  stage.classList.toggle('pending',loading||failed);
+  stage.setAttribute('aria-busy',String(loading));
+}
+for(const img of [$('#after'),$('#before')])img.onload=img.onerror=ready;
+function change(){
+  let pair=active.pairs[t.selectedIndex];
+  $('#leftlabel').textContent=pair.label;
+  $('#openstock').href=pair.file+'.png';
+  if($('#before').src!==$('#openstock').href)$('#before').src=$('#openstock').href;
+  ready();
+  $('#before').alt=pair.label;
+  $('#openstock').textContent=pair.name+' PNG';
+  $('#caption').textContent=zoom?'Drag to pan. Move the gold handle to compare.':active.note;
+  const hash='#'+pair.key;
+  if(location.hash!==hash)history.replaceState(null,'',hash);
+  choose(split.value);layout();
+}
+function show(scene,which=0){
+  active=scene;
+  document.title=scene.title+' · 4K DLAA · BG3PT';
+  all('nav button').forEach((el,i)=>el.setAttribute('aria-pressed',String(scenes[i]===scene)));
+  $('#after').src=$('#open').href=scene.file+'.png';
+  t.replaceChildren(...scene.pairs.map((p,i)=>new Option(p.name,String(i))));
+  t.hidden=scene.pairs.length<2;
+  t.selectedIndex=which;
+  crop(.5,.5);
+  change();
+}
+function select(){
+  const hash=location.hash.slice(1);
+  for(const s of scenes){
+    const i=s.pairs.findIndex(p=>p.key===hash);
+    if(i>=0){show(s,i);return}
+  }
+  show(scenes[0]);
+}
+for(const s of scenes){
+  const button=document.createElement('button');
+  button.textContent=s.title;
+  button.onclick=()=>show(s);
+  $('nav').append(button);
+}
+t.onchange=change;
+all('[data-pos]').forEach(n=>n.onclick=()=>choose(n.dataset.pos));
+split.oninput=()=>choose(split.value);
+window.onhashchange=select;
+$('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+document.onfullscreenchange=()=>{$('#full').textContent=document.fullscreenElement?'Exit fullscreen':'Fullscreen';layout()};
+$('#native').onclick=()=>{
+  zoom=!zoom;
+  stage.classList.toggle('zoom',zoom);
+  $('#native').setAttribute('aria-pressed',String(zoom));
+  crop(.5,.5);change();
+};
+stage.onpointerdown=e=>{
+  if(!zoom)return;
+  drag=[e.clientX,e.clientY,...pan,e.target.classList.contains('divider')];
+  stage.setPointerCapture(e.pointerId);
+};
+stage.onpointermove=e=>{
+  if(!drag)return;
+  const [x,y,a,b,divider]=drag;
+  const r=stage.getBoundingClientRect();
+  if(divider)choose(100*clamp((e.clientX-r.left)/r.width));
+  else crop(a+(x-e.clientX)/Math.max(1,$('#after').offsetWidth-r.width),b+(y-e.clientY)/Math.max(1,$('#after').offsetHeight-r.height));
+};
+stage.onlostpointercapture=()=>drag=null;
+new ResizeObserver(layout).observe(viewport);
+window.onresize=layout;
+select();
+</script>
+</body></html>

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Steam expands %command% to the launcher, reaper, runtime and game.
+# Put run-linux inside the runtime so the Steam processes stay unmodified.
+set -euo pipefail
+
+if (( $# == 0 )); then
+    echo 'Usage in Steam Launch Options: /path/to/run-steam %command%' >&2
+    exit 2
+fi
+if [[ ${BG3PT_DISABLE:-0} == 1 ]]; then
+    exec "$@"
+fi
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+if [[ -f "$here/steam-disabled" ]]; then
+    exec "$@"
+fi
+argv=("$@")
+for i in "${!argv[@]}"; do
+    candidate=${argv[i]}
+    if [[ ${candidate##*/} == bg3 && -f "$candidate" && -x "$candidate" ]]; then
+        if [[ -x "$here/run-linux" && -s "$here/bg3pt.so" && -s "$here/bg3pt.json" ]]; then
+            exec "${argv[@]:0:i}" "$here/run-linux" "${argv[@]:i}"
+        fi
+        echo 'BG3PT installation is incomplete. Leaving the Steam command unchanged.' >&2
+        exec "$@"
+    fi
+done
+# This also covers launch entries for other operating systems and tools.
+echo 'BG3PT could not find the native bin/bg3 entry. Leaving the Steam command unchanged.' >&2
+exec "$@"

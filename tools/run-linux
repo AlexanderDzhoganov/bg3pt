@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Run only BG3 with the layer and its NGX adapter in process scope.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+default="$here"
+if [[ ! -s "$default/bg3pt.json" ]]; then
+    default="$here/../build/linux"
+    if [[ ! -s "$default/bg3pt.so" ]]; then default="$here/../build"; fi
+fi
+layer=${BG3PT_BIN:-"$default"}
+layer=$(realpath "$layer")
+export BG3PT_DATA=${BG3PT_DATA:-"${XDG_STATE_HOME:-$HOME/.local/state}/bg3pt"}
+export BG3PT_BIN="$layer"
+export BG3PT_RT=${BG3PT_RT:-1} BG3PT_RR=${BG3PT_RR:-1} BG3PT_CULL=${BG3PT_CULL:-1}
+check=0
+if [[ ${1:-} == --check ]]; then check=1; shift; fi
+if [[ $# -lt 1 || ${1##*/} != bg3 || ! -x "$1" || ! -f "$1" ]]; then
+    echo "Usage: run-linux [--check] /path/to/bin/bg3 [game arguments]" >&2
+    exit 2
+fi
+game=$(realpath -- "$1")
+shift
+if [[ -n ${BG3PT_NGX_DIR:-} ]]; then
+    # NGX resolves optional features independently of LD_LIBRARY_PATH.
+    # Only use a directory explicitly supplied by the person launching BG3.
+    BG3PT_NGX_DIR=$(realpath -e -- "$BG3PT_NGX_DIR")
+    found=0
+    for lib in "$BG3PT_NGX_DIR"/libnvidia-ngx-dlssd.so.*; do
+        if [[ -f "$lib" && -s "$lib" && -r "$lib" ]]; then found=1; break; fi
+    done
+    if ((!found)); then
+        echo "Expected the NVIDIA Linux Ray Reconstruction library in $BG3PT_NGX_DIR" >&2
+        exit 1
+    fi
+    export BG3PT_NGX_DIR
+fi
+for file in bg3pt.json bg3pt.so shaders/{resolve,refine,forward,particle,indirect,unpack,gather,coverage_uv,coverage_map,albedo_map,instances,terrain,ground,ground_array,panel,foliage,stone,material,sheet,projector,sky,celestial,scatter,atmosphere,aerial,cloud,cloud_filter,emitters,volume_gi,volume,volume_smooth,volume_filter,guides,inspect,probe,detail,reference,transport,volume_probe,blockers}.spv; do
+    if [[ ! -s "$layer/$file" ]]; then
+        echo "Missing $layer/$file" >&2
+        exit 1
+    fi
+done
+mkdir -p "$BG3PT_DATA"
+BG3PT_DATA=$(realpath -- "$BG3PT_DATA")
+# Outside Steam some distros no longer supply OpenSSL 1.1. Resolve just the
+# two libraries needed by the native binary from the installed Steam runtime.
+# Do not put its entire lib/ directory (including libc) on the host search path.
+IFS=: read -ra search <<<"${LD_LIBRARY_PATH:-}"
+search+=("${game%/*}" /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu)
+sniper=("${game%/*/*/*}/SteamLinuxRuntime_sniper" "${HOME}/.steam/steam/steamapps/common/SteamLinuxRuntime_sniper")
+if [[ -n ${BG3PT_SNIPER:-} ]]; then sniper=("$BG3PT_SNIPER"); fi
+compat="$BG3PT_DATA/runtime"
+for lib in libcrypto.so.1.1 libssl.so.1.1; do
+    for dir in "${search[@]}"; do
+        if [[ -n "$dir" && -r "$dir/$lib" ]]; then continue 2; fi
+    done
+    for dir in "${sniper[@]}"; do
+        versions=("$dir"/sniper_platform*/files/lib/x86_64-linux-gnu/"$lib")
+        if [[ -r "${versions[-1]}" ]]; then
+            mkdir -p "$compat"
+            if [[ ! -e "$compat/$lib" || -L "$compat/$lib" ]]; then
+                ln -sfn -- "${versions[-1]}" "$compat/$lib"
+            fi
+            if [[ "${LD_LIBRARY_PATH:-}:" != "$compat:"* ]]; then
+                export LD_LIBRARY_PATH="$compat${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            fi
+            continue 2
+        fi
+    done
+done
+if ((check)); then
+    status=0
+    for binary in "$game" "$layer/bg3pt.so"; do
+        deps=$(LC_ALL=C ldd "$binary") || exit 1
+        if [[ "$deps" == *"not found"* ]]; then
+            printf '%s\n' "$deps" | grep 'not found' >&2
+            status=1
+        fi
+    done
+    if ((status)); then
+        echo "If OpenSSL 1.1 is missing, set BG3PT_SNIPER to your SteamLinuxRuntime_sniper directory." >&2
+        exit 1
+    fi
+    echo "Found the native executable, BG3PT, shaders and shared libraries. Data in $BG3PT_DATA"
+    exit 0
+fi
+# Capture the initial mask before BG3 assigns its threads individual
+# cores. This is only used by the native game's process-local policy.
+unset BG3PT_PARENT_CPUS
+if [[ -r /proc/self/status ]]; then
+    while read -r field value _; do
+        if [[ $field == Cpus_allowed_list: ]]; then
+            export BG3PT_PARENT_CPUS="$value"
+            # Leave explicit CPU restrictions and the game's own policy
+            # alone unless the launcher sees all online CPUs. The layer
+            # checks for a distinct, fully available high-capacity L3.
+            if [[ -z ${BG3PT_CPU_AFFINITY:-} && -r /sys/devices/system/cpu/online &&
+                  $value == "$(< /sys/devices/system/cpu/online)" ]]; then
+                export BG3PT_CPU_AFFINITY=cache
+            fi
+            break
+        fi
+    done < /proc/self/status
+fi
+cd -- "${game%/*}"
+# LD_PRELOAD treats spaces and colons as separators even inside a quoted
+# variable. An inherited directory descriptor gives both loaders the same
+# unambiguous directory, without copying files or changing the search path.
+# BG3PT_BIN stays absolute so the shader reader can use the original path.
+if [[ "$layer" == *[[:space:]:]* || "$layer" == *'$'* ]]; then
+    exec {layer_fd}< "$layer"
+    layer="/proc/self/fd/$layer_fd"
+    if [[ ! -r "$layer/bg3pt.so" ]]; then
+        echo "This installation path requires /proc/self/fd on Linux." >&2
+        exit 1
+    fi
+fi
+export SteamAppId=${SteamAppId:-1086940} SteamGameId=${SteamGameId:-1086940}
+if [[ -n ${VK_LAYER_PATH:-} ]]; then
+    export VK_LAYER_PATH="$layer:$VK_LAYER_PATH"
+else
+    export VK_ADD_LAYER_PATH="$layer${VK_ADD_LAYER_PATH:+:$VK_ADD_LAYER_PATH}"
+fi
+export VK_INSTANCE_LAYERS="VK_LAYER_BG3PT_lighting${VK_INSTANCE_LAYERS:+:$VK_INSTANCE_LAYERS}"
+export LD_PRELOAD="$layer/bg3pt.so${LD_PRELOAD:+:$LD_PRELOAD}"
+exec "$game" "$@"

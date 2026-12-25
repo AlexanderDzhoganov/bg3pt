@@ -1,0 +1,147 @@
+# Building and testing BG3PT
+
+Run from the root of this checkout on x86-64 Linux. The build uses C++20, CMake 3.24 or newer, Ninja, Python 3, Vulkan headers (including `vk_layer.h`) and a Vulkan loader. Install SPIRV-Tools for `spirv-val` and the Khronos validation layer to check the GPU tests. The default CMake configuration fetches pinned, hash-checked SPIRV-Tools and SPIRV-Headers sources for static linking. If development libraries for both are already installed, pass `-DBG3PT_SYSTEM_SPIRV=ON` for a faster development build.
+
+```bash
+python3 tools/fetch_headers.py
+python3 tools/fetch_dxc.py
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
+```
+
+The two setup scripts verify NVIDIA DLSS headers and a Linux DXC distribution. To use existing installations, configure with `-DNGX_INCLUDE_DIR=/path/to/include -DDXC=/path/to/dxc`. The NGX client enters through the game's own runtime. The mod does not need a developer key. The GPU tests need a ray-query device. Check the CTest summary for skipped tests and the verbose output for `validation=on`. The standalone renderer tests use synthetic scenes and run without the game. The Linux launcher test checks Vulkan discovery, command-line arguments and paths with spaces and non-ASCII characters. A small test client loaded behind the NGX adapter checks that the original search paths survive, that the executable directory is present exactly once and that the optional RR library directory is appended. This test needs neither the game nor the NVIDIA binaries.
+
+The terrain tests exercise both RGBA and indexed paint weights. On devices exposing nonuniform indexing and a sufficient descriptor limit, the layer tests bind 4,096 sampled images with a dynamic offset, then simulate loss of a streamed texture. The sparse lighting probe also checks terrain ray hits against the visible material at matching depths. It reports mean luminance and mean absolute error in linear units.
+
+## Portable builds
+
+For Linux use Zig 0.15 targeting glibc 2.28. For Windows use x86-64 MinGW-w64 with POSIX threads, Clang for the MSVC ABI bridge, and the same Linux shader compiler. The Windows configuration also fetches MinHook. The scripts use the headers and compiler under `build/` by default.
+
+```bash
+tools/build-linux
+tools/cross-windows
+python3 tools/package.py both
+```
+
+You can run just one build script and pass `linux` or `windows` to the packaging tool. It produces launchable folders and ZIPs under `out/`. See [the launch instructions](PLAY.md) for runtime requirements. Do not mix libraries and shaders from different builds.
+
+## In-game measurements
+
+Use a separate run directory and an offline save for reproducible tests. On this workstation the optional `tools/test-linux 1` developer harness copies the second most recently modified save to a private home under `.local/test`. It expects a native installation, an existing local profile and graphics settings, Gamescope with a headless backend, Bubblewrap, and Steam Linux Runtime. The harness runs for a bounded time. It takes a snapshot of the layer and prevents writes to the original profile. It sets DLSS Quality on the copy by default. Launch with `TEST_DLAA=1 tools/test-linux 1` for native 3840 × 2160 with DLAA. The timing check deliberately excludes these captures. It does not automate menu input. The default 420-second timeout includes shader compilation. Allow extra time on a machine with an empty shader cache, for example `BG3PT_TEST_SECONDS=3600 TEST_DLAA=1 tools/test-linux 1`.
+
+For normal launches, set `BG3PT_PROBE=1` before launch to enable the optional lighting readback during single-frame captures. Let the level settle. Set `run` to the directory containing the active log. With the developer harness, use `run=.local/test/run`.
+
+```bash
+run="${XDG_STATE_HOME:-$HOME/.local/state}/bg3pt"
+touch "$run/capture"
+# Wait for "capture complete" in bg3pt.log.
+python3 tools/frame.py "$run"
+python3 tools/audit.py "$run"
+python3 tools/probes.py "$run"
+```
+
+A capture overwrites the preceding trace. Copy the evidence you want to keep before the next capture. `tools/probes.py --require-dark` checks both linear outputs in mode 14. With a matching mode 0 capture, `--baseline DIR` compares sparse sun visibility to the stock shadow result. For mode 8 it also reports median diffuse and combined diffuse plus specular ratios on matching receivers. The comparison removes pre-exposure and restores the skin albedo. These medians describe lighting changes before tone mapping. They do not measure transport accuracy. Differences can come from visibility, alpha coverage, shadow bias and penumbrae. Keep shader and uniform dumps local.
+
+For a closer look at bright pixels, add `--peak-threshold 15` to the probe command. The probe checks the brightest channel in each of 2,304 interleaved sets of pixels across the image. For each output it counts the sets that exceed the chosen pre-exposed value and identifies the strongest contribution from direct light, indirect light or atmospheric scattering. This gives a lower bound on the number of bright pixels. Use the same exposure and camera when comparing runs.
+
+The frame audit checks that recognized opaque dye and layered materials have a static atlas tile, even when the sparse probe happens to miss them. For the layered material, the loader isolates its diffuse output from the live G-buffer shader and links it into a UV-only compute pass. It rejects dependencies on camera or lighting data. The two shader templates for albedo and animated opacity require runtime linking. Both are part of the package.
+
+The material probe traces one independent proposal per sample. For an unresolved secondary hit on a streamed mesh, the report matches the triangle to its vertex and fragment shaders using the recorded draw order. A gap represents a culled draw. Both auxiliary geometry streams are included. For a cached mesh, check `bounce fallback` in the layer log for the buffer serials and index range.
+
+The default `BG3PT_GI_REUSE=2` draws a previous receiver from the reprojected pixel or a nearby disk, with 60% and 40% probability respectively at the default spatial budget. It caps their history weights at two and one samples. Raise `BG3PT_SPATIAL` above 1 to include additional neighbors. Use reuse mode 0 for fresh pilots only, 1 to diagnose uncorrected reuse, or 3 for corrected temporal reuse alone. In a profiling session the `gi_reuse` file selects the same values. A manual mode 8 capture also reports independent path estimates and the locations and components of the brightest samples for each linear output.
+
+Set `BG3PT_SAMPLE_GLOSSY=1` to test stochastic blending of new and reused specular paths. This affects the roughness transition only. In a profiling session the control file `sample_glossy` accepts 0 or 1 and resets history. Compare `Fresh paths`, especially the glossy-only count, at a fixed camera and let RR settle before judging shimmer.
+
+### Comparing hair and fog
+
+Add `BG3PT_PROBE_DETAIL=1` to a launch with `BG3PT_PROBE=1` to record `surface.bin` during manual captures. Save it alongside the matching trace. The file contains at most 1920 × 1080 material and lighting samples, about 63 MiB at 4K. `tools/surface.py` requires NumPy. Its rectangle uses the coordinates of the internal render target. Class 5 selects hair. The optional `--light` filter selects samples with diffuse base red above 0.4.
+
+```bash
+python3 tools/surface.py .local/strands-dlaa-stock .local/strands-dlaa \
+    --kind 5 --rect 1710 775 3310 1250 --light
+```
+
+Compare the same pose and inspect both the pre-exposed image values and the scene-linear estimates. The report checks that the capture frame matches. It reports the distribution over the selected material, so a moving character can change the sample set.
+
+For fog, launch with `BG3PT_PROBE=1 BG3PT_STAGE_TIMESTAMPS=1`. Settle the camera, finish any benchmark or manual capture and request 64 consecutive frames. Keep the camera and rendering mode fixed until the log reports `fog series complete` with `write=1`. Copy the result before the next request.
+
+```bash
+touch "$run/fog-series"
+# After completion
+python3 tools/fog.py "$run/fog.bin" --floor 100
+```
+
+This samples incident light at 64 × 36 columns through the fog grid, before density integration. Each column stores a path-length-weighted mean and a peak, with the exposure and fixed scale removed. The report uses the mean. It skips columns whose depth changes by more than one slice and those below the requested mean luminance. Adjust the threshold for darker levels. It reports relative standard deviation over time, absolute step divided by mean luminance and samples below 40% of the column median. Animated effects can also change the signal. Passing capture directories in frame order instead of a binary series measures more widely separated frames.
+
+The same file includes a second measurement for camera turns. For each sample it reprojects the current grid through the previous camera, rejects clipped segments and integrates both exposures over the same visible length. For example, start a series just before turning the camera. Then run
+
+```bash
+python3 tools/fog.py "$run/fog.bin" --motion --floor 100 --min-motion 0.5
+```
+
+The report drops the first frame and rays that retained less than 80% of their visible length. It measures displacement in 3D grid cells. For each remaining ray the absolute change is divided by the mean of the two luminances. A value of 2 indicates a change between complete darkness and a nonzero value. Changes in view direction, participating media and moving occluders still affect this metric. Use a matching stock turn for context.
+
+Set `BG3PT_PROBE_VOLUME=1` for full depth profiles during manual frame captures. `volume.bin` starts with width, height, depth and row count as four little-endian uint32 values, followed by the frame number as a uint32 and exposure, phase anisotropy and near boundary as three floats. The remaining float4 values contain linear incident RGB and the far boundary of each interval. A zero boundary indicates a clipped interval. The 16 evenly spaced horizontal rows are stored in row, column, depth order. At 4K the file is about 13 MiB. This opt-in readback is independent of the surface material readback.
+
+For sustained camera motion, run the benchmark below. `frames_with_aerial` counts aerial passes. `late_cloud_records` counts work recorded by a second worker after the surface pass began. `frames_with_volume_history` counts eligible history frames. Individual samples can still reject history. `rr_resets` helps distinguish reconstruction resets from lighting dropouts. The check flags a mismatch between aerial and cloud passes. For short diagnostic comparisons, the profiling controls `aerial_light` and `volume_light` accept 0 or 1. With the main renderer in mode 8, `volume_mode` accepts 6 for direct light only, 7 for indirect light only or 8 for both. This isolates the source of noise inside the fog while keeping surface lighting active. Restore `aerial_light` and `volume_light` to 1 and `volume_mode` to 8. Let the history settle before timing.
+
+### Timing a gameplay sequence
+
+With mode 8 restored, avoid further capture or mode changes during timing. Run
+
+```bash
+python3 tools/benchmark.py "$run" --seconds 60 --require-pass --require-gpu
+```
+
+Without `--seconds`, the tool reads an existing `timings.tsv`. The host check covers consecutive presents. The GPU check covers completion of consecutive reconstruction workloads. Neither measures the physical monitor's scanout. Both check resolution, per-frame replacement counts, known stock passes and RR versus SR. [Results and remaining gaps](results.md) explain the acceptance criteria.
+
+When every GPU timestamp is valid, `gpu_reconstruction.geometry_groups` groups intervals by the geometry work in the frame that ends each interval. It distinguishes full builds and refits and, when available, frames with or without new static geometry uploads. The first frame supplies the initial timestamp. An interval over 16.67 ms includes work outside the geometry pass, so use the stage timings to investigate the association.
+
+For a profiling run, set `BG3PT_STAGE_TIMESTAMPS=1` before launch. The report adds medians, p99 and worst GPU times for geometry, indirect lighting, direct lighting and resolve, refinement rays, volume lighting, sky, aerial scattering and light selection. The geometry summary separates full builds of the main dynamic acceleration structure from refits. It counts particle builds and reports how many refits accommodated changes to camera visibility. `entered_triangles_peak` and `hidden_triangles_peak` describe the largest differences against the last full build. To compare against rebuilding on every change in view geometry, set `BG3PT_VIEW_REFIT=0` before launch. The maximum number of triangles that can enter and leave before rebuilding is controlled by `BG3PT_REFIT_PERMILLE`. The default `-1` allows 12.5% change relative to the last full build. Large displacements trigger an immediate rebuild and tighten the allowance to 1% for the next 120 builds. A value from 0 to 250 sets a fixed limit in thousandths. When profiling, write a value to `refit_permille` next to `mode` to override the setting, or `-1` to resume automatic selection. Set `BG3PT_PARTICLE_BLAS=0` to keep all animated triangles in the main structure and disable both optimizations. The camera, transient and newly visible geometry use a single Vulkan build command when there is enough disjoint scratch space. Set `BG3PT_BATCH_BLAS=0` to issue the builds separately. The `static_mesh_builds` summary counts newly built static meshes, separating the camera from the additional shadow geometry. `caster_declined` counts requests that exceeded the cache. Redundant requests can still share an existing textured mesh when the scene is assembled. Stage measurements use extra timestamp commands. Use the default settings for a final timing run.
+
+For a short diagnostic run, `BG3PT_TRACE_MOTION=1` logs the four draws with the most displaced samples after a refit. Each record includes a vertex shader identifier, mesh and instance references, and the previous owner of a sample at the same primitive offset. It also samples new mesh uploads every eight frames and records any batch of at least 16 jobs. For each category, the two counts give the number of acceleration structures and their total triangles. During timing it also reports unique mesh requests over 300 frames, including those that exceeded the cache. `distinctPositions` is the minimum storage in triangles if opaque surfaces could share geometry across material variants. The diagnostic adds GPU readback and logging. Leave it off during timing runs.
+
+## Isolated geometry timing
+
+After building the test targets, use the device you want to measure and leave the main geometry capacity at its default. The following command limits the unrelated rigid mesh cache, then times 20 full builds and 140 refits per setting. It compares separate and batched Vulkan commands in a single process.
+
+```bash
+BG3PT_BIN="$PWD/build" BG3PT_DATA="$PWD/build/testdata" \
+BG3PT_RIGID_TRIANGLES=65536 BG3PT_BENCHMARK_GEOMETRY=20 build/test_renderer
+```
+
+## Native 4K comparison gallery
+
+With an active `tools/test-linux` session, use `TEST_DLAA=1` and `BG3PT_PROBE=1` when launching. Choose a view and let generation and reconstruction stabilize. The following commands capture an existing view without moving the camera. The capture tool waits up to 90 seconds for both the PNG and the matching audit. It refuses to overwrite a saved image or receipt. The mode argument checks the current renderer. Change the mode in the run directory before capture.
+
+```bash
+echo 8 > .local/test/run/mode
+sleep 5
+python3 tools/gallery.py capture forest-dlaa 8
+echo 0 > .local/test/run/mode
+sleep 5
+python3 tools/gallery.py capture forest-dlaa-stock 0
+echo 8 > .local/test/run/mode
+```
+
+The `capture` command records each receipt, so skip `record` and use `build` directly. For manual collection, run with `TEST_DLAA=1` and capture the same camera in modes 8 and 0. Allow the exposure and reconstruction history to stabilize after switching modes. Save an unmodified Gamescope PNG from each mode and request a frame capture at the same time. Keep `bg3pt.log`, `trace.txt` and `lighting.bin` from that capture in a directory under `.local/` with the PNG's stem. The audit refers to a nearby frame. The game clock continues running, so animation can differ between images.
+
+For a scene called `forest`, use `out/screenshots/forest-dlaa.png` and `out/screenshots/forest-dlaa-stock.png`. Record each image once. The tool checks the 3840 × 2160 input and output, renderer, DLAA mode and frame audit and saves a receipt with the PNG hash. The build rechecks the receipts and requires each image in the directory to be listed.
+
+```bash
+python3 tools/gallery.py record forest-dlaa 8
+python3 tools/gallery.py record forest-dlaa-stock 0
+python3 tools/gallery.py build .local/scenes.json
+xdg-open out/screenshots/index.html
+```
+
+A minimal `.local/scenes.json` contains an array of scenes.
+
+```json
+[
+  {"key": "forest", "title": "Forest", "note": "The leaves moved between captures."}
+]
+```
+
+Add an optional `"variants": {"indirect": "Indirect light"}` to include a mode 7 image named `forest-dlaa-indirect.png`. The reserved suffixes `direct`, `indirect` and `off` require modes 6, 7 and 14. Custom variants use mode 8. Keep raw captures and the generated gallery out of the release archive.

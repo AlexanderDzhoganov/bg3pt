@@ -1,0 +1,93 @@
+#ifndef BG3PT_FIBER_MODEL
+#define BG3PT_FIBER_MODEL
+
+// The fifth material class stores a world-space strand direction as two
+// octahedral 12-bit coordinates in RGB8. The G-buffer surface normal still
+// describes the card. Only use the fiber axis for the scattering law.
+float3 strandAxis(uint bits) {
+    uint2 enc=uint2(((bits&255)<<4)|((bits>>12)&15),(((bits>>8)&15)<<8)|((bits>>16)&255));
+    float2 xy=float2(enc)*(2.0/4095)-1;
+    float z=1-abs(xy.x)-abs(xy.y);
+    return safeNormal(float3(z<0?(1-abs(xy.yx))*sign2(xy):xy,z));
+}
+float fiberWidth(float roughness) {
+    // A card covers many nearby fibers with different local inclinations.
+    // Convolve their spread with the intrinsic longitudinal variance.
+    float intrinsic=0.55*roughness*roughness;
+    return min(sqrt(sq(intrinsic)+sq(0.085)),0.6);
+}
+float longitudinal(float x,float width) {
+    return 0.39894228*exp(-0.5*sq(x/width))/width;
+}
+// Approximate a bundle of fibers by separable longitudinal and azimuthal
+// lobes. Integration uses d(sin elevation) * d(azimuth). The projected
+// cylinder area is already included, so multiplying by the card cosine
+// again would erase the light on edge-on strands.
+// The directions describe an unresolved bundle. Each extra traversal
+// through the bundle loses energy to occlusion and higher-order scatter.
+// This escape probability is an approximation for cards, calibrated
+// against the range of direct and indirect responses on pale and dark hair.
+static const float fiberEscape=0.36;
+Lobes fiberResponse(Surface s,float3 l) {
+    float3 t=strandAxis(s.fiber);
+    float sinI=clamp(dot(t,l),-1,1);
+    float sinO=clamp(dot(t,s.v),-1,1);
+    float cosI=sqrt(saturate(1-sinI*sinI));
+    float cosO=sqrt(saturate(1-sinO*sinO));
+    float phi=clamp((dot(l,s.v)-sinI*sinO)/max(1e-4,cosI*cosO),-1,1);
+    float h2=saturate(0.5+0.5*phi);
+    float c=sqrt(h2);
+    float y=sinI+sinO;
+    float width=fiberWidth(s.rough);
+    float3 F=s.f0+(1-s.f0)*fifth(1-sqrt(saturate(0.5+0.5*dot(l,s.v))));
+    float3 through=1-F;
+    float3 pigment=s.diffuse;
+    float back=(s.fiber>>24)*(1.0/255);
+    // Each azimuthal profile integrates to one. The primary reflection
+    // stays uncoloured. Passing through pigment tints both internal paths.
+    float R=longitudinal(y+0.065*cosO,width)*c*0.25;
+    float TT=longitudinal(y-0.032*cosO,0.8*width)*sq(1-h2)*(4*INV_PI/3);
+    float TRT=longitudinal(y-0.098*cosO,2*width)*sq(h2)*(4*INV_PI/3);
+    Lobes f;
+    float3 internal=pigment*through*through;
+    f.specular=fiberEscape*F*R+sq(fiberEscape)*internal*(pigment*(TT*back)+fiberEscape*F*TRT);
+    // Broad multiple scattering. The integral of cosI over the sphere
+    // is pi squared. The card includes a small population of paths
+    // that travel only half the pigment thickness.
+    float3 multi=lerp(pigment,sqrt(pigment),0.20);
+    f.diffuse=multi*through*(cosI*INV_PI*INV_PI*(0.85*s.scatter));
+    return f;
+}
+// The same attachment carries the authored sheen RGB on woven
+// materials. At a cloth/metal transition the RGB already fades out.
+float3 clothColor(Surface s){
+    return float3(s.fiber&255,(s.fiber>>8)&255,(s.fiber>>16)&255)*(1.0/255);
+}
+float clothCover(float3 color){
+    return saturate(3*max(color.x,max(color.y,color.z)));
+}
+// Sine-power microfacet density for fibers that tend to stand above
+// their supporting surface (Estevez & Kulla, 2017). Include projected
+// area in the visibility factor, as for the underlying GGX lobe.
+float3 clothResponse(Surface s,float3 base,float nH,float nL,float nV) {
+    float3 sheen=clothColor(s);
+    float exponent=rcp(max(0.12,s.rough));
+    float density=(2+exponent)*(0.5*INV_PI)*pow(saturate(1-nH*nH),0.5*exponent);
+    float projection=0.25*nL/max(1e-4,nL+nV-nV*nL);
+    // Include a broad reflection from the shorter fibers. This part
+    // of the pile can return light even at a nearly normal half-vector.
+    return base*(1-0.90*clothCover(sheen))+sheen*(density*projection+0.20*INV_PI*nL);
+}
+// Draw a uniform sphere mixed with a band about the specular cone.
+// A nonzero density in every direction is needed for transmission.
+float3 sampleFiber(Surface s,float2 u,float choice,out float pdf){
+    float3 t=strandAxis(s.fiber);
+    float center=-dot(t,s.v);
+    float radius=2*fiberWidth(s.rough)+0.08;
+    float lo=max(-1,center-radius),hi=min(1,center+radius);
+    float z=choice<0.5?lerp(lo,hi,u.y):2*u.y-1;
+    float band=(z>=lo && z<=hi)?1/(hi-lo):0;
+    pdf=(band+0.5)*(0.25*INV_PI);
+    return tangentSample(t,float3(uniformDisk(float2(u.x,max(0,1-z*z))),z));
+}
+#endif

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Cross-compile the x64 Vulkan layer and standalone headless tests.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+build=${BG3PT_WIN_BUILD:-"$root/build/windows"}
+include=${VULKAN_HEADERS:-/usr/include}
+mkdir -p "$build/headers"
+for package in vulkan vk_video;do
+    ln -sfn "$include/$package" "$build/headers/$package"
+done
+cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_TOOLCHAIN_FILE="$root/cmake/mingw.cmake" \
+    -DVULKAN_HEADERS="$build/headers" \
+    -DNGX_INCLUDE_DIR="${NGX_INCLUDE_DIR:-$root/build/ngx}" \
+    -DBG3PT_NGX_TEST_HELPER=OFF -DDXC="${DXC:-$root/build/dxc/bin/dxc}" "$@"
+cmake --build "$build" --parallel "${BG3PT_JOBS:-4}"

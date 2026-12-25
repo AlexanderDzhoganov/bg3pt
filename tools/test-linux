@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Isolated developer harness for the native Linux build. No live Steam profile writes.
+set -euo pipefail
+ulimit -c 0
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+common=${STEAM_COMMON:-"$HOME/.steam/steam/steamapps/common"}
+game=${BG3_DIR:-"$common/Baldurs Gate 3"}
+scratch="$root/.local/test"
+p="Larian Studios/Baldur's Gate 3"
+orig="${XDG_DATA_HOME:-$HOME/.local/share}/$p"
+testhome="$scratch/home"
+target="$testhome/.local/share/$p"
+pub="PlayerProfiles/Public"
+mkdir -p "$scratch"/{lib,run,state,tmp} "$target/$pub" "$testhome"/{.config,.cache}
+exec 9>"$scratch/session.lock"
+flock -n 9 || { echo "Test already running" >&2; exit 1; }
+for lib in libssl.so.1.1 libcrypto.so.1.1; do
+    versions=("$common"/SteamLinuxRuntime_sniper/sniper_platform*/files/lib/x86_64-linux-gnu/"$lib")
+    if [[ -f "${versions[-1]}" ]]; then ln -sfn "${versions[-1]}" "$scratch/lib/$lib"; fi
+done
+for file in graphicSettings.lsx PlayerProfiles/playerprofiles8.lsf "$pub"/{config,profile8}.lsf; do
+    if [[ -f "$orig/$file" && ! -e "$target/$file" ]]; then cp "$orig/$file" "$target/$file"; fi
+done
+# Adjust only the sandbox's settings. Native version 4.1.1.7854485.
+python3 - "$target/graphicSettings.lsx" "${1:-}" "$orig/$pub/Savegames/Story" "$target/$pub/Savegames/Story" <<'PY'
+import os, sys, shutil
+import xml.etree.ElementTree as ET
+from pathlib import Path
+config, save, source, story = sys.argv[1:]
+xml = ET.parse(config)
+children = xml.find(".//children")
+# BG3 enables DLAA through the anti-aliasing setting with upscaling disabled.
+# Keep the normal performance preset at DLSS Quality.
+dlaa = os.environ.get("TEST_DLAA", "0") == "1"
+for key, value in {"DLSS2Mode":2, "ResolutionUpscaleType":0 if dlaa else 3, "AntiAliasing":3 if dlaa else 0,
+                    "ScreenWidth":int(os.environ.get("TEST_WIDTH",3840)),
+                    "ScreenHeight":int(os.environ.get("TEST_HEIGHT",2160))}.items():
+    node = next((e for e in children if e.find("attribute[@id='MapKey']").get('value')==key),None)
+    if node is None:
+        node=ET.SubElement(children,"node",id="ConfigEntry")
+        ET.SubElement(node,"attribute",id="MapKey",type="FixedString",value=key)
+        ET.SubElement(node,"attribute",id="Type",type="int32",value="0")
+        ET.SubElement(node,"attribute",id="Value",type="int32")
+    node.find("attribute[@id='Value']").set("value",str(value))
+xml.write(config,encoding='utf-8',xml_declaration=True)
+if save:
+    saves = sorted(Path(source).glob("*/*.lsv"),key=lambda x:x.stat().st_mtime,reverse=True)
+    file=saves[int(save)] if save.isdigit() else next(p for p in saves if p.stem==save)
+    out=Path(story)/file.parent.name
+    for old in Path(story).glob("*"):
+        if old.is_dir() and old!=out:
+            reserve=old.parent.parent/"stashed"
+            reserve.mkdir(exist_ok=True)
+            old.rename(reserve/old.name)
+    if not out.exists() and (out.parent.parent/"stashed"/out.name).exists():
+        (out.parent.parent/"stashed"/out.name).rename(out)
+    out.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(file,out/file.name)
+PY
+export BG3PT_DATA="$scratch/run" BG3PT_TEST_ROOT="$root" BG3PT_TEST_SCRATCH="$scratch"
+export BG3PT_CAPTURE_SHADERS=${BG3PT_CAPTURE_SHADERS:-1}
+export BG3PT_CAPTURE_UNIFORMS=${BG3PT_CAPTURE_UNIFORMS:-1}
+export BG3PT_PARENT_DISPLAY=${DISPLAY:-}
+export BG3PT_BIN="$scratch/layer"
+mkdir -p "$BG3PT_BIN"
+source_bin=${BG3PT_LAYER_DIR:-"$root/build"}
+source_bin=$(realpath "$source_bin")
+cp "$source_bin"/bg3pt.{so,json} "$BG3PT_BIN/"
+launcher="$root/tools/run-linux"
+if [[ -x "$source_bin/run-linux" ]]; then launcher="$source_bin/run-linux"; fi
+cp "$launcher" "$BG3PT_BIN/run-linux"
+if [[ ${BG3PT_TEST_STEAM:-0} == 1 ]]; then
+    cp "$source_bin/run-steam" "$BG3PT_BIN/run-steam"
+fi
+# Hold a private snapshot through startup, feature creation and every
+# subsequent level load. A development rebuild must not switch shaders
+# in an already running game.
+if [[ -L "$BG3PT_BIN/shaders" ]]; then
+    unlink "$BG3PT_BIN/shaders"
+fi
+mkdir -p "$BG3PT_BIN/shaders"
+cp "$source_bin"/shaders/*.spv "$BG3PT_BIN/shaders/"
+if [[ -n ${BG3PT_TEST_MODE:-} ]]; then
+    printf '%s\n' "$BG3PT_TEST_MODE" > "$scratch/run/mode"
+fi
+cd "$game/bin"
+# The local Gamescope shim isolates the audio server in headless mode.
+timeout --kill-after=10s "${BG3PT_TEST_SECONDS:-420}s" gamescope --backend headless \
+    -w "${TEST_WIDTH:-3840}" -h "${TEST_HEIGHT:-2160}" -W "${TEST_WIDTH:-3840}" -H "${TEST_HEIGHT:-2160}" -r "${TEST_FPS:-120}" -o "${TEST_FPS:-120}" -- bash -c '
+    set -eu
+    s=$BG3PT_TEST_SCRATCH
+    test -n "$DISPLAY" && test "$DISPLAY" != "$BG3PT_PARENT_DISPLAY" && test "$DISPLAY" != :0
+    printf "%s\n%s\n" "$DISPLAY" "${GAMESCOPE_WAYLAND_DISPLAY:-${WAYLAND_DISPLAY:-}}" > "$s/displays"
+    wrapper=("$BG3PT_BIN/run-linux")
+    if [[ ${BG3PT_TEST_STEAM:-0} == 1 ]]; then wrapper=("$BG3PT_BIN/run-steam"); fi
+    if [[ ${BG3PT_STOCK:-0} == 1 ]]; then wrapper=(); fi
+    if [[ ${BG3PT_TEST_DEBUG:-0} == 1 ]]; then
+        wrapper=("$BG3PT_TEST_ROOT/tools/debug-linux" "${wrapper[@]}")
+    fi
+    exec bwrap --die-with-parent --unshare-net --ro-bind / / --bind "$s" "$s" --dev-bind /dev /dev --proc /proc -- \
+      /usr/bin/env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET HOME="$s/home" XDG_DATA_HOME="$s/home/.local/share" \
+      XDG_CONFIG_HOME="$s/home/.config" XDG_CACHE_HOME="$s/home/.cache" XDG_STATE_HOME="$s/state" \
+      TMPDIR="$s/tmp" SDL_VIDEODRIVER=x11 LD_LIBRARY_PATH="$s/lib" SteamAppId=1086940 SteamGameId=1086940 \
+      "${wrapper[@]}" ./bg3
+' 2>&1 | awk 'bytes<4000000 {bytes+=length($0)+1; print; fflush()}' > "$scratch/console.log"

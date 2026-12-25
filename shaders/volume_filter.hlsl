@@ -1,0 +1,64 @@
+#include "sources.hlsli"
+#include "view.hlsli"
+
+struct Reprojection { float4 row[12]; };
+struct Filter { uint history; };
+[[vk::push_constant]] ConstantBuffer<Filter> config;
+[[vk::binding(0)]] ConstantBuffer<ClusterParameters> grid;
+[[vk::binding(1)]] ConstantBuffer<Reprojection> repro;
+[[vk::binding(2)]] ConstantBuffer<Viewport> viewport;
+[[vk::binding(3)]] Texture3D<float4> incident;
+[[vk::binding(4)]] Texture3D<float3> previous;
+[[vk::binding(5)]] Texture2D<float> endSlice;
+[[vk::binding(6)]] Texture2D<float> previousEnd;
+[[vk::binding(7)]] StructuredBuffer<float> exposure;
+[[vk::binding(8)]] StructuredBuffer<float> oldExposure;
+[[vk::binding(9)]] SamplerState linearClamp;
+[[vk::binding(10),vk::image_format("r11g11b10f")]] RWTexture3D<float3> scattering;
+[[vk::binding(11)]] Texture3D<float4> indirect;
+
+#include "volume_history.hlsli"
+
+float3 accumulate(float3 L,float3 center) {
+    float3 location;
+    float scale;
+    if(!previousPosition(center,location,scale))return L;
+    float3 old=previous.SampleLevel(linearClamp,previousSamplePoint(location),0);
+    if(!all(isfinite(old)))return L;
+    return lerp(L,old*scale,0.89);
+}
+[numthreads(8,4,4)]
+void main(uint3 id:SV_DispatchThreadID) {
+    uint3 size,field,coarse;
+    scattering.GetDimensions(size.x,size.y,size.z);
+    if(any(id>=size) || id.z>uint(round(endSlice[id.xy]*255)))return;
+    incident.GetDimensions(field.x,field.y,field.z);
+    float3 center=float3(id)+0.5;
+    // Reconstruct radiance from a small tent on the incident grid. W
+    // marks valid samples, so a clipped neighbouring column contributes
+    // neither light nor weight. This also covers newly exposed pixels
+    // whose history is unavailable during a pan.
+    float3 uvw=center/float3(2*field.xy,field.z);
+    float3 radius=float3(0.45/field.xy,0);
+    float4 sample=incident.SampleLevel(linearClamp,uvw,0)*12;
+    sample+=incident.SampleLevel(linearClamp,uvw+radius,0);
+    sample+=incident.SampleLevel(linearClamp,uvw-radius,0);
+    radius.x=-radius.x;
+    sample+=incident.SampleLevel(linearClamp,uvw+radius,0);
+    sample+=incident.SampleLevel(linearClamp,uvw-radius,0);
+    float3 L=sample.xyz/max(sample.w,0.001);
+    // The indirect estimate varies more slowly with position than
+    // sun visibility. Blend adjacent depth slabs before normalizing.
+    indirect.GetDimensions(coarse.x,coarse.y,coarse.z);
+    float3 c=center/float3(4*coarse.xy,2*coarse.z);
+    float3 dz=float3(0,0,0.6/coarse.z);
+    float4 gi=indirect.SampleLevel(linearClamp,c-dz,0)+indirect.SampleLevel(linearClamp,c+dz,0);
+    L+=gi.rgb/max(gi.w,0.001);
+    if(config.history!=0 && repro.row[9].w==0)
+        L=accumulate(L,center);
+    // Truncating R11G11B10 at every history step progressively removes
+    // energy, especially from blue. Round before the formatted write.
+    uint3 bits=f32tof16(clamp(L,0,64000));
+    const uint3 step=uint3(16,16,32);
+    scattering[id]=f16tof32((bits+(step>>1))&~(step-1));
+}

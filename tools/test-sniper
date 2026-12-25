@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Run a minimal load/unload check against the Steam Runtime 3 userspace
+# libraries directly. It does not start Steam or modify its installation.
+set -euo pipefail
+ulimit -c 0
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+build=${BG3PT_LINUX_BUILD:-"$root/build/linux"}
+common=${STEAM_COMMON:-"$HOME/.steam/steam/steamapps/common"}
+versions=("$common"/SteamLinuxRuntime_sniper/sniper_platform*/files/lib/x86_64-linux-gnu)
+lib=${versions[-1]}
+base="$build/runtime-test"
+mkdir -p "$base"
+for f in c:6 pthread:0 m:6 dl:2; do
+    src="$lib/lib${f%:*}-2.31.so"
+    if [[ ! -e "$src" ]]; then echo "Missing $src" >&2; exit 77; fi
+    ln -sfn "$src" "$base/lib${f%:*}.so.${f#*:}"
+done
+export ZIG_GLOBAL_CACHE_DIR="$build/zig-global"
+export ZIG_LOCAL_CACHE_DIR="$build/zig-cache"
+zig cc -target x86_64-linux-gnu.2.28 -O2 -o "$base/load" tests/load.c -ldl
+"$lib/ld-2.31.so" --inhibit-cache --library-path "$base" "$base/load" "${1:-$build/bg3pt.so}"

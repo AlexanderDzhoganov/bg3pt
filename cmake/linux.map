@@ -1,0 +1,11 @@
+{
+    global:
+        vkNegotiateLoaderLayerInterfaceVersion;
+        NVSDK_NGX_VULKAN_Init;
+        NVSDK_NGX_VULKAN_GetCapabilityParameters;
+        NVSDK_NGX_VULKAN_CreateFeature;
+        NVSDK_NGX_VULKAN_EvaluateFeature_C;
+        NVSDK_NGX_VULKAN_ReleaseFeature;
+    local:
+        *;
+};

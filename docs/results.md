@@ -1,0 +1,187 @@
+# Validation on build 4.1.1.7854485
+
+This is a work in progress. The test target is the native Linux Vulkan game on a Ryzen 9 9950X3D and RTX 4090, NVIDIA 620.85.02, 3840 × 2160 output, DLSS Quality at 2560 × 1440, with Ray Reconstruction and no frame generation. Measurements use a headless Gamescope session.
+
+## Lighting and removal checks
+
+- The layer recorded GPU geometry in the main view and assembled additional terrain and rigid instances from draws whose stock shadow rendering was suppressed. One outdoor capture contained 413 camera draws with zero missed, plus 750 additional rigid instances with 2,799,417 triangles. Deformation and incomplete visibility limit coverage beyond the camera.
+- A closer outdoor frame replaced all 14 deferred lighting dispatches and 95 lit forward draws, and included custom clouds, atmosphere, aerial perspective and fog. The trace showed nine shadow passes elided and no identified stock light, AO, reflection or shadow shader left running. The visibility probe counted 522 camera instances and 759 additional instances after removing duplicates. Of those, 65 only block the sun. The check is specific to the measured signatures. A Vulkan trace cannot rule out CPU work still performed by BG3.
+- The remaining game steps include depth, motion, diffuse subsurface blur, exposure, fog density setup and composition, and cloud depth and composition. The mod supplies the light used for composition.
+- In mode 14 all 3,686,400 pixels in each of the two linear light targets read zero. Test this before tone mapping. A nonblack final image can still contain the background, emission and UI.
+- The standalone Vulkan tests include direct and indirect energy, occlusion, local projectors, transparent cards, moving foliage masks, terrain changes, reprojection, sky and volume lighting, sharp reflections and mixed material edges. Synthetic tests validate math and resource handling. They do not measure gameplay speed.
+
+### Native 4K DLAA and lighting comparisons
+
+In the title cave, switching off transport in mode 14 left all 8,294,400 pixels in each linear light target at zero. In mode 8, four spherical emitters in the title set restore local light. They are enabled only near the title camera with matching scene lighting parameters. On 2,104 matched shaded receivers the median ratio of combined diffuse and specular light to the stock renderer was 0.811. With the extra lights disabled, that ratio was 0.279 on 2,103 receivers. These are ratios of individual samples after pre-exposure correction. The game animation and jitter continue between captures.
+
+Outdoor levels can redirect part of the solar beam into the upper hemisphere. The default 16% share is a visual tuning choice. A test integrates the new sky radiance and the attenuated beam on a horizontal surface with no occluders. Their sum agrees with the original irradiance to within 0.5%. The sky is sampled through visibility rays. This adjustment is inactive in the title cave.
+
+### Direct light from a partially sampled list
+
+A synthetic scene has two local emitters. One contributes to the surface and the other has zero intensity. With one candidate per frame, discarding the zero-weight histories favored the bright samples. The renderer now counts a dark estimate when its receiver and source list are still valid. Each cell records a compact identifier for all its emitters. Changes to a light slot or its on/off state invalidate the old estimates, including ones that selected a different light. As with other compact tags, collisions are possible.
+
+| RTX 3090, mean red | Enumerate both | One sample, first frame | One sample, eighth frame |
+| --- | ---: | ---: | ---: |
+| Previously | 0.019149 | 0.019111 | 0.024913 |
+| Retain dark estimates | 0.019149 | 0.019111 | 0.019100 |
+
+The single-candidate tests average eight independent runs. Linux and Windows agreed to the displayed precision on the corrected result. Switching off both lights yielded zero on the next frame. Switching one back on rejected the old history. This case exercises incomplete sampling. The default budget of four candidates enumerates both emitters in this particular scene.
+
+With the normal budget of four, another test moves the single active emitter through all nine slots of a larger list. Sampling at uneven intervals produced a mean of 0.019144 on the first frame and 0.019166 on frame eight. The latter was 0.09% above the 0.019149 reference. Both RTX 3090 systems gave the same result.
+
+### Light through narrow gaps
+
+A synthetic receiver sees an upper hemisphere of constant color through black slats. Translating the receiver across eight periods exposes half of the sky on average. Each 2 × 2 tile traces a new path at a rotating pixel, called the pilot. Other pixels reconnect to a compatible path and test visibility. Ray Reconstruction is disabled in this test so the raw samples remain observable.
+
+The earlier shader sometimes multiplied the entire reservoir weight by a large correction when a newly visible path won the selection. The new shader tests the two directions of reuse before selecting a path. If the previous receiver could not have seen the fresh path, only the fresh path receives its share of the weight. A zero-light sample keeps its endpoint for the next frame. A stationary pixel can use its own sample from the previous frame after compatibility and visibility checks.
+
+| RTX 3090, four sequences of 12 measured frames | All pixels | Pilots | RMS deviation | Largest individual sample |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier correction | 0.450 | 0.489 | 0.319 | 18.38 |
+| Weight each candidate first | 0.457 | 0.500 | 0.255 | 4.05 |
+| Also reuse the exact stationary pixel | 0.480 | 0.500 | 0.276 | 4.05 |
+
+All quantities use the mean red response of the unobstructed receiver as one unit. RMS measures how far each pixel's 12-frame average is from 0.5. It includes spatial variation. The last row trades a little more correlation between frames for lower bias in the image average. These results concern a specific visibility test. Real scenes can contain much brighter lights and reflections.
+
+Each setting ran the same four sample sequences with six warm-up frames apiece on Windows. The older shader failed the peak check. Linux matched the current shader's results to the precision shown. Pixels that borrow another pixel’s path account for most of the remaining shortfall relative to 0.5.
+
+## Timing
+
+The RTX 4090 results below predate the dark-sample fix for direct lights, the latest GI visibility correction, solar scattering, adaptive refit thresholds and batched geometry builds. They are historical measurements of specific scenes.
+
+We check both average FPS and the minimum over rolling one-second windows during at least 60 seconds of uninterrupted gameplay. We also flag p99 intervals over 16.67 ms and verify per-frame light, resolution and reconstruction counters. Host timing uses presents. GPU timing uses intervals between completed RR evaluations.
+
+| Outdoor checkpoint | Duration | Frames | Average FPS | Lowest 1 s | Host p99 | GPU p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before the sharp reflection path | 60.012 s | 4,997 | 83.27 | 79 | 23.27 ms | 13.13 ms |
+| Refined reflections and foliage | 60.027 s | 3,949 | 65.79 | 31 | 33.39 ms | 31.88 ms |
+| Close view with atmospheric scattering, limit 66 | 60.006 s | 3,959 | 65.98 | 64 | 15.64 ms | 17.60 ms |
+| Same view with other GPU work, limit 72 | 60.003 s | 4,050 | 67.50 | 32 | 32.62 ms | 33.41 ms |
+
+The second capture included other compute workloads on the same GPU. All 3,949 frames reported one successful RR evaluation, no SR evaluation, no missed camera draws and zero known stock lighting programs. Median RR time was 3.78 ms. Neither run passed both timing checks. Do not infer the cost of the new shaders from the difference between these runs.
+
+The close view used `BG3PT_EDGE_REUSE=1`, `BG3PT_ROULETTE=1` and per-stage GPU timestamps. In the 66 FPS run, all 3,959 frames used RR, clouds and volume lighting, with no known stock lighting, missed camera draws or missing opacity masks reported. RR median was 3.77 ms. The host missed 16.67 ms eight times, with a longest streak of two frames. P99 remained above budget on the GPU. Another compute client started during the 72 FPS run. These figures predate the separate particle acceleration structure.
+
+## Outdoor turns at 4K
+
+The Linux game ran on the RTX 4090 at 3840 × 2160 with a 2560 × 1440 DLSS Quality input. The test held Q for six seconds, paused a second, held E for six seconds and paused again. It repeated this cycle four times within a one-minute capture. BG3's Linux workers could share the 96 MiB L3 cache group on this 9950X3D. Affected meshes used per-instance canopy placement, separate particle builds and a 25% visibility change allowance. The last two runs had the GPU to themselves. Stage timestamps were enabled.
+
+| View and frame limit | Frames | Average FPS | Lowest 1 s | Host p99 | GPU p99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Turning, 66, shared GPU | 3,940 | 65.65 | 57 | 17.10 ms | 23.77 ms |
+| Stationary, 66, shared GPU | 3,959 | 65.98 | 65 | 15.19 ms | 17.51 ms |
+| Turning, 72 | 4,197 | 69.94 | 59 | 20.65 ms | 23.36 ms |
+| Turning, uncapped | 4,272 | 71.19 | 62 | 24.62 ms | 23.17 ms |
+
+All four runs recorded one RR evaluation per frame, no SR evaluations, no known stock lighting, no missed camera draws and no missing opacity masks. The uncapped test met 60 FPS over every measured one-second window on both timelines. Of its 4,272 host intervals, 877 exceeded 16.67 ms, with a longest streak of nine. This scene still missed the stricter p99 target.
+
+### Linux worker placement and geometry updates
+
+A second session used the same outdoor save, camera controls, GPU settings and four turning cycles. The launcher put the 38 existing game threads on the 16 logical CPUs sharing the larger L3 cache. Each row covers 60 seconds with stage timestamps. The visibility limit sets how much geometry can enter and leave before rebuilding the acceleration structure.
+
+| Limit (FPS) | Visibility limit | Frames | Average FPS | Lowest host / GPU 1 s | Host p99 | GPU p99 | Worst GPU interval |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Uncapped | 2.5% | 4,310 | 71.83 | 63 / 63 | 19.06 ms | 16.74 ms | 32.27 ms |
+| 66 | 2.5% | 3,957 | 65.94 | 63 / 62 | 15.74 ms | 17.75 ms | 42.93 ms |
+| 69 | 1% | 4,095 | 68.25 | 64 / 63 | 17.40 ms | 17.05 ms | 19.33 ms |
+| 67 | 1% | 4,006 | 66.76 | 64 / 63 | 16.98 ms | 17.51 ms | 25.37 ms |
+
+All four runs passed the rolling one-second FPS target and frame-content checks. Only the run limited to 66 FPS passed the host p99 check. All four exceeded the GPU p99 budget. The 1% runs had shorter worst GPU intervals, though the frame limits also differed. These results cover a single outdoor location. Crowds, vegetation, indoor light counts and other GPU workloads can change the result.
+
+### Forest at 4K
+
+This second outdoor save has dense animated ground cover. Each row covers 60 seconds at DLSS Quality on the RTX 4090, with stage timestamps and RR. The moving runs use the same four turns in both directions. The configuration reserved 2,359,296 opaque feedback triangles, 2,883,584 masked triangles and 8,388,608 cached mesh triangles. Other GPU applications were active intermittently. The longer stalls have no confirmed cause.
+
+| View | FPS cap | Change limit | Frames | Average FPS | Lowest host / GPU 1 s | Host p99 | GPU p99 | Full builds | Median geometry |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Wide | 66 | 12.5% | 3,943 | 65.71 | 59 / 59 | 15.19 ms | 17.49 ms | 25 | 1.18 ms |
+| Turning | 66 | 12.5% | 3,961 | 66.00 | 65 / 65 | 15.18 ms | 17.80 ms | 503 | 1.39 ms |
+| Turning | 69 | 25% | 4,093 | 68.21 | 59 / 59 | 18.71 ms | 19.51 ms | 311 | 1.41 ms |
+| Turning | 66 | 1% | 3,934 | 65.55 | 59 / 58 | 17.54 ms | 19.10 ms | 2,680 | 2.43 ms |
+| Turning again | 66 | 12.5% | 3,961 | 66.00 | 65 / 65 | 15.20 ms | 17.88 ms | 508 | 1.40 ms |
+| Close | 66 | 12.5% | 3,961 | 66.00 | 65 / 65 | 15.20 ms | 17.15 ms | 22 | 0.93 ms |
+
+The 12.5% change limit gave the best repeated results during these turns. In the first such turn, 180 of 503 GPU intervals ending on a full build exceeded 16.67 ms, compared with 85 of 3,457 intervals ending on a refit. The figures include the rest of the frame. Every frame had one RR evaluation, no SR evaluations and no known stock lighting, missed camera draws or unresolved masks. All six GPU p99 intervals exceeded 16.67 ms. The two stationary cameras differ substantially in vegetation and geometry load.
+
+In the wide view, 1,831 of 2,304 probe positions had four or fewer local lights. The shader can evaluate every candidate in those cells, sample one for the final visibility ray, and avoid reusing a previous estimate. A two-light synthetic scene on the Windows RTX 3090 took 0.76 ms after this change and 1.06 ms before, measured across the indirect, resolve and refinement kernels. With an occluder, the same comparison was 1.01 ms and 1.27 ms. These timings exclude the game and RR.
+
+## Moving-camera diagnostics
+
+At 1280 × 720 with DLSS Quality and a 30 FPS limit, the outdoor camera turned in both directions twice. These are correctness checks with other GPU clients active. They do not measure performance at 4K.
+
+| Configuration | Frames | Main structure rebuilds | Refits | Frames with missing masks |
+| --- | ---: | ---: | ---: | ---: |
+| Separate particles, before visibility refits | 540 | 386 | 154 | 8 |
+| Visibility refits, unsplit rigid meshes | 536 | 213 | 323 | 33 |
+| Visibility refits, rigid meshes in sections | 534 | 192 | 342 | 2 |
+| Current-draw albedo and a late opacity check | 540 | 208 | 332 | 0 |
+| Second run with the same changes | 529 | 205 | 324 | 0 |
+
+All 1,069 frames in the last two runs used RR with no missed camera draws or known stock lighting. Each run recovered one opacity mask between the color draw and the acceleration structure build. One separate first-use material in the level load lacked depth data, before the timed sections. A transition capture found the dissolve mask on all ten appearances of that material.
+
+### Animated opacity in the forest and torchlit room
+
+Two observed materials animate their alpha tests with per-vertex inputs and sampled textures. For these pairs the layer links the locally loaded depth shader to a compute shader. It interpolates the vertex outputs, evaluates the discard rule at the centers of 64 equal-area subtriangles and stores one coverage bit per sample. It uses mip zero because the compute shader has no raster derivatives. Very thin features can differ from the primary surface.
+
+In the 720p forest test the camera turned for 5.85 seconds each way, twice. The original run missed alpha masks on 214 of 870 frames. After adding the animated coverage path and the 20% threshold material, the same turn had zero missing masks and recovered five late inputs. The 1% visibility allowance still caused 708 full builds. A diagnostic run with 25% produced 304 full builds, including 268 after large changes in position. The second run also had zero missing masks.
+
+In the torchlit room, all 630 moving frames used RR with no known stock lighting, missed camera draws or missing opacity masks. A separate blackout test found zero diffuse and specular energy in all 409,440 internal pixels. A synthetic test on the RTX 4090, the integrated Radeon and the Windows RTX 3090 checked 256 subtriangle bits, image replacement and shadow visibility across a split quad.
+
+### Mesh tracking during camera turns
+
+Repeated animations and plant instances can use identical buffers and index ranges. The renderer tracks those draws using their world-space transforms or approximate actor origins where available. It still captures the current pose for ray queries. In the torchlit room this removed all 120 displacement-triggered builds and reduced total builds from 262 in 630 frames to 200 in 631 frames with the 1% visibility allowance.
+
+The forest test repeated the 5.85-second turns at 1280 × 720, DLSS Quality, 30 FPS, with another workload on the 4090. All runs used RR throughout with no identified stock light programs, missing camera draws or missing opacity masks. A separate mode 14 frame measured zero lighting in both linear targets over all 409,440 pixels.
+
+| Visibility change allowed | Frames | Full builds | Due to displacement |
+| --- | ---: | ---: | ---: |
+| 1% | 870 | 696 | 0 |
+| 5% | 870 | 440 | 0 |
+| 12.5% | 871 | 235 | 0 |
+| 25% | 870 | 118 | 0 |
+
+The 5% run also enabled sampling of the glossy transition. This changes shading after the geometry update. The table measures rebuild counts only. Increasing the limit can make ray queries more expensive and needs separate 4K timing.
+
+### Glossy transition
+
+An optional sampling mode traces fewer new rays between roughness 0.24 and 0.34. At roughness 74/255 on a metal plane it traced 70.47% of the usual rays across 20 frames. The RTX 4090 and Windows RTX 3090 both measured a mean red channel of 0.0301903, compared with 0.0301912 for full sampling. The mirror test still traced a fresh path for every pixel. These averages do not establish temporal quality with RR. The option remains off by default.
+
+## Secondary materials
+
+The manual lighting probe traces up to 2,304 independent first-bounce rays from a 64 × 36 grid. It records how many finite hits use a visible G-buffer pixel, a cached diffuse texture or an approximate material. The weighted fraction uses BSDF throughput divided by the sampling density and excludes sky misses. The percentage describes material coverage. Estimating the impact on indirect energy would also require incoming radiance at each hit.
+
+In the 720p Dank Crypt wide view, adding the painted and foliage opacity paths resolved all 22 outstanding camera masks. The weighted fallback fraction fell from 21.63% to 4.09%. All 49 remaining fallback hits were terrain. In a separate dialogue close-up 402 of 404 fallback hits were terrain. Both figures precede the terrain albedo cache. An offscreen object that has never exposed its material can still require an estimate.
+
+After correcting terrain material addressing, 853 of 853 matching terrain probes in a wide 4K outdoor view and 955 of 955 in a close view returned cached colors. Mean absolute differences from the corresponding G-buffer diffuse luminance were 0.063 and 0.068. The coarse bake omits some surface detail. The weighted fallback fraction over all secondary surfaces was 0.91% and 0.16%, respectively.
+
+A 720p torchlit room exposed terrain with very little paint coverage. Reading the patch's base layer and blending the four strongest painted layers reduced unresolved secondary hits from 244 of 985 to 0 of 975 in the wide view and from 62 of 2,243 to 0 of 2,242 in the close view. The mean absolute terrain luminance error in the wide view fell from 0.0982 to 0.0502. These are sample counts from matching camera positions. Animated geometry can change between captures.
+
+The forest exposed two opaque materials that need additional processing for secondary rays. One uses a three-color dye palette. Its atlas includes the paint weights and tint, omitting a second detail UV. The other combines multiple textures and controls. The renderer extracts that material’s diffuse output at run time, after removing unused outputs and checking that it uses only material data and UVs. A synthetic test changes the color controls while reusing the images. A separate shader test checks that extra view or light inputs cause the extraction to fail.
+
+In the 4K forest, the frame audit found valid color textures for all recognized dye and layered draws. The wide view still estimated the color at nine of 1,415 finite hits. A close-up of the group resolved all 1,259 sampled hits. In a separate 720p test, turning off DI and GI left both lighting buffers at zero, with the weapon effects still visible after composition.
+
+### Batched acceleration structure builds
+
+A standalone Vulkan test starts with 262,144 opaque triangles, 1,310,720 masked triangles and 32,768 moving triangles. For each full build it measures seven refits with successively more visible geometry. Batching uses separate aligned scratch ranges so Vulkan can run the independent builds concurrently. The test alternates the order of the two configurations and excludes the first pair.
+
+| RTX 3090 | Full builds per setting | Full build median, separate → batched | Refit median, separate → batched |
+| --- | ---: | ---: | ---: |
+| Linux | 20 | 3.275 → 3.066 ms | 1.063 → 0.838 ms |
+| Windows | 18 | 3.218 → 3.006 ms | 1.047 → 0.824 ms |
+
+The Windows row is the middle of three runs by refit time. Both systems ran with Vulkan validation enabled. These isolated GPU timings exclude shading, RR and other game work.
+
+## Windows
+
+An RTX 3090 running Windows passed the standalone renderer, DLL, buffer device address and shader tests with Vulkan validation enabled. A standalone NGX host submitted SR once before the lighting guides became available, then four RR frames per configuration. Each frame was read back at nine locations using the quarter, half and three-quarter positions along each axis. The host supplied a constant linear input of 0.2 per channel.
+
+| RR input | Output | NGX quality | Maximum absolute error across all samples |
+| --- | --- | --- | ---: |
+| 2560 × 1440 | 3840 × 2160 | Quality (2) | 0.001147 |
+| 3840 × 2160 | 3840 × 2160 | DLAA (5) | 0.001147 |
+
+The constant input checks that RR returns the expected signal. It cannot establish detail preservation, motion quality or frame rate in BG3. Feature release succeeded. NGX shutdown stalled while logging telemetry in the remote session, including in an independent SDK-only test. A watchdog stopped the test hosts. The actual Windows game has not been tested.
+
+## Limits
+
+The measured profile covers particular shaders and saves. Coverage for unseen levels, cutscenes, transparent effects, off-screen animated objects and split screen is incomplete. Lighting at secondary hits approximates materials. Reused samples can cause noise and temporal lag. Verify changes with [single-frame audits and new timing captures](build.md).

@@ -1,0 +1,199 @@
+"""Exercise trace validation with synthetic submissions and shader tags."""
+from contextlib import redirect_stdout
+import io
+from pathlib import Path
+import struct
+import sys
+import zlib
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from audit import audit
+import gallery
+
+
+FRAME = """submit 5 cmd 17 frame 44 stock=0 missed=0 missing_masks=0 rr=0 sr=0 replaced=0 skipped=0
+1 pt-unpack 0
+2 pt-refit 0
+3 pt-tlas 0
+4 pt-motion 0
+5 pt-emitters 0
+  Draw 2 3 fs=df48afcce01db487 geom=stream ends=3:4 mask=1 uv=1 tile=2048
+submit 5 cmd 20 frame 44 stock=0 missed=0 missing_masks=0 rr=1 sr=0 replaced=1 skipped=14
+6 pt-gi 0
+7 pt-di-resolve 0 mode=8
+8 pt-refine 0
+9 NGX-RR 0
+"""
+
+
+class TestAudit(unittest.TestCase):
+    def problems(self, text):
+        with tempfile.TemporaryDirectory() as name, redirect_stdout(io.StringIO()):
+            path = Path(name)
+            (path / "trace.txt").write_text(text)
+            return audit(path)
+
+    def test_complete_replacement(self):
+        self.assertEqual(self.problems(FRAME), [])
+        self.assertEqual(self.problems(FRAME.replace("pt-refit", "pt-build")), [])
+        self.assertEqual(self.problems(FRAME.replace("mode=8\n8 pt-refine 0", "mode=14")), [])
+
+    def test_direct_only_skips_gi(self):
+        direct = FRAME.replace("mode=8\n8 pt-refine 0", "mode=6")
+        self.assertTrue(self.problems(direct))
+        self.assertEqual(self.problems(direct.replace("6 pt-gi 0\n", "")), [])
+        self.assertTrue(self.problems(FRAME.replace("6 pt-gi 0\n", "")))
+
+    def test_dropped_geometry_and_submissions(self):
+        for old, new in (("pt-refit", "other"), ("pt-tlas", "other"), ("pt-unpack", "other"),
+                         ("mask=1", "mask=0"), ("uv=1", "uv=0"), ("tile=2048", "tile=0"),
+                         ("skipped=14", "skipped=13"), ("stock=0", "stock=1"),
+                         ("missed=0", "missed=1"), ("missing_masks=0", "missing_masks=1"),
+                         ("rr=1", "rr=0"), ("sr=0", "sr=1"), ("replaced=1", "replaced=2")):
+            with self.subTest(field=old):
+                self.assertTrue(self.problems(FRAME.replace(old, new, 1)))
+
+    def test_submissions_belong_to_one_frame(self):
+        self.assertTrue(self.problems(FRAME.replace("frame 44", "frame 43", 1)))
+
+    def test_known_secondary_colours(self):
+        for pair in ("vs=9382fd324ef459c8 fs=5a560242e2b39426",
+                     "vs=4cc5556fb7b129ea fs=89af35e5269a0b91"):
+            frame = FRAME + f"  DrawIndexed 33 1 0 {pair} vb=2 geom=stream mask=0 uv=1 tile=500\n"
+            self.assertFalse(self.problems(frame))
+            self.assertTrue(self.problems(frame.replace("uv=1 tile=500", "uv=0 tile=500")))
+            for tile in (0, 21, 1281, 2047):
+                self.assertTrue(self.problems(frame.replace("tile=500", f"tile={tile}")))
+
+    def test_counter_cannot_hide_shader(self):
+        for line in ("10 indirect 0 0,0,0 cs=098e768fe932bd73",
+                     "11 dispatch 0 0,0,0 cs=25d8e972c9009132",
+                     "12 dispatch 0 1,1,1 cs=d726296b0db31cfb",
+                     "13 dispatch 0 1,1,1 cs=de4eadbb38ddccf8",
+                     "  Draw 3 1 fs=cb19a50635e9d46c",
+                     "  Draw 3 1 fs=667dea7f88c328ec", "  Draw 3 1 forward=stock",
+                     "  Draw 3 1 fs=184fc24b42baae08 sky=stock"):
+            with self.subTest(line=line):
+                self.assertTrue(self.problems(FRAME + line))
+
+
+class TestGallery(unittest.TestCase):
+    def setUp(self):
+        session = tempfile.TemporaryDirectory()
+        self.addCleanup(session.cleanup)
+        self.directory = Path(session.name)
+        self.image = self.directory / "fixture-dlaa.png"
+        self.trace = self.directory / "trace.txt"
+        self.trace.write_text("frame 44\n" + FRAME)
+        self.log = self.directory / "bg3pt.log"
+        self.log.write_text("NGX RR creation 0x1 3840x2160 -> 3840x2160 quality=5 flags=0x4b\n"
+                            "NGX eval frame=44 src=2 3840x2160 f122 out=3 3840x2160 f122\n"
+                            "NGX RR evaluate 0x1 frame=44 reset=0\n")
+        self.probe(8)
+        self.png()
+
+    def probe(self, mode, width=3840):
+        data = bytearray(gallery.probes.INSTANCES * 16)
+        struct.pack_into("<4f", data, 48, mode, width, 2160, int(mode != 0))
+        for i in range(gallery.probes.ENERGY, gallery.probes.INSTANCES):
+            struct.pack_into("<4f", data, 16*i, 1, 2, 0, 3600)
+        (self.directory / "lighting.bin").write_bytes(data)
+
+    def png(self, shade=0):
+        def chunk(name, body=b""):
+            return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+        header = struct.pack(">IIBBBBB", 3840, 2160, 1, 0, 0, 0, 0)
+        data = (b"\0" + bytes([shade]) * 480) * 2160
+        self.image.write_bytes(gallery.PNG + chunk(b"IHDR", header) +
+                               chunk(b"IDAT", zlib.compress(data)) + chunk(b"IEND"))
+
+    @unittest.skipUnless(sys.platform == "linux", "Gamescope runs on Linux")
+    def test_isolated_capture(self):
+        import fcntl
+        from unittest.mock import patch
+        session = self.directory / "session"
+        run = session / "run"
+        run.mkdir(parents=True)
+        (session / "displays").write_text(":3\ngamescope-2\n")
+        lock = session / "session.lock"
+        lock.touch()
+        (run / "bg3pt.log").write_bytes(self.log.read_bytes())
+        images = self.directory / "images"
+        proof = self.directory / "proof"
+        args = session, images, proof, "forest-dlaa", 8
+
+        def screenshot(cmd, **kwargs):
+            self.assertEqual(kwargs["env"]["WAYLAND_DISPLAY"], "gamescope-2")
+            self.assertEqual(cmd[:2], ["gamescopectl", "screenshot"])
+            Path(cmd[2]).write_bytes(self.image.read_bytes())
+
+        def finish(_):
+            (run / "capture").unlink()
+            (run / "trace.txt").write_bytes(self.trace.read_bytes())
+            (run / "lighting.bin").write_bytes((self.directory / "lighting.bin").read_bytes())
+            with (run / "bg3pt.log").open("a") as log:
+                log.write("capture complete frame=44\n")
+
+        with self.assertRaisesRegex(ValueError, "No active"):
+            gallery.capture(*args)
+        with lock.open("w") as harness, patch.object(gallery.subprocess, "run", screenshot), \
+                patch.object(gallery.time, "sleep", finish):
+            fcntl.flock(harness, fcntl.LOCK_EX)
+            gallery.capture(*args)
+            gallery.check(images / "forest-dlaa.png", proof / "forest-dlaa", 8)
+            with self.assertRaisesRegex(ValueError, "exists"):
+                gallery.capture(*args)
+            self.probe(8, 2560)
+            with self.assertRaisesRegex(ValueError, "extent"):
+                gallery.capture(session, images, proof, "second-dlaa", 8)
+            self.assertFalse((images / "second-dlaa.png").exists())
+            self.assertFalse((proof / "second-dlaa").exists())
+
+    def test_receipt_requires_same_capture(self):
+        gallery.check(self.image, self.directory, 8, record=True)
+        gallery.check(self.image, self.directory, 8)
+        self.png(255)
+        with self.assertRaisesRegex(ValueError, "changed since recording"):
+            gallery.check(self.image, self.directory, 8)
+        data = bytearray(self.image.read_bytes())
+        data[-20] ^= 1
+        self.image.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "Damaged PNG"):
+            gallery.verify(self.image, self.directory, 8)
+
+    def test_invalid_light_target(self):
+        probe = self.directory / "lighting.bin"
+        data = bytearray(probe.read_bytes())
+        struct.pack_into("<f", data, 16*gallery.probes.ENERGY + 8, 1)
+        probe.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "nonfinite"):
+            gallery.verify(self.image, self.directory, 8)
+
+    def test_native_aa_and_frame(self):
+        self.probe(8, 2560)
+        with self.assertRaisesRegex(ValueError, "internal extent"):
+            gallery.verify(self.image, self.directory, 8)
+        self.probe(8)
+        original = self.log.read_text()
+        for old, new in (("quality=5", "quality=2"), ("src=2 3840x2160", "src=2 2560x1440"),
+                         ("out=3 3840x2160", "out=3 2560x1440"), ("evaluate 0x1", "evaluate 0x0")):
+            self.log.write_text(original.replace(old, new))
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                gallery.verify(self.image, self.directory, 8)
+        self.log.write_text(original)
+        self.trace.write_text("frame 44\n" + FRAME.replace("frame 44", "frame 43"))
+        with self.assertRaisesRegex(ValueError, "submission frame"):
+            gallery.verify(self.image, self.directory, 8)
+
+    def test_stock_requires_native_game_renderer(self):
+        self.probe(0)
+        with self.assertRaisesRegex(ValueError, "reconstruction path"):
+            gallery.verify(self.image, self.directory, 0)
+        self.trace.write_text("frame 44\nsubmit 5 cmd 17 frame 44 stock=16 sr=1 rr=0\n1 NGX-SR 0\n")
+        self.assertFalse(gallery.verify(self.image, self.directory, 0)["rr"])
+
+
+if __name__ == "__main__":
+    unittest.main()

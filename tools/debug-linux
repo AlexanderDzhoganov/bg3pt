@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Optional short backtrace of a sandboxed renderer failure. No dump or network.
+set -euo pipefail
+s=${BG3PT_TEST_SCRATCH:?run via tools/test-linux}
+[[ $HOME == "$s/home" && $BG3PT_DATA == "$s/run" && ${!#} == ./bg3 ]] || exit 1
+export DEBUGINFOD_URLS=
+opts=(-q -nx -batch -iex "set debuginfod enabled off" -iex "set auto-load off"
+      -iex "set print thread-events off" -iex "set disable-randomization off"
+      -ex "handle SIGPIPE nostop noprint pass" -ex "handle SIGUSR1 nostop noprint pass"
+      -ex "handle SIGUSR2 nostop noprint pass" -ex "set follow-fork-mode parent")
+if [[ $# == 2 ]]; then
+    [[ "$1" == "$BG3PT_BIN/run-linux" ]] || exit 1
+    printf -v path '%q' "$1"
+    opts+=(-ex "set exec-wrapper $path")
+fi
+exec gdb "${opts[@]}" -ex run -ex "bt 18" --args ./bg3 > "$s/run/debug.log" 2>&1

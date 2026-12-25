@@ -1,0 +1,141 @@
+#ifndef BG3PT_BOUNCE
+#define BG3PT_BOUNCE
+#include "direction.hlsli"
+
+// Evaluate a finite hit using the material at the hit point. An off-screen
+// point can be lit by emitters in any cluster, even if its projection lands
+// on a dark edge pixel.
+float3 shadeVertex(float3 position,Hit hit,float3 incoming,out Surface bounce,out uint lamp,inout uint rng) {
+    uint2 pixel;
+    bool onscreen;
+    float z=viewDepth(position);
+    bool mapped=visibleEndpoint(position,z,pixel,onscreen);
+    bounce=(Surface)0;
+    bounce.diffuse=float3(0.33,0.30,0.27);
+    bounce.f0=0.035;
+    bounce.rough=0.75;
+    bounce.n=hit.normal;
+#if defined(BG3PT_FORWARD) || defined(BG3PT_VOLUME_PROPOSAL)
+    mapped=false;
+#endif
+    if(!mapped){
+        if(asuint(vertices[hit.index*3].w)==BLACK_BLOCKER)bounce.kind=1;
+        uint t=texelAt(hit.index,hit.bary);
+        if(t!=0xffffffffu)bounce.diffuse=texelColor(t);
+    }
+#if !defined(BG3PT_FORWARD) && !defined(BG3PT_VOLUME_PROPOSAL)
+    if(mapped){
+        Surface g=surfaceAt(pixel);
+        bounce.diffuse=g.diffuse;
+        bounce.f0=g.f0;
+        bounce.rough=max(0.42,g.rough);
+        bounce.kind=g.kind;
+#ifdef BG3PT_FIBER
+        bounce.fiber=g.fiber;
+        bounce.scatter=g.scatter;
+#endif
+        bounce.channel=g.channel;
+        if(dot(g.n,hit.normal)>0.42)bounce.n=g.n;
+    }
+#endif
+    bounce.v=-incoming;
+    bounce.p=position;
+    bounce.depth=z;
+    Cell c=cellAt(pixel,max(0.001,z));
+    if(!onscreen)c=globalCell(c);
+    float3 result=0;
+    lamp=0;
+    if(bounce.kind!=1){
+        DI direct=initialDI(bounce,c,2,rng);
+        lamp=lampSlot(direct.key);
+        result=total(shadeDI(bounce,direct,rng));
+    }
+#if !defined(BG3PT_FORWARD) && !defined(BG3PT_VOLUME_PROPOSAL)
+    if(mapped && (params.flags&2)) {
+        float3 light=emission[pixel];
+        if(all(isfinite(light)))result+=light;
+    }
+#endif
+    return result;
+}
+float3 shadeSecondary(float3 end,Hit hit,float3 incoming,out uint lamps,inout uint rng) {
+    Surface bounce;
+    float3 result=shadeVertex(end,hit,incoming,bounce,lamps,rng);
+    // Diffuse continuation at the second vertex. In this cosine-weighted
+    // proposal the cosine and 1/pi cancel the pdf. A finite third vertex
+    // receives direct illumination and emission, never an ambient constant.
+    if((params.flags&4) && bounce.kind!=1 && any(bounce.diffuse>0)){
+        float3 albedo=bounce.diffuse*(1-bounce.f0);
+        // Keep the first hit and its direct estimate in every path. Thin
+        // only the diffuse continuation, without consulting the sampled
+        // direction, and compensate surviving paths by their probability.
+        float survive=1;
+#ifndef BG3PT_TRANSPORT
+        if(params.flags&16){
+            survive=clamp(1.5*max(albedo.x,max(albedo.y,albedo.z)),0.25,1);
+            if(random01(rng)>=survive)return result;
+        }
+#endif
+        float2 u=random2(rng);
+        float back=backProbability(bounce);
+        bool transmitted=false;
+        if(back>0)transmitted=random01(rng)<back;
+        float3 l=tangentSample(transmitted?-bounce.n:bounce.n,float3(uniformDisk(u),sqrt(1-u.y)));
+#ifdef BG3PT_FIBER
+        float fiberPdf=1;
+        if(bounce.kind==5)l=sampleFiber(bounce,u,random01(rng),fiberPdf);
+#endif
+        float3 origin=pathOrigin(bounce,l);
+        Hit h=intersect(origin,l,350);
+        float3 radiance;
+        if(h.index==INVALID)radiance=skyRadiance(l);
+        else{
+            Surface third;
+            uint thirdLamp;
+            radiance=shadeVertex(origin+l*h.distance,h,l,third,thirdLamp,rng);
+            lamps|=thirdLamp<<10;
+        }
+        float response=diffuseResponse(bounce.rough,max(0.035,dot(bounce.n,bounce.v)),
+                                       saturate(dot(l,bounce.n)),saturate(0.5+0.5*dot(l,bounce.v)));
+        response=transmitted?thinTransmission/max(1e-6,back):response/(1-back);
+#ifdef BG3PT_FIBER
+        if(bounce.kind==5){
+            albedo=fiberResponse(bounce,l).diffuse;
+            response=rcp(fiberPdf);
+        }
+#endif
+        result+=albedo*(radiance*(response/survive));
+    }
+    return result;
+}
+Path tracePath(Surface s,float3 l,inout uint rng) {
+    float3 origin=pathOrigin(s,l);
+    Hit h=intersect(origin,l,350);
+    Path p=(Path)0;
+    if(h.index==INVALID) {
+        p.environment=true;
+        p.endpoint=l;
+        p.invGeometry=1;
+        p.radiance=skyRadiance(l);
+    } else {
+        p.endpoint=origin+l*h.distance;
+        p.normal=h.normal;
+        p.invGeometry=sq(h.distance)/max(0.0001,dot(p.normal,-l));
+        p.radiance=shadeSecondary(p.endpoint,h,l,p.lamps,rng);
+    }
+    return p;
+}
+GI initialGI(Surface s,inout uint rng) {
+    GI r=(GI)0;
+    r.stream.mass=1;
+    float pdf;
+    float3 l=sampleDirection(s,pdf,rng);
+    if(pdf<=1e-9)return r;
+    Path p=tracePath(s,l,rng);
+    float t=pathTarget(s,p,l);
+    r.path=p;
+    r.stream.selectedTarget=t;
+    r.stream.sum=t/pdf;
+    return r;
+}
+#endif

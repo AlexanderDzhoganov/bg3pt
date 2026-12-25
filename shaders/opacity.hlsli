@@ -1,0 +1,100 @@
+#ifndef BG3PT_OPACITY
+#define BG3PT_OPACITY
+#include "texcoord.hlsli"
+[[vk::binding(BG3PT_ATLAS)]] StructuredBuffer<uint> materialAtlas;
+float4 layerRGBA(uint rgba){
+    return float4(rgba&255,(rgba>>8)&255,(rgba>>16)&255,rgba>>24)/255.0;
+}
+float2 groundUV(uint v){return float2((v>>8)&255,v&255)/128.0;}
+uint texelAt(uint tri,float2 bary){
+    uint header=asuint(vertices[tri*3].w);
+    uint tile=header>>20;
+    if(tile==0){
+        if(!coverageHeader(header))return header==BLACK_BLOCKER?0xfe000000u:0xffffffffu;
+        // Reflect the second half of a split cell onto the other side
+        // of the square. Boundary cells have just one subtriangle.
+        float2 grid=saturate(bary)*8;
+        uint2 cell=min(uint2(grid),7);
+        float2 f=grid-cell;
+        if(cell.x+cell.y<7 && f.x+f.y>1)cell=7u-cell;
+        uint bit=cell.x+8*cell.y;
+        uint mask=asuint(vertices[tri*3+1+(bit>>5)].w);
+        uint3 rgb=uint3(header,header>>6,header>>12)&63;
+        rgb=(rgb*255+31)/63;
+        return rgb.x|(rgb.y<<8)|(rgb.z<<16)|((mask&(1u<<(bit&31)))?0xfe000000u:0);
+    }
+    float2 uv=float2((header>>10)&1023,header&1023)/1024.0;
+    uint dx=asuint(vertices[tri*3+1].w),dy=asuint(vertices[tri*3+2].w);
+    if(terrainHeaderValid(header)){
+        tile=terrainTile(header);
+        float2 p=groundUV(header)*(1-bary.x-bary.y)+groundUV(dx)*bary.x+groundUV(dy)*bary.y;
+        uint w=tile<=256?256:128;
+        uint2 ij=min(uint2(saturate(p)*w),w-1);
+        uint start=tile<=256?(tile-1)*65536:(256*65536+(tile-257)*16384);
+        uint ground=materialAtlas[32*(256*256+64*64)+start+ij.y*w+ij.x];
+        return (ground>>24)==254 ? ground : 0xffffffffu;
+    }
+    if(tile>1536 && tile<=1792){
+        uv+=expandDelta(dx)*bary.x+expandDelta(dy)*bary.y;
+        uint w=(dx>>20)|((dy>>20)<<12);
+        float2 blend=unpackPaint(w)*(1-bary.x-bary.y)+unpackPaint(w>>8)*bary.x+unpackPaint(w>>16)*bary.y;
+        uint2 ij=uint2(frac(uv)*128);
+        uint index=32*(256*256+64*64)+(tile-1537)*65536+ij.y*256+ij.x;
+        float4 first=layerRGBA(materialAtlas[index]);
+        float4 second=layerRGBA(materialAtlas[index+128]);
+        float4 third=layerRGBA(materialAtlas[index+32768]);
+        float4 combined=lerp(lerp(first,second,blend.x),third,blend.y);
+        uint3 c=uint3(saturate(combined.rgb)*255+0.5);
+        return c.x|(c.y<<8)|(c.z<<16)|(combined.a>=0.5?0xfe000000u:0);
+    }
+    uv+=deltaUV(dx)*bary.x+deltaUV(dy)*bary.y;
+    // Animated draws store the particle age in the tile ID. The first
+    // 16 atlas tiles contain animation cells. Four more hold 16 gradients.
+    if(tile>=2048){
+        uint frame=tile&15,age=(tile>>4)&127;
+        uint2 ij=uint2(frac(uv)*256);
+        const uint base=32*(256*256+64*64);
+        uint t=materialAtlas[base+frame*65536+ij.y*256+ij.x];
+        uint col=t>>24;
+        uint index=base+16*65536+frame*16384+age*128+max(1u,col)-1;
+        uint alpha=col && materialAtlas[index]?254:0;
+        return (t&0xffffff)|(alpha<<24);
+    }
+    if(tile>1280) {
+        uint2 ij=uint2(frac(uv)*1024);
+        uint index=32*(256*256+64*64)+(tile-1281)*65536+ij.y*32+(ij.x>>5);
+        return (materialAtlas[index]&(1u<<(ij.x&31))) ? 0xfe808080u : 0u;
+    }
+    uint size=tile<=256?256:128;
+    uint2 px=uint2(frac(uv)*size);
+    uint offset=tile<=256?(tile-1)*65536:(256*65536+(tile-257)*16384);
+    return materialAtlas[32*(256*256+64*64)+offset+px.y*size+px.x];
+}
+float3 texelColor(uint t){
+    return float3(t&255,(t>>8)&255,(t>>16)&255)/255.0;
+}
+// BG3 has already applied the alpha threshold of the current material in
+// its depth prepass. For a cutout in front of that first surface there
+// cannot be a visible texel at the candidate. Keep unknown coverage opaque.
+bool covered(float3 position,uint2 size,uint index,float2 bary){
+    uint t=texelAt(index,bary);
+    bool known=t!=0xffffffffu;
+    if(known && (t>>24)>=128)return true;
+
+    float z=dot(position,world.row[5].xyz);
+    if(z<=cam.row[12].x)return !known;
+    float2 xy=float2(dot(position,world.row[3].xyz),dot(position,world.row[4].xyz));
+    float2 ndc=xy*float2(cam.row[4].x,cam.row[5].y)/z+cam.row[6].xy;
+    float2 uv=(0.5+ndc*float2(0.5,-0.5))*viewport.row[0].xy+viewport.row[0].zw;
+    if(any(uv<0)||any(uv>=1))return !known;
+    float first=depth[uint2(uv*size)]*cam.row[12].y;
+    float tolerance=max(0.007,0.0015*z);
+    // Primary depth retains sub-texel silhouettes even when the coarser
+    // independent opacity cache loses a thin leaf.
+    return known ? abs(z-first)<=tolerance : z+tolerance>=first;
+}
+#define CHECK_CUTOUT(q,ray,size) while(q.Proceed()){ \
+    if(q.CandidateType()==CANDIDATE_NON_OPAQUE_TRIANGLE && \
+        covered(ray.Origin+ray.Direction*q.CandidateTriangleRayT(),size,q.CandidateInstanceID()+q.CandidatePrimitiveIndex()+q.CandidateGeometryIndex()*BG3PT_ALPHA_BASE,q.CandidateTriangleBarycentrics()))q.CommitNonOpaqueTriangleHit(); \
+}
+#endif
