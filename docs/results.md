@@ -16,6 +16,14 @@ In the title cave, switching off transport in mode 14 left all 8,294,400 pixels 
 
 Outdoor levels can redirect part of the solar beam into the upper hemisphere. The default 16% share is a visual tuning choice. A test integrates the new sky radiance and the attenuated beam on a horizontal surface with no occluders. Their sum agrees with the original irradiance to within 0.5%. The sky is sampled through visibility rays. This adjustment is inactive in the title cave.
 
+### Sunlight through the wreck
+
+The wreck uses masked planes above the playable area to shape direct sunlight. The flat, wind-affected planes keep each corner at a fixed distance from the instance origin while changing its direction. Using the undeformed quad shifted a shadow edge and merged two distinct shafts. BG3PT now fits a separate instance transform to each triangle and retains the original texture coordinates. These planes affect sunlight only. They are excluded from local lights, reflections and bounced rays.
+
+On the RTX 4090, a native 3840 × 2160 DLAA capture compared the dominant overhead plane with the first available stock cascade. The median distance difference along the solar ray fell from 1.44 m to 0.02 m. In the revised image 570 of 1,114 matching shadowed receivers were within 0.15 m. The two measurements can hit different surfaces where several objects overlap. A cascade records the first object from the sun, whereas a ray from a surface finds the closest blocker to the receiver. The stock depth is only read in the reference capture.
+
+Across two 64-frame camera turns, none of 153,768 matched fog column pairs fell below 40% or rose above 250% of the previous luminance. These comparisons use common visible segments with at least 80% overlap. A separate 40-second turn recorded 921 frames with volume history, aerial scattering and successful reconstruction on every frame. This was a DLAA stability test with a 24 FPS limit. The narrower shafts still look softer than the originals.
+
 ### Direct light from a partially sampled list
 
 A synthetic scene has two local emitters. One contributes to the surface and the other has zero intensity. With one candidate per frame, discarding the zero-weight histories favored the bright samples. The renderer now counts a dark estimate when its receiver and source list are still valid. Each cell records a compact identifier for all its emitters. Changes to a light slot or its on/off state invalidate the old estimates, including ones that selected a different light. As with other compact tags, collisions are possible.

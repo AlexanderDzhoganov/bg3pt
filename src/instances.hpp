@@ -17,7 +17,7 @@ struct MatrixBatch {
 };
 struct InstanceMatrices {
     struct Job {
-        u32 source, destination, mesh, padding;
+        u32 source, destination, mesh, bend;
         float offset[3], unused;
     };
     static_assert(sizeof(Job) == 32);
@@ -30,6 +30,6 @@ struct InstanceMatrices {
     explicit InstanceMatrices(Device& d) : d(d) {}
     bool init(u32 capacity);
     bool acquire(Command&, MatrixBatch&, u64);
-    void run(Command&, const GpuBuffer&);
+    void run(Command&, const GpuBuffer& instances, const GpuBuffer& vertices);
 };
 } // namespace pt

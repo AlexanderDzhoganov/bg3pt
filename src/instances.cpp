@@ -16,7 +16,7 @@ bool InstanceMatrices::init(u32 capacity) {
     hashMask = std::bit_ceil(8u * capacity) - 1;
     return snapshots.create(3 * bytes, storage) && work.create(2 * capacity * sizeof(Job), storage) &&
            owners.create((hashMask + 1) * 4, storage) &&
-           transform.create("instances", {SSBO, SSBO, SSBO, SSBO}, 16);
+           transform.create("instances", {SSBO, SSBO, SSBO, SSBO, SSBO}, 16);
 }
 bool InstanceMatrices::acquire(Command& c, MatrixBatch& input, u64 current) {
     if (!input.size || input.copies.empty())
@@ -57,7 +57,7 @@ bool InstanceMatrices::acquire(Command& c, MatrixBatch& input, u64 current) {
     used += input.size;
     return true;
 }
-void InstanceMatrices::run(Command& c, const GpuBuffer& instances) {
+void InstanceMatrices::run(Command& c, const GpuBuffer& instances, const GpuBuffer& vertices) {
     u32 count = u32(jobs.size());
     if (count <= visible)
         return;
@@ -70,10 +70,11 @@ void InstanceMatrices::run(Command& c, const GpuBuffer& instances) {
     for (u32 j = 0; j < count; j += chunk)
         d.vk.CmdUpdateBuffer(cb, work.buffer, j * sizeof(Job), std::min(chunk, count - j) * sizeof(Job),
                              jobs.data() + j);
-    barrier(d, cb, copy, VK_ACCESS_TRANSFER_WRITE_BIT, compute, read | write);
+    // Panel corner positions come from the rigid mesh gather pass.
+    barrier(d, cb, copy | compute, VK_ACCESS_TRANSFER_WRITE_BIT | write, compute, read | write);
     auto place = [&](u32 start, u32 n) {
         u32 p[] = {start, n, hashMask, 0};
-        transform.run(cb, groups(n, 64), 1, {snapshots, work, owners, instances}, p);
+        transform.run(cb, groups(n, 64), 1, {snapshots, work, owners, instances, vertices}, p);
     };
     if (visible) {
         place(0, visible);

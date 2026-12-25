@@ -137,7 +137,7 @@ InstanceMatrices::Job instanceJob(const Placement& placement, u32 base, u32 dst,
     return {base + placement.matrix - 1,
             dst,
             instanceMesh(placement.shape),
-            0,
+            u32(placement.panelBend),
             {t.matrix[0][3], t.matrix[1][3], t.matrix[2][3]},
             0};
 }
@@ -367,7 +367,28 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
     auto& batch = *r.rigid;
     auto& layout = r.vertexLayout;
     const bool field = layout.kind == VertexLayout::Heightfield;
-    const u32 pages = groups(vertices / 3, pageTriangles);
+    Placement item{};
+    if (r.panel && vertices == 6 && deviceTransforms && layout.kind == VertexLayout::Instances) {
+        // The flat sun cards use a bend weight based on the position
+        // divided by the mesh extent. A nonzero height with zero span
+        // puts every corner at the clamp limit when wind is active.
+        std::shared_lock tracker(d.mutex);
+        auto bounds = d.mapped(c.gfxSets.read(d, 1, 0).buffer, 32);
+        auto material = d.mapped(c.gfxSets.read(d, 1, 1).buffer, 8);
+        auto world = d.mapped(c.gfxSets.read(d, 0, 1).buffer, 48);
+        if (bounds && material && world) {
+            float box[8], params[2], wind;
+            std::memcpy(box, bounds, sizeof(box));
+            std::memcpy(params, material, sizeof(params));
+            std::memcpy(&wind, world + 44, sizeof(wind));
+            item.panelBend = box[1] == box[5] && box[1] != 0 && box[4] > box[0] && box[6] > box[2] &&
+                             params[0] > 0 && params[1] == 0 && wind > 0;
+        }
+    }
+    // Four bent corners need two distinct affine transforms. Keep the
+    // original UVs and cache each half once, even across shadow cascades.
+    const u32 pageSize = item.panelBend ? 1 : pageTriangles;
+    const u32 pages = groups(vertices / 3, pageSize);
     const u64 requested = u64(copies) * pages;
     if ((field && (!useTerrain || !layout.parameter)) || !vertices || vertices % 3 || copies == 0 ||
         firstInstance == ~0u || !c.indices ||
@@ -377,7 +398,6 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
         ++batch.unsupported;
         return false;
     }
-    Placement item{};
     item.wind = layout.wind;
     item.vertices = c.vertices[layout.position];
     item.indices = c.indices;
@@ -392,9 +412,9 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
     // only at triangle boundaries and use the exact same ranges for camera
     // and caster placements, including GPU-only instance markers.
     auto slice = [&](Placement part, u32 page) {
-        const auto start = page * pageTriangles;
+        const auto start = page * pageSize;
         part.shape.first += start * 3 * part.shape.indexSize;
-        part.shape.count = std::min(part.shape.count - start, pageTriangles);
+        part.shape.count = std::min(part.shape.count - start, pageSize);
         return part;
     };
     {
@@ -621,7 +641,7 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
             for (u32 j = 0; j < copies; ++j)
                 batch.entries.push_back(slice(batch.entries[count + j], page));
         for (u32 j = 0; j < copies; ++j)
-            batch.entries[count + j].shape.count = pageTriangles;
+            batch.entries[count + j].shape.count = pageSize;
     }
     auto markFeedback = [&] {
         for (size_t i = count; i < batch.entries.size(); ++i) {
@@ -1174,7 +1194,7 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, u32 opaqueB
     if (limit && r.rigid && r.rigid->cameraRead) {
         upload(g, c, false);
         auto& current = *r.rigid;
-        u32 terrainVisible{}, terrainHidden{}, panels{}, windHidden{}, windTris{};
+        u32 terrainVisible{}, terrainHidden{}, panels{}, bent{}, windHidden{}, windTris{};
         std::unordered_set<u64> seen(current.animated.begin(), current.animated.end());
         seen.reserve(current.entries.size() + current.animated.size() + 1024);
         std::unordered_set<u64> deviceCasters;
@@ -1240,11 +1260,12 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, u32 opaqueB
             } else {
                 if (!seen.insert(placementKey(shape, transform)).second && caster)
                     return;
-                if (caster && (current.deviceVertices.contains(shape.vertex) ||
+                if (caster && (item.panelBend || current.deviceVertices.contains(shape.vertex) ||
                                (hasMarkers && deviceCasters.contains(shape.vertex)))) {
-                    if (!hasMarkers)
+                    if (!hasMarkers && current.deviceVertices.contains(shape.vertex))
                         return;
-                    matrices.jobs.push_back({~0u, u32(instances.size()), hostKey(shape, transform)});
+                    matrices.jobs.push_back(
+                        {~0u, u32(instances.size()), hostKey(shape, transform), u32(item.panelBend)});
                 }
             }
             if (item.wind) {
@@ -1257,6 +1278,7 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, u32 opaqueB
                 shape.tile > TextureCache::limit && shape.tile <= TextureCache::limit + TextureCache::large;
             if (panel)
                 ++panels;
+            bent += item.panelBend;
             entry.mask = panel ? 8 : caster ? 4 : 2;
             entry.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
             entry.instanceCustomIndex = slot->offset;
@@ -1282,12 +1304,12 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, u32 opaqueB
         }
         if (frame % 240 == 0 || c.trace || firstMiss || !g.ready.load()) {
             log("rigid draws=%u triangles=%u queued=%u missing=%u unsupported=%u unmapped=%u "
-                "invalid=%u full=%u hidden=%u/%u resident=%u/%u terrain=%u+%u panels=%u wind=%u/%u "
+                "invalid=%u full=%u hidden=%u/%u resident=%u/%u terrain=%u+%u panels=%u bent=%u wind=%u/%u "
                 "animated=%u missingMatrices=%u sharedMaterials=%u",
                 u32(current.entries.size()), current.staticTris, added, firstMiss, current.unsupported,
                 current.notMapped, current.invalid, current.uncached, offscreen, offscreenTris, cursor, limit,
-                terrainVisible, terrainHidden, panels, windHidden, windTris, u32(current.animated.size()),
-                current.missingMatrices, sharedMaterials);
+                terrainVisible, terrainHidden, panels, bent, windHidden, windTris,
+                u32(current.animated.size()), current.missingMatrices, sharedMaterials);
             if (c.trace) {
                 u32 padding = 0, cold = 0, largest = 0;
                 for (auto& s : slots) {
@@ -1315,6 +1337,6 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, u32 opaqueB
                              instances.data() + i);
     barrier(d, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, asStage,
             VK_ACCESS_SHADER_READ_BIT | readAS);
-    matrices.run(c, g.instance);
+    matrices.run(c, g.instance, g.stream);
 }
 } // namespace pt

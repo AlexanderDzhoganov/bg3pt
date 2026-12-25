@@ -3288,6 +3288,61 @@ struct SceneTest {
         c.fogFields.clear();
         std::cout << "volume projector controls, reprojection, reset and edge cells passed\n";
     }
+    void panelCorners() {
+        // The two triangles share a diagonal. One transform comes from
+        // host memory and the other from the device instance stream.
+        InstanceMatrices matrices{d};
+        GpuBuffer positions{d}, instances{d};
+        using Instance = VkAccelerationStructureInstanceKHR;
+        constexpr Vec p{1, .0003f, -1}, q{1, .0003f, 1}, r{-1, .0003f, 1}, s{-1, .0003f, -1};
+        const Vec corners[] = {p, q, r, p, r, s, p, p, p};
+        const VkTransformMatrixKHR model{{{2, 0, 3, 10}, {0, 1, 0, -7}, {-2, 0, 3, 2}}};
+        require(matrices.init(4) &&
+                    positions.create(sizeof(corners), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true) &&
+                    instances.create(4 * sizeof(Instance), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true),
+                "panel buffers");
+        std::memcpy(positions.ptr, corners, sizeof(corners));
+        auto out = static_cast<Instance*>(instances.ptr);
+        for (u32 j = 0; j < 4; ++j) {
+            out[j] = {};
+            out[j].instanceCustomIndex = j % 3;
+            out[j].mask = 8;
+            if (j != 1)
+                out[j].transform = model;
+        }
+        matrices.jobs = {{~0u, ~0u, 32, 0}, {~0u, 0, 33, 1}, {0, 1, 34, 1}, {~0u, 2, 35, 1}, {~0u, 3, 32, 1}};
+        matrices.visible = 1;
+        f.begin();
+        d.vk.CmdUpdateBuffer(f.c.handle, matrices.snapshots.buffer, 0, sizeof(model), &model);
+        matrices.run(f.c, instances, positions);
+        barrier(d, f.c.handle, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+        f.submit();
+        require(!out[3].mask && out[2].mask == 8 && !std::memcmp(&model, &out[2].transform, sizeof(model)),
+                "duplicate or degenerate panel");
+        float error = 0;
+        for (u32 i = 0; i < 6; ++i) {
+            auto& v = corners[i];
+            auto& inst = out[i / 3];
+            require(inst.mask == 8 && inst.instanceCustomIndex == i / 3, "panel visibility");
+            auto linear = [&](const float* row) { return row[0] * v[0] + row[1] * v[1] + row[2] * v[2]; };
+            double radius2 = 0, bent2 = 0;
+            for (auto& row : model.matrix) {
+                double x = linear(row);
+                radius2 += x * x;
+                bent2 += (x + 1) * (x + 1);
+            }
+            for (u32 j = 0; j < 3; ++j) {
+                auto& row = inst.transform.matrix[j];
+                auto& original = model.matrix[j];
+                float target = original[3] + float((linear(original) + 1) * std::sqrt(radius2 / bent2));
+                float delta = linear(row) + row[3] - target;
+                require(std::isfinite(delta) && std::abs(delta) < .00001f, "bent panel corner");
+                error = std::max(error, std::abs(delta));
+            }
+        }
+        std::cout << "solar panel maximum corner error=" << error << "\n";
+    }
     void blockerScene() {
         if (!geo.pool.limit || !geo.textures.enabled || !geo.maxCutouts)
             return;
@@ -3339,6 +3394,46 @@ struct SceneTest {
         r.rigid->cameraRead = true;
         r.casterPass = r.elide = r.panel = r.masked = true;
         r.tile = geo.textures.find(c);
+        if (geo.pool.deviceTransforms) {
+            GpuBuffer setup{d};
+            require(setup.create(96, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true), "panel uniforms");
+            d.buffers[setup.buffer] = {45, setup.size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, setup.memory};
+            d.memories[setup.memory] = {setup.size, static_cast<std::byte*>(setup.ptr), 0, setup.size};
+            auto args = static_cast<float*>(setup.ptr);
+            std::fill_n(args, 24, 0.f);
+            args[0] = args[2] = -1;
+            args[1] = args[5] = .0003f;
+            args[4] = args[6] = 1;
+            args[8] = .6f;
+            auto global = reinterpret_cast<VkDescriptorSet>(uintptr_t(143));
+            auto saved = c.gfxSets.slots[0];
+            c.gfxSets.slots[0].handle = global;
+            d.sets[global].bindings[1] = {UBO, {}, {setup.buffer, 48, 48}};
+            d.sets[set].bindings[0] = {UBO, {}, {setup.buffer, 0, 32}};
+            d.sets[set].bindings[1] = {UBO, {}, {setup.buffer, 32, 16}};
+            for (int j = 0; j < 3; ++j) {
+                args[23] = j == 0 ? 0.f : 2.f;
+                args[5] = j == 2 ? .5f : args[1];
+                require(geo.pool.collect(geo, c, 6, 1, 0, 0, 0), "panel collection");
+                auto& parts = r.rigid->entries;
+                if (j == 1)
+                    require(parts.size() == 2 && parts[0].panelBend && parts[1].panelBend &&
+                                parts[0].shape.count == 1 && parts[1].shape.count == 1 &&
+                                parts[1].shape.first == parts[0].shape.first + 6,
+                            "panel split");
+                else
+                    require(parts.size() == 1 && !parts.front().panelBend && parts.front().shape.count == 2,
+                            "inactive or non-flat panel was deformed");
+                r.rigid = std::make_shared<MeshBatch>();
+                r.rigid->cameraRead = true;
+            }
+            c.gfxSets.slots[0] = saved;
+            d.sets.erase(global);
+            d.sets[set].bindings.erase(0);
+            d.sets[set].bindings.erase(1);
+            d.buffers.erase(setup.buffer);
+            d.memories.erase(setup.memory);
+        }
         require(r.tile > TextureCache::limit && geo.pool.collect(geo, c, 12, 1, 0, 0, 0),
                 "blocker placement");
         f.begin();
@@ -4755,6 +4850,7 @@ int main() try {
         scene.cell[1] = 0;
         scene.rigidScene();
         scene.terrainScene();
+        scene.panelCorners();
         scene.blockerScene();
         scene.plane(3, 0);
         scene.render(6);
