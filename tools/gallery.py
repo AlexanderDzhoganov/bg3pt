@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -198,6 +199,30 @@ def capture(session, images, evidence, stem, mode, timeout=90, sections=False):
         print(f"Verified {output} at 3840 × 2160, mode {mode}, nearby frame {int(complete[1])}")
 
 
+def check_view(reference, candidate, name):
+    """Catch camera cuts between modes without comparing the lighting itself."""
+    surfaces = aligned = matching = 0
+    for a, b in zip(probes.pixels(reference), probes.pixels(candidate)):
+        if a[0][3] == b[0][3] == 1:  # sky
+            continue
+        surfaces += 1
+        if a[0][3] == 1 or b[0][3] == 1:
+            continue
+        x, y = a[0][:3], b[0][:3]
+        u, v = math.hypot(*x), math.hypot(*y)
+        if not (math.isfinite(u + v) and min(u, v) > .01):
+            continue
+        # Camera-relative positions encode both the viewing ray and the
+        # first surface. Allow projection jitter and moving silhouettes.
+        if math.dist([c/u for c in x], [c/v for c in y]) < .003:
+            aligned += 1
+            if math.dist(x, y) < max(.08, .012 * u) and a[0][3] == b[0][3]:
+                matching += 1
+    require(surfaces >= 64 and aligned >= .85 * surfaces and matching >= .35 * surfaces,
+            f"Camera mismatch for {name}. Of {surfaces} locations, {aligned} viewing rays "
+            f"and {matching} surfaces match. Retake the pair with the same camera.")
+
+
 def build(scenes, folder, evidence):
     """Only publish a complete set. Never remove unrelated output files."""
     result = []
@@ -226,6 +251,10 @@ def build(scenes, folder, evidence):
     require(not delta, f"Missing or unlisted screenshots {sorted(delta)}")
     for stem, mode in expected.items():
         check(folder / (stem + ".png"), evidence / stem, mode)
+    for scene in result:
+        reference = probes.read(evidence / scene["file"])
+        for pair in scene["pairs"]:
+            check_view(reference, probes.read(evidence / pair["file"]), pair["file"])
     template = Path(__file__).with_name("compare.html").read_text(encoding="utf-8")
     payload = json.dumps(result, indent=2).replace("<", r"\u003c")
     html = template.replace("/* SCENES */[]", payload)

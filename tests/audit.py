@@ -208,6 +208,25 @@ class TestGallery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "nonfinite"):
             gallery.verify(self.image, self.directory, 8)
 
+    def test_compare_camera(self):
+        def samples(x, z, kind=0):
+            n = gallery.probes.WIDTH * gallery.probes.HEIGHT
+            return [(0,) * 4] * gallery.probes.OFFSET + ([(x, 0, z, kind)] + [(0,) * 4] * 5) * n
+
+        base = samples(0, 10)
+        # Jitter and movement of actors in a third of the frame are fine.
+        altered = samples(.004, 10)
+        for i in range(gallery.probes.OFFSET, len(altered), 6 * 3):
+            altered[i] = (.004, 0, 8, 3)
+        gallery.check_view(base, altered, "party")
+        sky = samples(0, 120, 1)
+        for other in (samples(.1, 10), samples(0, 12), samples(0, 10, 4),
+                      samples(float("nan"), 10), sky):
+            with self.assertRaisesRegex(ValueError, "Camera mismatch for party"):
+                gallery.check_view(base, other, "party")
+        with self.assertRaisesRegex(ValueError, "Camera mismatch"):
+            gallery.check_view(sky, sky, "sky")
+
     def test_native_aa_and_frame(self):
         self.probe(8, 2560)
         with self.assertRaisesRegex(ValueError, "internal extent"):
