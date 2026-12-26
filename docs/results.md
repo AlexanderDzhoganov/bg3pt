@@ -357,6 +357,27 @@ A mesh can appear in the camera and several shadow cascades. The CPU now reuses 
 
 An isolated Linux C++ test timed key calculation and insertion with thread CPU time, including table reset. It rotated the order of the implementations, discarded a warmup round and took the middle of 14 measurements. With 12,500 inputs and every fifth placement repeated, the original code took 630 µs and the new code took 137 µs. A regular grid of 12,500 distinct placements of one mesh took 623 and 135 µs respectively. Keys and unique counts agreed on both sets. These large synthetic workloads exclude game logic, transform readback, GPU processing and waiting for presentation. They cannot establish a frame rate gain.
 
+### Reading mapped uploads
+
+BG3PT reads object transforms and virtual texture coordinates from buffers the game updates on the CPU. On x86-64, aligned translations now use one ordinary vector load. Aligned matrices and texture fields can use [SSE4.1 streaming loads](https://www.intel.cn/content/dam/develop/external/us/en/documents/d9156103-705230.pdf#page=83) with fences on either side. Both paths apply only to [host-visible memory without the host-cached flag](https://docs.vulkan.org/refpages/latest/refpages/source/VkMemoryPropertyFlagBits.html). A widened read must fit inside the descriptor, the backing buffer and the mapped range. The fallback copies just the requested bytes.
+
+In two 32-second camera turns at the wreck with native 4K DLAA and a 24 FPS cap, the old build used an estimated 9.91 and 9.85 CPU ms per frame in BG3PT. The matrix and texture changes alone brought this down to 7.16 and 6.74. The estimate uses 23 seconds of user-space CPU clock samples at 577 Hz per running thread. It sums time in the layer across game threads, so the saving does not translate directly into frame time.
+
+### Bloomridge Park at 4K Quality
+
+In a similar 32-second turn with 2,339,854 grass triangles at the starting position, the full upload change including translations reduced the estimate from **21.48 to 12.51 CPU ms per frame**. Both builds used DLSS Quality on a Linux RTX 4090, with 2560 × 1440 input and 3840 × 2160 output.
+
+The following 60-second runs used the same route with CPU sampling off, no BG3PT frame cap and no frame generation. The baseline was `25d9ce0`. The last column shows GPU time outside the measured stages, including game work and gaps between submissions.
+
+| Build | Frames | Average FPS | Lowest host / GPU 1 s | Host / GPU p99 | Outside stages, median / p99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 3,725 | 62.07 | 55 / 55 | 24.16 / 18.10 ms | 4.03 / 4.90 ms |
+| Baseline | 3,628 | 60.44 | 14 / 14 | 43.08 / 42.47 ms | 4.02 / 30.10 ms |
+| Optimized | 3,755 | 62.58 | 56 / 57 | 19.68 / 17.69 ms | 4.03 / 4.81 ms |
+| Optimized | 3,742 | 62.35 | 55 / 57 | 24.35 / 18.19 ms | 4.05 / 4.94 ms |
+
+All 14,850 frames had replacement lighting, volume history, aerial perspective and Ray Reconstruction. No missing masks, missed draws, rejected casters, RR resets or tracked stock lighting passes were reported. On 47 frames the cloud pass was late. The renderer used the preceding cloud field. The second baseline run had a long stall outside the timed stages. Other workloads shared the machine, so the results do not isolate the cause of the stall. Both optimized runs averaged above 60 FPS and both dipped below 60 during the turn.
+
 ### GI visibility queries
 
 Sky connections and connections to finite surfaces now use the same ray query loop. Each keeps its own origin, direction and distance limits. This lets adjacent pixels that chose different kinds of paths traverse the scene together.
