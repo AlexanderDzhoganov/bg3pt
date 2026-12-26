@@ -1,5 +1,6 @@
 #pragma once
 #include "instances.hpp"
+#include <optional>
 
 namespace pt {
 struct Geometry;
@@ -138,7 +139,7 @@ struct RigidPool {
     bool collect(Geometry&, Command&, u32 vertices, u32 copies, u32 firstIndex, int base, u32 firstInstance);
     void observe(Geometry&, Command&);
     void upload(Geometry&, Command&, bool castersOnly);
-    void assemble(Geometry&, Command&, u32 transientBase, u32 opaqueBase);
+    void assemble(Geometry&, Command&, u32 transientBase, std::optional<u32> opaqueBase);
     Slot* find(const Shape&);
     Slot* acquire(Geometry&, const Shape&, u64 frame, bool caster = false);
 };

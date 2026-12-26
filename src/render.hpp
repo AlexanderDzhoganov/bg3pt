@@ -51,6 +51,7 @@ struct Geometry {
     VkDeviceSize sceneBuildBytes{}, sceneUpdateBytes{}, maskedBuildBytes{}, opaqueBuildBytes{};
     bool batchBuilds = envInt("BG3PT_BATCH_BLAS", 1) != 0;
     bool ordered = envInt("BG3PT_ORDERED_XFB", 1) != 0;
+    bool splitOpaque = envInt("BG3PT_SPLIT_OPAQUE", 1) != 0;
     bool stableWind = envInt("BG3PT_STABLE_WIND", 1) != 0;
     bool stablePoses = envInt("BG3PT_STABLE_POSES", 1) != 0;
     VkDeviceSize clipOffset() const { return VkDeviceSize(maxTriangles + maxCutouts) * 24; }

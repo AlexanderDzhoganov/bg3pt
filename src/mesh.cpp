@@ -1207,7 +1207,7 @@ void RigidPool::observe(Geometry& g, Command& c) {
     if (casters.size() < 64)
         casters.push_back({d.frame.load(), std::move(batch)});
 }
-void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, u32 opaqueBase) {
+void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, std::optional<u32> opaqueBase) {
     std::lock_guard lock(mutex);
     auto cb = c.handle;
     auto frame = d.frame.load();
@@ -1222,16 +1222,16 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, u32 opaqueB
     dynamic.accelerationStructureReference = g.bottom.address;
     // Reserve indices for every camera stream before assigning matrix jobs.
     auto append = [&](u32 offset, VkDeviceAddress address) {
-        if (offset) {
-            auto tail = instances.front();
-            tail.instanceCustomIndex = offset;
-            tail.accelerationStructureReference = address;
-            instances.push_back(tail);
-        }
+        auto tail = instances.front();
+        tail.instanceCustomIndex = offset;
+        tail.accelerationStructureReference = address;
+        instances.push_back(tail);
     };
-    append(transientBase, g.transient.address);
-    append(opaqueBase, g.newOpaque.address);
-    const auto instanceCapacity = maxInstances + u32(transientBase != 0) + u32(opaqueBase != 0);
+    if (transientBase)
+        append(transientBase, g.transient.address);
+    if (opaqueBase)
+        append(*opaqueBase, g.newOpaque.address);
+    const auto instanceCapacity = maxInstances + u32(transientBase != 0) + u32(opaqueBase.has_value());
     offscreen = offscreenTris = firstMiss = 0;
     auto& r = c.raster;
     if (limit && r.rigid && r.rigid->cameraRead) {

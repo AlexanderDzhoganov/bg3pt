@@ -1570,6 +1570,10 @@ struct SceneTest {
             return;
         auto& c = f.c;
         auto& r = c.raster;
+        // This fixture specifically checks the mixed BLAS with two
+        // independently growing tails. reorderedCutouts covers split opaque.
+        const bool wasSplit = geo.splitOpaque;
+        geo.splitOpaque = false;
         // Hold one surface fixed. A foreground opaque quad blocks the
         // left half and an alpha-tested quad blocks only the right half.
         // Entries can arrive in either order and disappear independently.
@@ -1657,6 +1661,7 @@ struct SceneTest {
                     c.stats.rebuildCause == RebuildCause::OpaqueSpace,
                 "failed to rebuild on auxiliary overflow");
         geo.maxNewOpaque = limit;
+        geo.splitOpaque = wasSplit;
         c.stats = {};
         r.signature = 0;
         std::cout << "camera visibility refits, disjoint masks, retirement and overflow passed\n";
@@ -1740,14 +1745,22 @@ struct SceneTest {
             f.submit();
             r.textures.reset();
             const auto expected = j == 8 ? 0u : moving;
-            const bool retained = split && j != 8 && geo.maxNewOpaque;
+            // With both opaque triangles in their own BLAS this fixture
+            // has just four stable masked triangles. Removing two exceeds
+            // its 12.5% reuse budget, so a new reference is required at j=3.
+            const bool retained = split && j != 8 && geo.maxNewOpaque && !geo.splitOpaque;
             require(geo.age == (j == 8               ? 0u
                                 : split && !retained ? j - 3
                                                      : j) &&
                         f.c.stats.hidden == (retained ? 2u : 0u),
                     "permuted feedback required a rebuild");
+            const bool separateOpaque = geo.splitOpaque && capacity && geo.maxNewOpaque && j != 8;
+            if (separateOpaque)
+                require(!geo.lastPrimitives && geo.pool.instances.back().instanceCustomIndex == 0 &&
+                            geo.pool.instances.back().accelerationStructureReference == geo.newOpaque.address,
+                        "separate opaque prefix at index zero");
             require(geo.transientTriangles == expected && f.c.stats.transientTriangles == expected &&
-                        geo.pool.instances.size() == (expected ? 2u : 1u) &&
+                        geo.pool.instances.size() == (expected ? 2u : 1u) + u32(separateOpaque) &&
                         (!expected || (geo.pool.instances[1].instanceCustomIndex ==
                                            geo.maxTriangles + (retained ? 4u : 2u) &&
                                        geo.pool.instances[1].mask == 1)),

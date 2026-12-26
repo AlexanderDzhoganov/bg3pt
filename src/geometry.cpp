@@ -347,7 +347,7 @@ bool Geometry::init(u32 capacity) {
     layout.changeLimit =
         capacity < 65536 ? 250 : std::clamp(envInt("BG3PT_REFIT_PERMILLE", large ? 125 : -1), -1, 250);
     if (maxTransient && envInt("BG3PT_VIEW_REFIT", 1))
-        maxNewOpaque = std::min(maxTriangles, 128u * 1024);
+        maxNewOpaque = std::min(maxTriangles, (splitOpaque ? 512u : 128u) * 1024);
     const u32 instanceCapacity = limit + u32(maxTransient != 0) + u32(maxNewOpaque != 0);
     if (!pool.init(start, count, limit))
         return false;
@@ -746,7 +746,6 @@ void Geometry::build(Command& c) {
     const bool separate =
         ordered && r.textures && (!r.textures->input[0].empty() || !r.textures->input[1].empty());
     bool sort = separate;
-    auto signature = sort ? r.textures->order() : r.signature;
     // The sorted tail occupies the same stream and uses its original UV
     // addressing. Only the stable prefix participates in refit and monitoring.
     // If the transient budget overflows, keep the full contents in the main BLAS.
@@ -763,6 +762,15 @@ void Geometry::build(Command& c) {
             split = true;
         }
     }
+    // A dense moving crowd can invalidate the much larger canopy BLAS
+    // every few frames. Keep the opaque part in a separately built range.
+    bool ownOpaque = splitOpaque && split && cutouts && r.triangles && r.triangles <= maxNewOpaque;
+    if (ownOpaque) {
+        primitives = 0;
+        for (auto& draw : r.textures->input[0])
+            draw.transient = true;
+    }
+    auto signature = sort ? r.textures->order() : r.signature;
     // Loading a material can bring in new skinned vertices with the
     // same index counts. Refresh the tree when coverage has recovered.
     if (c.stats.missingMasks)
@@ -785,8 +793,9 @@ void Geometry::build(Command& c) {
     layout.entered[0] = layout.entered[1] = layout.hidden = 0;
     // Keep the full build as reference for a short run of changing views.
     // Never refit a different primitive count or a different geometry class.
-    if (!refit && !displaced && split && maxNewOpaque && !c.stats.missingMasks && age < 180 &&
-        changedFrames < 12 && lastCutouts <= maxCutouts - transientTriangles &&
+    if (!refit && !displaced && split && (ownOpaque == (lastPrimitives == 0)) && maxNewOpaque &&
+        !c.stats.missingMasks && age < 180 && changedFrames < 12 &&
+        lastCutouts <= maxCutouts - transientTriangles &&
         layout.fit(*r.textures, lastPrimitives, lastCutouts,
                    std::min(maxNewOpaque, maxTriangles - lastPrimitives),
                    std::min(maxTransient, maxCutouts - lastCutouts) - transientTriangles)) {
@@ -801,7 +810,7 @@ void Geometry::build(Command& c) {
         if (table.size() > ranges.size / sizeof(table[0])) {
             // Pathological draw counts retain the original contiguous
             // order. No partial permutation may leave old triangles live.
-            sort = refit = changed = split = false;
+            sort = refit = changed = split = ownOpaque = false;
             layout.failure = RebuildCause::Intervals;
             table = r.textures->intervals(maxTriangles, false);
             signature = r.signature;
@@ -837,6 +846,8 @@ void Geometry::build(Command& c) {
     if (!refit)
         layout.remember(split && maxNewOpaque && !c.stats.missingMasks ? r.textures.get() : nullptr);
     r.signature = signature;
+    if (ownOpaque)
+        layout.entered[0] = r.triangles;
     const u32 newMasked = layout.entered[1] + transientTriangles, extra = layout.entered[0];
     const u32 totalOpaque = primitives + extra, totalMasked = cutouts + newMasked;
     c.stats.entered += extra + layout.entered[1];
@@ -925,7 +936,8 @@ void Geometry::build(Command& c) {
     // overwrite the shared range. Include both real and synthetic inputs.
     barrier(d, cb, compute | xfb | VK_PIPELINE_STAGE_TRANSFER_BIT, writeXfb | VK_ACCESS_TRANSFER_WRITE_BIT,
             buildStage, readAS | writeAS);
-    pool.assemble(*this, c, newMasked ? maxTriangles + cutouts : 0, extra ? primitives : 0);
+    pool.assemble(*this, c, newMasked ? maxTriangles + cutouts : 0,
+                  extra ? std::optional{primitives} : std::nullopt);
     c.stats.missed += pool.firstMiss;
     if (c.trace)
         d.trace.begin(d, c, refit ? "pt-refit" : "pt-build",
