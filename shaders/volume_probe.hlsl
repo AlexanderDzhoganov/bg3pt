@@ -15,6 +15,7 @@ struct Reprojection { float4 row[12]; };
 [[vk::binding(8)]] StructuredBuffer<float> oldExposure;
 [[vk::binding(9)]] Texture3D<float3> previous;
 [[vk::binding(10)]] SamplerState linearClamp;
+[[vk::binding(11)]] ConstantBuffer<Lighting> world;
 #include "volume_history.hlsli"
 
 static const uint lanes=64*36;
@@ -27,19 +28,23 @@ void main(uint2 t:SV_DispatchThreadID) {
     scattering.GetDimensions(size.x,size.y,size.z);
     float scale=1/max(1e-10,32*exposure[0]);
     if(capture.rows){
-        // Cross sections at full grid resolution. W is the far boundary
-        // in grid distance units, or zero where the depth test failed.
+        // Full-grid cross sections. Composition advances to the centre
+        // of each slice, starting at the first near plane. Convert
+        // axial distance to distance along this column's camera ray.
         if(t.x>=size.x || t.y>=capture.rows)return;
         if(!any(t)){
             data[0]=asfloat(uint4(size,capture.rows));
-            data[1]=float4(asfloat(capture.frame),exposure[0],grid.row[20].z,distanceAt(0));
+            data[1]=float4(asfloat(capture.frame),exposure[0],grid.row[20].z,0);
         }
         uint2 xy=uint2(t.x,min(size.y-1,uint((t.y+0.5)*size.y/capture.rows)));
         uint end=min(size.z,uint(round(endSlice[xy]*255))+1);
+        float2 uv=saturate((xy+0.5)*repro.row[8].xy);
+        float2 screen=(uv-viewport.row[0].zw)/viewport.row[0].xy;
+        float unit=length(cameraRay(screen,world.row[7].xyz,world.row[8].xyz,world.row[9].xyz));
         uint start=2+(t.x+size.x*t.y)*size.z;
         [loop] for(uint j=0;j<size.z;++j){
             float4 v=0;
-            if(j<end)v=float4(scattering[uint3(xy,j)]*scale,distanceAt(j+1));
+            if(j<end)v=float4(scattering[uint3(xy,j)]*scale,(distanceAt(j+0.5)-distanceAt(0))*unit);
             data[start+j]=v;
         }
         return;

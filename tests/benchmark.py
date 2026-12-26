@@ -42,7 +42,11 @@ class Benchmark(unittest.TestCase):
             self.assertAlmostEqual(result["incident"]["p50"], 3)
             self.assertAlmostEqual(result["transmission"]["p50"], math.exp(-2))
             self.assertAlmostEqual(result["scattered"]["p50"], 1.5*(1-math.exp(-2)))
-            for invalid in (data[:-1], data[:16]+bytes(4)+data[20:],
+            self.assertEqual(result["intervals"], "legacy grid depth")
+            data = struct.pack("<8I", *dims, 2, 0, 0) + pattern*16
+            medium.write_bytes(data)
+            self.assertEqual(fog.sections(folder)["intervals"], "path length")
+            for invalid in (data[:-1], data[:16]+bytes(4)+data[20:], data[:20]+bytes(12)+data[32:],
                             data[:48]+struct.pack("<e", math.inf)+data[50:]):
                 medium.write_bytes(invalid)
                 with self.assertRaises(ValueError):

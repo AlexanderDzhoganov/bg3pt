@@ -3686,6 +3686,9 @@ struct SceneTest {
             desc[0] = {WriteImage, mist.descriptor()};
             column.captureMedium(c);
             desc[0] = original;
+            auto p0 = world[7], p1 = world[8], p2 = world[9];
+            world[7] = world[9] = {0, 0, 100, 0};
+            world[8] = {200, 0, 100, 0};
             column.captureVolume(c, false);
             c.trace = 0;
             f.submit();
@@ -3708,9 +3711,16 @@ struct SceneTest {
             d.images.erase(mist.image);
             d.views.erase(mist.view);
             auto slices = static_cast<Vec*>(column.sections.ptr);
+            world[7] = p0;
+            world[8] = p1;
+            world[9] = p2;
+            require(column.mediumHeader[5] == 2 && slices[1][3] == 0, "fog distance units");
             for (u32 j = 0; j < 16 * x * z; ++j) {
                 auto p = slices[2 + j];
-                require(std::abs(p[0] * 32 - 1) < .016 && p[3] > 0, "volume section energy");
+                require(std::abs(p[0] * 32 - 1) < .016, "volume section energy");
+                double u = (j / z % x + .5) / x;
+                double length = std::sqrt(1 + u * u) * (j % z + .5) * .1;
+                require(std::abs(p[3] - length) < 1e-5, "volume section ray length");
             }
             // The one-shot event has retired. Check a contiguous series
             // and then a discarded sequence with a missing frame.

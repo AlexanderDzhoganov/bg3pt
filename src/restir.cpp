@@ -287,7 +287,7 @@ void LightingProbe::captureMedium(Command& c) {
             VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
             VK_ACCESS_HOST_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     d.vk.CmdSetEvent(cb, mediumDone, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
-    mediumHeader = {size.width, size.height, size.depth, rows, u32(d.frame.load()), 1, 0, 0};
+    mediumHeader = {size.width, size.height, size.depth, rows, u32(d.frame.load()), 2, 0, 0};
 }
 void LightingProbe::captureVolume(Command& c, bool baseline, bool sequence) {
     const auto now = d.frame.load();
@@ -302,7 +302,7 @@ void LightingProbe::captureVolume(Command& c, bool baseline, bool sequence) {
         }
     } else if (!frame || frame != c.trace || pendingVolume || captureBuffer != c.handle)
         return;
-    Descriptor grid, maps, output, end, scale, repro, viewport, prevEnd, oldScale, prevField;
+    Descriptor grid, maps, output, end, scale, repro, viewport, prevEnd, oldScale, prevField, world;
     VkExtent3D size{};
     bool shadow = false, field = false;
     {
@@ -322,6 +322,7 @@ void LightingProbe::captureVolume(Command& c, bool baseline, bool sequence) {
         end = at(12);
         scale = at(16);
         viewport = c.csSets.read(d, 0, 4);
+        world = c.csSets.read(d, 0, 1);
         repro = at(10);
         prevEnd = at(13);
         oldScale = at(2);
@@ -333,7 +334,8 @@ void LightingProbe::captureVolume(Command& c, bool baseline, bool sequence) {
         auto previous = lookup(d.views, prevField.image.imageView);
         if (src)
             size = src->size;
-        field = previous && previous->type == VK_IMAGE_VIEW_TYPE_3D && prevField.type == ReadImage &&
+        field = world.buffer.buffer && world.buffer.range >= 400 && previous &&
+                previous->type == VK_IMAGE_VIEW_TYPE_3D && prevField.type == ReadImage &&
                 viewport.buffer.buffer && repro.buffer.buffer && repro.buffer.range >= 192 &&
                 prevEnd.image.imageView && prevEnd.type == ReadImage && oldScale.buffer.buffer && src &&
                 map && output.type == WriteImage && output.image.imageLayout == VK_IMAGE_LAYOUT_GENERAL &&
@@ -354,7 +356,7 @@ void LightingProbe::captureVolume(Command& c, bool baseline, bool sequence) {
     if (field && !volume.pipeline)
         field = !volume.layout && volume.create("volume_probe",
                                                 {UBO, WriteImage, ReadImage, SSBO, SSBO, UBO, UBO, ReadImage,
-                                                 SSBO, ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER},
+                                                 SSBO, ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER, UBO},
                                                 16);
     if (!field && sequence)
         seriesInvalid = true;
@@ -382,8 +384,9 @@ void LightingProbe::captureVolume(Command& c, bool baseline, bool sequence) {
         u32 delta = sequence ? (seriesFrames * seriesBytes + seriesCount * motionBytes) / 16 : 0;
         u32 push[] = {offset, 0, delta, u32(now)};
         VkDescriptorImageInfo linear{historySampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-        Arg args[] = {grid,    output,   end,       scale, sequence ? series : samples, repro, viewport,
-                      prevEnd, oldScale, prevField, linear};
+        Arg args[] = {grid,   output,   end,     scale,    sequence ? series : samples,
+                      repro,  viewport, prevEnd, oldScale, prevField,
+                      linear, world};
         volume.run(cb, 8, 9, 1, args, push);
         if (!sequence && readSections) {
             // Fixed memory budget. At 4K read back 16 horizontal sections

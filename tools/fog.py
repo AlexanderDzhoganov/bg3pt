@@ -101,7 +101,7 @@ def percentiles(values):
 
 
 def sections(folder):
-    """Integrate captured material and incident light along the view-depth axis."""
+    """Integrate material and incident light using the recorded path lengths."""
     field = folder / "volume.bin"
     material = folder / "medium.bin"
     with field.open("rb") as light, material.open("rb") as mist:
@@ -110,7 +110,7 @@ def sections(folder):
             raise ValueError(f"Unmatched volume and medium in {folder}")
         w, h, depth, rows, frame, exposure, g, start = struct.unpack("<5I3f", header)
         if (min(w, h, depth, rows) < 1 or rows != 16 or w*depth > 512*128
-                or struct.unpack_from("<3I", props, 20) != (1, 0, 0)
+                or struct.unpack_from("<3I", props, 20) not in ((1, 0, 0), (2, 0, 0))
                 or not all(map(math.isfinite, (exposure, g, start))) or exposure <= 0):
             raise ValueError(f"Unknown cross-section format in {folder}")
         count = w*rows*depth
@@ -152,7 +152,8 @@ def sections(folder):
                     scattered.append(energy)
                     received.append(energy/weight)
                     dark += energy == 0
-    return dict(frame=frame, measured=len(received), clipped=clipped, empty=empty,
+    units = "path length" if props[20] == 2 else "legacy grid depth"
+    return dict(frame=frame, intervals=units, measured=len(received), clipped=clipped, empty=empty,
                 dark=dark, transmission=percentiles(transmitted) if received else {},
                 incident=percentiles(received) if received else {},
                 scattered=percentiles(scattered) if received else {})
