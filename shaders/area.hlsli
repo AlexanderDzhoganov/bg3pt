@@ -47,13 +47,43 @@ float4 menuSphere(uint i){
     return float4(970,-133,-1076,8);
 }
 bool inMenuSet(){
-    return params.mode!=10 && ((params.flags>>10)&0xfffffu)!=0 &&
-           all(abs(world.row[15].xy-float2(350,600))<0.01) &&
+    return all(abs(world.row[15].xy-float2(350,600))<0.01) &&
            dot(world.row[0].xyz,float3(-0.072416,0.64550,-0.76032))>0.9999;
 }
-Lobes menuLighting(Surface s,bool medium,float3 forward,float g,inout uint rng) {
+// The ruined landing in Grymforge is open to a deep cavern with no
+// incoming skylight. The old irradiance probes provided nearly all the
+// illumination across the chasm. Place two cool sources in the opening,
+// one above the landing and a smaller warm source by the brazier.
+float4 forgeSphere(uint i){
+    if(i==0)return float4(-606,13,362,21);
+    if(i==1)return float4(-617,12,354,13);
+    if(i==2)return float4(-626,18,348,7.5);
+    return float4(-623.4,17.4,344,3.8);
+}
+float3 forgeEmission(uint i){
+    if(i==0)return float3(155,182,154);
+    if(i==1)return float3(116,128,118);
+    if(i==2)return float3(144,136,127);
+    return float3(410,210,110);
+}
+bool inForge(){
+    return world.row[15].x==0 && world.row[0].y>0.999 &&
+           world.row[13].z>0.999 && all(world.row[11].rgb==0) &&
+           all(abs(world.row[6].xyz-float3(-616,14,353))<128);
+}
+Lobes areaLighting(Surface s,bool medium,float3 forward,float g,inout uint rng) {
     Lobes dark=(Lobes)0;
-    if(!inMenuSet())return dark;
+    if(params.mode==10 || !((params.flags>>10)&0xfffffu))return dark;
+    bool forge=inForge();
+    if(!forge && !inMenuSet())return dark;
+    float zone=1;
+    if(forge){
+        // Taper by distance in world space so turning the camera cannot
+        // brighten the next hall. Fade out before leaving the CPU bounds.
+        float3 eye=world.row[6].xyz-float3(-616,14,353);
+        zone=(1-smoothstep(40,65,length(eye+s.p)))*(1-smoothstep(96,126,length(eye)));
+        if(zone<=0)return dark;
+    }
     AreaSample sample=(AreaSample)0;
     sample.stream.mass=1;
     // Diffuse and volume proposals use the lights' solid angles.
@@ -68,9 +98,9 @@ Lobes menuLighting(Surface s,bool medium,float3 forward,float g,inout uint rng) 
     [loop] for(uint j=0;j<4;++j){
         float gain=((params.flags>>(10+5*j))&31)*0.125;
         if(!gain)continue;
-        float4 sphere=menuSphere(j);
+        float4 sphere=forge?forgeSphere(j):menuSphere(j);
         float3 delta=sphere.xyz-world.row[6].xyz-s.p;
-        float3 L=j==3?float3(420,135,35):blue*float3(0.65,0.82,1.25);
+        float3 L=forge?forgeEmission(j)*zone:(j==3?float3(420,135,35):blue*float3(0.65,0.82,1.25));
         L*=max(0,exposure[0])*gain;
         float omega;
         float3 l=cone(delta,sphere.w,random2(rng),omega);

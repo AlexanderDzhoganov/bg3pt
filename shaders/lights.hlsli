@@ -262,7 +262,7 @@ Lobes sunLighting(Surface s,inout uint rng) {
 #include "area.hlsli"
 Lobes shadeDI(Surface s,DI r,inout uint rng) {
     Lobes value=sunLighting(s,rng);
-    Lobes area=menuLighting(s,false,0,0,rng);
+    Lobes area=areaLighting(s,false,0,0,rng);
     value.diffuse+=area.diffuse;
     value.specular+=area.specular;
     float W=finalize(r.stream);

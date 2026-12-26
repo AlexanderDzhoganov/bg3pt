@@ -123,7 +123,7 @@ void main(uint3 id:SV_DispatchThreadID) {
     float g=clamp(grid.row[20].z,-0.95,0.95);
     float3 L=0;
     if(params.mode!=7){
-        L+=menuLighting(s,true,fwd,g,seed).diffuse;
+        L+=areaLighting(s,true,fwd,g,seed).diffuse;
         L+=localScattering(s,cellAt(pixel,s.depth),fwd,g,radius2,seed);
     }
     float3 B=0;

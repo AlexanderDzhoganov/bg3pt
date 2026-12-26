@@ -809,17 +809,21 @@ void Renderer::present() {
                         log("solar scattering=%d percent", value);
                     }
                 }
-                std::ifstream menu(dataDir() / "menu_lights");
-                u32 entrance, hall, back, arch;
-                if (menu >> entrance >> hall >> back >> arch && (entrance | hall | back | arch) < 32) {
-                    const u32 rig = entrance | (hall << 5) | (back << 10) | (arch << 15);
+                auto sources = [&](const char* name, u32 Restir::* field) {
+                    std::ifstream input(dataDir() / name);
+                    u32 a, b, c, e;
+                    if (!(input >> a >> b >> c >> e) || (a | b | c | e) >= 32)
+                        return;
+                    const u32 rig = a | (b << 5) | (c << 10) | (e << 15);
                     std::lock_guard lock(guideMutex);
-                    if (active && active->restir.menuLights != rig) {
-                        active->restir.menuLights = rig;
+                    if (active && active->restir.*field != rig) {
+                        active->restir.*field = rig;
                         active->restir.previous = {};
-                        log("title lights %u %u %u %u", entrance, hall, back, arch);
+                        log("%s %u %u %u %u", name, a, b, c, e);
                     }
-                }
+                };
+                sources("menu_lights", &Restir::menuLights);
+                sources("forge_lights", &Restir::forgeLights);
                 option("roulette", &Restir::roulette);
                 option("edge_reuse", &Restir::edgeReuse);
                 option("sample_glossy", &Restir::sampleGlossy);

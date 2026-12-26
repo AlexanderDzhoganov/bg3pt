@@ -50,7 +50,7 @@ float3 main(float3 position:TEXCOORD0,float anisotropy:TEXCOORD1):SV_Target {
         Incident sun=incidentAt(s,SUN);
         if(any(sun.radiance>0) && unblocked(s,sun.l,sun.distance,true))
             L=sun.radiance*phase(sun.l,axis,g);
-        L+=menuLighting(s,true,axis,g,rng).diffuse;
+        L+=areaLighting(s,true,axis,g,rng).diffuse;
         L+=localScattering(s,cellAt(pixel,s.depth),axis,g,0.25,rng);
     }
     if(params.mode!=6)L+=distantScattering(s,pixel,axis,g,rng);

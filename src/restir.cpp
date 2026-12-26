@@ -845,6 +845,9 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
     if (mode != 10 && std::abs(camera.position[0] - 1000.f) < 32.f &&
         std::abs(camera.position[1] + 120.f) < 48.f && std::abs(camera.position[2] + 1082.f) < 32.f)
         rig = menuLights << 10;
+    else if (mode != 10 && std::abs(camera.position[0] + 616.f) < 128.f &&
+             std::abs(camera.position[1] - 14.f) < 128.f && std::abs(camera.position[2] - 353.f) < 128.f)
+        rig = forgeLights << 10;
     p.flags |= rig;
     if (geo.transientTriangles || geo.layout.entered[1])
         p.flags |= 64u;
