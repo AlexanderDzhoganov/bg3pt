@@ -1,4 +1,6 @@
 """Check the qualification script with constructed presentation times."""
+import contextlib
+import io
 import sys
 from pathlib import Path
 import unittest
@@ -63,6 +65,29 @@ class Benchmark(unittest.TestCase):
                 fog.motion(samples + [bad])
         with self.assertRaises(ValueError):
             fog.motion(samples, minimum_motion=5)
+
+    def test_stochastic_energy_without_sun_mask(self):
+        ray = [(0.,) * 4] * EXTRA
+        stock = ray.copy()
+        ray[0], stock[0] = (1, 1, 1, .25), (1, 1, 1, .5)
+        ray[3], stock[3] = (8, 320, 180, 0), (0, 320, 180, 0)
+        for i in range(3):
+            k = OFFSET + 6 * i
+            ray[k] = stock[k] = (1, 2, 3, 0)
+            ray[k+1] = stock[k+1] = (0, 1, 0, 1)
+            ray[k+2] = stock[k+2] = (.5, .5, .5, .6)
+            stock[k+3] = (2, 2, 2, 0)
+            stock[k+5] = (-1, -.4, 8, 0)
+        ray[OFFSET+15] = (3, 3, 3, 0)
+        self.assertEqual(matched_lighting(ray, stock), {"no_sun_mask": (3, 0., 0.)})
+        n, diffuse, total = matched_lighting(ray, stock, aggregate=True)["no_sun_mask"]
+        self.assertEqual(n, 3)
+        self.assertAlmostEqual(diffuse, 1)
+        self.assertAlmostEqual(total, 1)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            probes.compare_visibility(ray, stock)
+        self.assertIn("mask absent", output.getvalue())
+        self.assertNotIn("blocked_only", output.getvalue())
 
     def test_matched_diffuse(self):
         ray = [(0.,) * 4] * EXTRA

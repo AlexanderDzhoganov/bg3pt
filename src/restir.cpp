@@ -153,8 +153,16 @@ void LightingProbe::captureReference(Command& c) {
         mask = c.csSets.read(d, 1, 7);
         auto view = lookup(d.views, mask.image.imageView);
         auto img = view ? lookup(d.images, view->image) : nullptr;
-        if (!img || mask.type != ReadImage || view->type != VK_IMAGE_VIEW_TYPE_2D ||
-            view->format != VK_FORMAT_R8_UNORM || img->size.width != v.width || img->size.height != v.height)
+        if (!img || mask.type != ReadImage || view->type != VK_IMAGE_VIEW_TYPE_2D || view->range.baseMipLevel)
+            return;
+        // A scene without a directional shadow map (e.g. the Underdark)
+        // binds the engine's small placeholder. The probe must never
+        // index it at screen coordinates or report it as a sun mask.
+        const bool full =
+            view->format == VK_FORMAT_R8_UNORM && img->size.width == v.width && img->size.height == v.height;
+        const bool placeholder =
+            view->format == VK_FORMAT_R8G8B8A8_UNORM && img->size.width == 16 && img->size.height == 16;
+        if (!full && !placeholder)
             return;
     }
     if (!reference.pipeline && !reference.create("reference",

@@ -301,13 +301,17 @@ def volume_summary(data):
           f"average slices={mean[3]:.1f}")
 
 
-def matched_lighting(data, baseline):
+def matched_lighting(data, baseline, *, aggregate=False):
     """Compare linear diffuse and total radiance on the same receivers.
 
     Both captures carry pre-exposed HDR. Skin diffuse is demodulated at
     this point. Restore its albedo before adding the specular contribution.
     Exclude albedo mismatches, including metallic receivers where the live
     capture has already removed the metallic fraction.
+
+    Median ratios describe typical raw samples. Use the ratio of sums
+    for energy comparisons, since many valid stochastic paths contribute
+    little or nothing while the surviving paths carry extra weight.
     """
     def luma(values):
         return sum(c * w for c, w in zip(values, (.2126, .7152, .0722)))
@@ -338,10 +342,12 @@ def matched_lighting(data, baseline):
         total = lit + luma(ray[4]) / scale
         if stock_total <= 0 or not all(map(math.isfinite, (reference, lit, stock_total, total))):
             continue
-        ratio = lit / reference, total / stock_total
+        ratio = (lit, reference, total, stock_total) if aggregate else (lit / reference, total / stock_total)
         # The exact sun direction can fall on either side of a moving
         # shadow boundary. Require both captures to agree in each group.
-        if visibility > .95 and ndotl > .2 and not ray[5][3]:
+        if visibility < 0:
+            groups["no_sun_mask"].append(ratio)
+        elif visibility > .95 and ndotl > .2 and not ray[5][3]:
             groups["sunlit"].append(ratio)
         elif (visibility < .05 and ray[5][3]) or (ndotl <= 0 and kind not in (4, 5)):
             groups["shade"].append(ratio)
@@ -349,6 +355,12 @@ def matched_lighting(data, baseline):
             groups["skin"].append(ratio)
         elif kind in (4, 5):
             groups["thin"].append(ratio)
+    if aggregate:
+        result = {}
+        for name, values in groups.items():
+            diffuse_sum, reference_sum, total_sum, stock_sum = map(math.fsum, zip(*values))
+            result[name] = len(values), diffuse_sum / reference_sum, total_sum / stock_sum
+        return result
     return {name: (len(values), *map(statistics.median, zip(*values))) for name, values in groups.items()}
 
 
@@ -365,9 +377,14 @@ def compare_visibility(data, baseline):
     count = collections.Counter()
     sums = [0., 0.]
     for ray, original in zip(pixels(data), pixels(baseline)):
-        if (original[5][1] < .05 or ray[0][3] == 1 or ray[0][3] != original[0][3] or
+        if (ray[0][3] == 1 or ray[0][3] != original[0][3] or
                 math.dist(ray[0][:3], original[0][:3]) > max(.08, original[5][2] * .012) or
                 math.dist(ray[1], original[1]) > .25):
+            continue
+        if original[5][0] < 0:
+            count["no_sun_mask"] += 1
+            continue
+        if original[5][1] < .05:
             continue
         visible = ray[5][3] == 0
         trans = original[5][0]
@@ -382,13 +399,20 @@ def compare_visibility(data, baseline):
             count["blocked_only_in_rays"] += 1
         else:
             count["agree"] += 1
-    if not count["matched"]:
+    if count["matched"]:
+        print("sun visibility, ray and stock", show(v / count["matched"] for v in sums), dict(count))
+    elif count["no_sun_mask"]:
+        print("Stock directional shadow mask absent, skipping sun visibility comparison")
+    else:
         raise ValueError("No matching receivers")
-    print("sun visibility, ray and stock", show(v / count["matched"] for v in sums), dict(count))
     if data[3][0] == 8:
+        energy = matched_lighting(data, baseline, aggregate=True)
         for name, (n, diffuse, total) in matched_lighting(data, baseline).items():
+            _, mean_diffuse, mean_total = energy[name]
             print(f"Matched {name} n={n} median diffuse ReSTIR/stock={diffuse:.3f} "
-                  f"diffuse+specular ReSTIR/stock={total:.3f}")
+                  f"diffuse+specular ReSTIR/stock={total:.3f} "
+                  f"summed diffuse ReSTIR/stock={mean_diffuse:.3f} "
+                  f"summed diffuse+specular ReSTIR/stock={mean_total:.3f}")
 
 
 def summarize(directory, emitters, sample, require_dark=False, baseline=None, peak_threshold=None):

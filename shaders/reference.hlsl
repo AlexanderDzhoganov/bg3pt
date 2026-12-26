@@ -35,7 +35,11 @@ void main(uint2 t:SV_DispatchThreadID) {
     data[o+2]=float4(base[pixel].rgb,m.x);
     data[o+3]=float4(diffuse[pixel],0);
     data[o+4]=float4(specular[pixel],0);
-    data[o+5]=float4(sunMask[pixel],dot(n,world.row[0].xyz),cam.row[12].y*depth[pixel],0);
+    uint2 maskSize;
+    sunMask.GetDimensions(maskSize.x,maskSize.y);
+    float visibility=-1;
+    if(all(maskSize==size))visibility=sunMask[pixel];
+    data[o+5]=float4(visibility,dot(n,world.row[0].xyz),cam.row[12].y*depth[pixel],0);
     float2 peak=0;
     uint invalid=0,count=0;
     for(uint y=t.y;y<size.y;y+=36)
