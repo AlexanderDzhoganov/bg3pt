@@ -99,6 +99,15 @@ void main(uint2 xy:SV_DispatchThreadID) {
             if(!any(tint>0))tint=world.row[23].rgb;
             cloudPower=towardsSun(altitude,radial)*max(0,tint*world.row[15].y)*exposure[0]*(1-share);
         }
+        // Map the weather's brightness to the irradiance of an equally
+        // bright diffuse hemisphere. Limit the source, not individual
+        // scattering paths. Keep the beam tint, air column and the
+        // direction-dependent phase function in the cloud integrator.
+        // Fixed lights store their intensity in RGB instead of a scalar.
+        float beam=world.row[15].x>0 && world.row[23].w==0 ? world.row[15].y :
+            max(world.row[1].x,max(world.row[1].y,world.row[1].z));
+        if(weather.row[6].y>0 && beam>0)
+            cloudPower*=saturate(weather.row[6].y/(INV_PI*beam));
         environment[CLOUD_SOLAR]=asuint(cloudPower.x);
         environment[CLOUD_SOLAR+1]=asuint(cloudPower.y);
         environment[CLOUD_SOLAR+2]=asuint(cloudPower.z);

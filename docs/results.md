@@ -119,6 +119,21 @@ At the tollhouse, average sun visibility agreed within 0.3 percentage points, bu
 
 The 41-second turn at the tollhouse recorded 612 frames with lighting, volume history and RR present throughout. There were 39 late cloud recordings and no missing masks. On quitting after the test, the headless Gamescope process exited with signal 11. The system journal identified Gamescope after the game process had exited. The cause has not been established.
 
+### Cloud brightness in overcast areas
+
+The old cloud pass treated every positive weather brightness as full sunlight. Replacing that switch with a limit on the incident beam reduced the excess indirect light at two fixed cameras. The table compares each pass with a stock capture from the same camera at native 4K. A ratio of 1 means equal energy. Surface values sum the diffuse and specular terms at matched receivers. Fog values integrate green light through the visible medium. Both are measured before exposure.
+
+| Camera | GPU | Surface before | Surface after | Fog before | Fog after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Reithwin Tollhouse | RTX 3090 | 1.65 | 1.12 | 1.73 | 1.36 |
+| Moonrise Towers docks | RTX 4090 | 1.51 | 1.13 | 1.70 | 1.32 |
+
+At the docks, the ratio of traced to stock pre-exposure changed from 0.58 to 0.76. That left integrated green light within 1% of stock **after** exposure in both captures. Across 1,967 matched pixels the new final image averaged 86.35 versus 88.40 in stock. Mean absolute brightness error was 7.12 on an 8-bit scale. Moving water, fog and slight changes of position make separate captures differ.
+
+At the tollhouse the exposure ratio reached 1.00, leaving a visible excess. In two separate captures direct fog lighting accounted for 78% of the stock green signal and indirect lighting for 54%. The combined capture was taken at a different instant in the animated fog.
+
+The figures use a development build with a switch between the two light levels. The current shader uses the second setting. Further testing at the tollhouse stopped when free video memory fell to 2.24 GiB. During forced compositor shutdown, the system recorded segmentation faults in both the game and Gamescope. No core was available to attribute the failure.
+
 ### Direct light from a partially sampled list
 
 A synthetic scene has two local emitters. One contributes to the surface and the other has zero intensity. With one candidate per frame, discarding the zero-weight histories favored the bright samples. The renderer now counts a dark estimate when its receiver and source list are still valid. Each cell records a compact identifier for all its emitters. Changes to a light slot or its on/off state invalidate the old estimates, including ones that selected a different light. As with other compact tags, collisions are possible.

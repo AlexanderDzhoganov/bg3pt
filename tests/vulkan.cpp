@@ -3659,7 +3659,8 @@ struct SceneTest {
                                    {base + 4 * (32768 + 128 * 63), 28, 4},
                                    {base + 4 * (40960 + 128 * 63), 32, 4},
                                    {base + 4 * (49152 + 128 * 63), 36, 4},
-                                   {base + 4 * (57344 + 32 * 64 + 32), 44, 4}};
+                                   {base + 4 * (57344 + 32 * 64 + 32), 44, 4},
+                                   {base + 4 * (16384 + 8192 + 20), 48, 12}};
             vkCmdCopyBuffer(cb, geo.textures.atlas.buffer, readback.buffer, std::size(regions), regions);
             VkBufferCopy tags{16 * (y / 2 * x + x / 2) + 8, 40, 4};
             auto& history = restir.cloudHistory[(restir.cloudPass - 1) & 1];
@@ -3669,8 +3670,9 @@ struct SceneTest {
             f.submit();
             auto pix = static_cast<uint16_t*>(readback.ptr);
             auto bits = static_cast<u32*>(readback.ptr);
-            return std::array<u32, 12>{pix[0],  pix[3],  bits[2], bits[3], bits[4],        bits[5],
-                                       bits[6], bits[7], bits[8], bits[9], bits[10] >> 24, bits[11]};
+            return std::array<u32, 15>{pix[0],         pix[3],   bits[2],  bits[3],  bits[4],
+                                       bits[5],        bits[6],  bits[7],  bits[8],  bits[9],
+                                       bits[10] >> 24, bits[11], bits[12], bits[13], bits[14]};
         };
         {
             std::array<Vec, 10> saved;
@@ -3730,6 +3732,37 @@ struct SceneTest {
             require(std::abs(transmission(1) - raw) < .001f, "unscaled cloud diagnostic");
             restir.authoredClouds = true;
             std::copy(saved.begin(), saved.end(), world + 13);
+        }
+        // Cloud illumination and shadow opacity are independent. Compare
+        // the GPU inputs to both scattering events, before random walks
+        // and temporal filtering can obscure the source calibration.
+        auto checkCloudSource = [&](float beam) {
+            float level = params[6][1];
+            auto bright = run(1, 1, 8);
+            params[6][1] = beam * .25f / 3.14159265f;
+            auto faint = run(1, 1, 8, true);
+            params[6][1] = level;
+            require(faint[10] == 1, "cloud history survived a brightness change");
+            require(faint[11] == bright[11] && std::bit_cast<float>(bright[11]) < 1.f,
+                    "cloud brightness changed optical depth");
+            for (u32 j = 0; j < 3; ++j) {
+                float full = std::bit_cast<float>(bright[12 + j]);
+                float dim = std::bit_cast<float>(faint[12 + j]);
+                require(full > 0 && std::abs(dim / full - .25f) < .001f, "cloud source scale");
+                require(bright[4 + j] == faint[4 + j], "cloud brightness changed surface sun");
+            }
+            return bright;
+        };
+        {
+            auto original = world[1];
+            world[1] = {4, 6, 8, 0};
+            auto full = checkCloudSource(8);
+            for (u32 j = 0; j < 3; ++j)
+                require(full[12 + j] == full[4 + j], "bright fixed weather amplified the sun");
+            world[1] = {};
+            auto noSun = run(1, 1, 8);
+            require(!(noSun[12] | noSun[13] | noSun[14]), "weather introduced a new sun");
+            world[1] = original;
         }
         auto empty = run(0, 1, 8);
         auto lit = run(1, 1, 8);
@@ -3799,6 +3832,9 @@ struct SceneTest {
         world[15] = {1, 1, 0, 0};
         world[23] = {1, 1, 1, 0};
         world[24] = {0, 1, 0, 1};
+        params[5] = {.4f, .8f, 1.6f, 0};
+        checkCloudSource(1);
+        params[5] = {};
         // Compare both uses of the same column at zenith. The primary
         // skydome already integrates the first order, so only the higher
         // orders may be present in its clear cloud composite.

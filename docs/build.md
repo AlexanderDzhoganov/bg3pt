@@ -147,6 +147,8 @@ Use the same save and camera for each run. Allow several seconds for exposure to
 
 Directional cloud masks authored for a level are projected onto the lighting grid when available. `pt-solar-mask` marks this pass. Its two 64 × 64 grids cover 4,096 m and 256 m. The inner grid blends into the outer field between 108 and 124 m in the plane of the shadow. The game's cloud shadow strength applies even where no mask is supplied. A level can keep the clouds visible without dimming the ground. A valid projected mask then applies its own attenuation once. Set `BG3PT_AUTHORED_CLOUDS=0` to compare with the simulated clouds alone. With stage timestamps enabled, use the `meter` and `authored_clouds` files next to `mode` to change these controls during a test.
 
+Cloud brightness also controls how much light can enter the cloud scattering calculation. BG3PT treats it as an equivalent diffuse radiance and limits the incident irradiance to π times that value. This conversion is a lighting approximation. It scales all three channels together and preserves the phase function. The surface sun, opacity and projected shadows keep their own controls. A Vulkan test varies the weather and checks both fixed and atmospheric lights, the raw shadow and the history reset.
+
 ### Sampling at 4K
 
 With RR on build 4.1.1.7854485, a 2560 × 1440 input and 3840 × 2160 output select the faster sampling profile. Look for `GI stride=3x3 sampleGlossy=1 glossyRoulette=1` in the layer log. Native DLAA uses 2 × 2 and leaves both options off. Set `BG3PT_PERFORMANCE=0` or `1` to override the automatic selection with RR enabled. The following settings override individual parts of the profile.
