@@ -55,7 +55,7 @@ Command& Device::cmd(VkCommandBuffer buffer) {
     last = {this, commandEpoch.load(), buffer, rec->get()};
     return *last.record;
 }
-const std::byte* Device::mapped(const VkDescriptorBufferInfo& desc, size_t bytes) const {
+const std::byte* Device::mapped(const VkDescriptorBufferInfo& desc, size_t bytes, MappedRange* range) const {
     auto b = lookup(buffers, desc.buffer);
     if (!b || bytes > desc.range || desc.offset > b->size || bytes > b->size - desc.offset)
         return nullptr;
@@ -63,7 +63,11 @@ const std::byte* Device::mapped(const VkDescriptorBufferInfo& desc, size_t bytes
     if (!m || !m->ptr || b->offset + desc.offset < m->mapOffset)
         return nullptr;
     auto begin = b->offset + desc.offset - m->mapOffset;
-    return begin <= m->mapSize && bytes <= m->mapSize - begin ? m->ptr + begin : nullptr;
+    if (begin > m->mapSize || bytes > m->mapSize - begin)
+        return nullptr;
+    if (range)
+        *range = {std::min({desc.range, b->size - desc.offset, m->mapSize - begin}), m->uncached};
+    return m->ptr + begin;
 }
 void BoundSets::bind(Device& d, VkPipelineLayout layout, u32 first, u32 count, const VkDescriptorSet* sets,
                      u32 n, const u32* dynamic) {
@@ -397,7 +401,14 @@ VkResult VKAPI_CALL onAllocateMemory(VkDevice device, const VkMemoryAllocateInfo
     auto r = d.vk.AllocateMemory(device, pAllocateInfo, pAllocator, pMemory);
     if (r == VK_SUCCESS) {
         std::unique_lock lock(d.mutex);
-        d.memories[*pMemory] = {pAllocateInfo->allocationSize};
+        auto& m = d.memories[*pMemory];
+        m = {pAllocateInfo->allocationSize};
+        auto type = pAllocateInfo->memoryTypeIndex;
+        if (type < d.memProps.memoryTypeCount) {
+            auto flags = d.memProps.memoryTypes[type].propertyFlags;
+            m.uncached = (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
+                         !(flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+        }
     }
     return r;
 }

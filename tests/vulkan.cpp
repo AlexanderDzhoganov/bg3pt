@@ -1,6 +1,7 @@
 // Exercise the mod's shaders and BVH on an analytic scene without BG3 or NGX.
 #include "layer.hpp"
 #include "render.hpp"
+#include "upload.hpp"
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -464,6 +465,60 @@ void checkMeshEviction() {
     require(prop && prop != small && prop->capacity == 8192 && pool.find(first) == a,
             "small caster declined despite idle room in retired pages");
 }
+void checkTransformUploads() {
+    // Use different bytes in adjacent rows and include unaligned offsets.
+    // Refill the same storage to catch stale reads of a reused ring entry.
+    alignas(64) std::byte bytes[128];
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        for (size_t i = 0; i < sizeof(bytes); ++i)
+            bytes[i] = std::byte((i * 13 + pass * 51) & 255);
+        for (bool uncached : {false, true}) {
+            for (size_t offset = 0; offset <= 64; ++offset) {
+                VkTransformMatrixKHR instance{};
+                float uniform[4][4]{};
+                readTransform(instance, bytes + offset, uncached);
+                readTransform(uniform, bytes + offset, uncached);
+                require(!std::memcmp(&instance, bytes + offset, sizeof(instance)) &&
+                            !std::memcmp(uniform, bytes + offset, sizeof(uniform)),
+                        "mapped transform changed during copy");
+            }
+        }
+    }
+
+    for (size_t tableOffset = 32; tableOffset < 64; ++tableOffset) {
+        for (size_t available : {tableOffset + 4, size_t(96)}) {
+            float rect[4];
+            u32 table;
+            readTextureFields(rect, table, bytes, 0, tableOffset, available, true);
+            require(!std::memcmp(rect, bytes, sizeof(rect)) &&
+                        !std::memcmp(&table, bytes + tableOffset, sizeof(table)),
+                    "mapped texture fields changed during copy");
+        }
+    }
+
+    Device device{};
+    auto buffer = reinterpret_cast<VkBuffer>(uintptr_t(41));
+    auto memory = reinterpret_cast<VkDeviceMemory>(uintptr_t(42));
+    device.buffers[buffer] = {1, 160, 0, memory, 16};
+    auto& mapped = device.memories[memory];
+    mapped = {192, bytes, 32, sizeof(bytes)};
+    MappedRange upload{0, true};
+    VkDescriptorBufferInfo part{buffer, 80, 64};
+    require(device.mapped(part, 64, &upload) == bytes + 64 && !upload.uncached && upload.available == 64,
+            "cached mapped transform");
+    mapped.uncached = true;
+    require(device.mapped(part, 64, &upload) == bytes + 64 && upload.uncached && upload.available == 64,
+            "uncached mapped transform");
+    part.range = 63;
+    require(device.mapped(part, 36, &upload) && upload.available == 63, "texture read past descriptor");
+    require(!device.mapped(part, 64, &upload), "matrix crossed descriptor range");
+    part.range = VK_WHOLE_SIZE;
+    ++part.offset;
+    require(!device.mapped(part, 64, &upload), "matrix crossed mapped range");
+    part.offset = 15;
+    require(!device.mapped(part, 48, &upload), "matrix began before mapped range");
+}
+
 void checkMaterialReuse() {
     Device device{};
     RigidPool pool{device};
@@ -6693,6 +6748,7 @@ int main() try {
     checkVisibilityBudget();
     checkPlacements();
     checkMeshEviction();
+    checkTransformUploads();
     checkMaterialReuse();
     checkDepthCoverage();
     checkPassSelection();

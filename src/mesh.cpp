@@ -1,4 +1,5 @@
 #include "render.hpp"
+#include "upload.hpp"
 #include <cmath>
 #include <utility>
 
@@ -611,17 +612,18 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
             g.textures.terrain(c, count, copies);
         } else {
             std::array<float, 3> bias{};
+            MappedRange upload{};
             if (layout.kind != VertexLayout::Instances) {
                 auto uniform = c.gfxSets.read(d, 1, 0).buffer;
                 const bool deformed = layout.kind == VertexLayout::Deformed;
-                auto p = d.mapped(uniform, deformed ? 64
-                                                    : layout.parameter +
-                                                          (layout.kind == VertexLayout::Uniform ? 4 : 12));
+                const bool model = layout.kind == VertexLayout::Uniform;
+                size_t bytes = deformed ? 64 : size_t(layout.parameter) + (model ? 4 : 12);
+                auto p = d.mapped(uniform, model ? std::max<size_t>(64, bytes) : bytes, &upload);
                 if (!p) {
                     ++batch.notMapped;
                     return false;
                 }
-                if (layout.kind == VertexLayout::Uniform || deformed) {
+                if (model || deformed) {
                     u32 skin{};
                     if (!deformed)
                         std::memcpy(&skin, p + layout.parameter, 4);
@@ -650,7 +652,7 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
                         return false;
                     }
                     float mat[4][4];
-                    std::memcpy(mat, p, sizeof(mat));
+                    readTransform(mat, p, upload.uncached);
                     for (int j = 0; j < 3; ++j)
                         for (int col = 0; col < 4; ++col)
                             item.transform.matrix[j][col] = mat[col][j];
@@ -664,7 +666,7 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
                                                 u64(firstInstance) * layout.matrixStride,
                                             VK_WHOLE_SIZE};
                 u64 bytes = u64(copies - 1) * layout.matrixStride + 48;
-                ptr = d.mapped(desc, bytes);
+                ptr = d.mapped(desc, bytes, &upload);
                 if (!ptr) {
                     auto b = lookup(d.buffers, desc.buffer);
                     auto& stream = batch.stream;
@@ -736,7 +738,7 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
             }
             for (u32 j = 0; j < copies; ++j) {
                 if (ptr)
-                    std::memcpy(&item.transform, ptr + u64(j) * layout.matrixStride, sizeof(item.transform));
+                    readTransform(item.transform, ptr + u64(j) * layout.matrixStride, upload.uncached);
                 for (int axis = 0; axis < 3; ++axis)
                     item.transform.matrix[axis][3] += bias[axis] + (r.casterPass ? batch.origin[axis] : 0);
                 if (!valid(item.transform)) {

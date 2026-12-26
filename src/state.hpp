@@ -127,11 +127,16 @@ struct Buffer {
     u64 writes{};
     bool writable{};
 };
+struct MappedRange {
+    VkDeviceSize available{};
+    bool uncached{};
+};
 struct Memory {
     VkDeviceSize size{};
     std::byte* ptr{};
     VkDeviceSize mapOffset{}, mapSize{};
     u64 mappings{};
+    bool uncached{};
 };
 struct RenderPass {
     std::vector<VkAttachmentDescription> attachments;
@@ -536,6 +541,6 @@ struct Device {
     std::mutex presentMutex;
     Command& cmd(VkCommandBuffer buffer);
     // Caller holds mutex. Only reads data BG3 already mapped.
-    const std::byte* mapped(const VkDescriptorBufferInfo&, size_t) const;
+    const std::byte* mapped(const VkDescriptorBufferInfo&, size_t, MappedRange* range = nullptr) const;
 };
 } // namespace pt

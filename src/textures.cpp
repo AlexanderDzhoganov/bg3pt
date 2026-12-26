@@ -1,6 +1,7 @@
 #include "textures.hpp"
 #include "material.hpp"
 #include "mesh.hpp"
+#include "upload.hpp"
 #include <cmath>
 #include <tuple>
 
@@ -1630,7 +1631,9 @@ u32 TextureCache::find(Command& c) {
             key = 0x9aca1d2c48116731ull ^ (img->serial * 1099511628211ull) ^ view->range.baseMipLevel;
         } else {
             auto u = c.gfxSets.read(d, 1, 0).buffer;
-            auto p = d.mapped(u, layout.table + 4);
+            MappedRange upload{};
+            auto p =
+                d.mapped(u, std::max<size_t>(size_t(layout.table) + 4, size_t(layout.rect) + 16), &upload);
             item.metadata = c.gfxSets.read(d, 0, 12).buffer;
             item.page = c.gfxSets.read(d, 1, layout.page).image;
             item.pool = c.gfxSets.read(d, 1, layout.pool).image;
@@ -1647,8 +1650,8 @@ u32 TextureCache::find(Command& c) {
             if (!pi || !ai)
                 return 0;
             auto& rect = item.params.rect;
-            std::memcpy(rect, p + layout.rect, 16);
-            std::memcpy(&item.params.table, p + layout.table, 4);
+            readTextureFields(rect, item.params.table, p, layout.rect, layout.table, upload.available,
+                              upload.uncached);
             if (item.params.table >= std::min<VkDeviceSize>(64, item.metadata.range / 128) ||
                 !(rect[0] >= 0 && rect[1] >= 0 && rect[2] > 0 && rect[3] > 0 && rect[0] + rect[2] <= 1.001f &&
                   rect[1] + rect[3] <= 1.001f)) {
