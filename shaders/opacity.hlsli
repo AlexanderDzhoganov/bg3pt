@@ -103,8 +103,9 @@ bool covered(float3 position,uint2 size,uint index,float2 bary){
     // independent opacity cache loses a thin leaf.
     return known ? abs(z-first)<=tolerance : z+tolerance>=first;
 }
-#define CHECK_CUTOUT(q,ray,size) while(q.Proceed()){ \
-    if(q.CandidateType()==CANDIDATE_NON_OPAQUE_TRIANGLE && \
+#define CHECK_CUTOUT_IF(q,ray,size,accept) while(q.Proceed()){ \
+    if(q.CandidateType()==CANDIDATE_NON_OPAQUE_TRIANGLE && (accept) && \
         covered(ray.Origin+ray.Direction*q.CandidateTriangleRayT(),size,triangleBase(q.CandidateInstanceID())+q.CandidatePrimitiveIndex()+q.CandidateGeometryIndex()*BG3PT_ALPHA_BASE,q.CandidateTriangleBarycentrics()))q.CommitNonOpaqueTriangleHit(); \
 }
+#define CHECK_CUTOUT(q,ray,size) CHECK_CUTOUT_IF(q,ray,size,true)
 #endif

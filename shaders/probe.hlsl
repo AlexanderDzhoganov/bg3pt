@@ -210,7 +210,7 @@ void main(uint2 t:SV_DispatchThreadID) {
             float f=target(s,e);
             if(f<=0)continue;
             cellInfo.y+=1;
-            float ray=localVisibility(s,e.l,e.distance);
+            float ray=localVisibility(s,e.l,e.distance,e.fixture);
             reference+=f*float4(1,ray,lerp(1,ray,e.shadowWeight),e.shadowWeight==0?1:0);
             // Capture only. Separate close self-shadowing from an emitter
             // inside an opaque fixture without changing live visibility.
@@ -225,7 +225,7 @@ void main(uint2 t:SV_DispatchThreadID) {
                     float d=k==0?.02:k==1?.08:.25;
                     Surface shifted=s;
                     if(k<3)shifted.p+=e.l*d;
-                    if(e.distance<=d || unblocked(shifted,e.l,e.distance-d))recovered[k]+=lost;
+                    if(e.distance<=d || unblocked(shifted,e.l,e.distance-d,false,e.fixture))recovered[k]+=lost;
                 }
             }
         }

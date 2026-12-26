@@ -2944,6 +2944,35 @@ struct SceneTest {
         lights[4][1] = 1;
         render(6);
         require(average() < .0001f, "mixed lamp ignored shadow control");
+        if (geo.maxCutouts) {
+            // Light the back of a thin receiver. The cover at 5.8 is
+            // inside the source at 6, the card at 5 is outside it.
+            auto position = lights[0];
+            lights[0][2] = 6;
+            lights[3] = saved;
+            lights[4] = {};
+            f.begin();
+            clear(*primaryMaterial, {128.f / 255, 0, 0, 4.f / 255});
+            f.submit();
+            plane(1, 100, true, 0, 5.8f);
+            render(6);
+            require(average() > .001f, "point lamp trapped inside cutout fixture");
+            lights[4][0] = std::bit_cast<float>(3u);
+            lights[4][1] = 1;
+            render(6);
+            require(average() < .0001f, "shadowing light skipped a cutout");
+            lights[4] = {};
+            plane(1, 100, true, 0, 5);
+            render(6);
+            require(average() < .0001f, "point lamp skipped distant cutout");
+            plane(5.8f, 100);
+            render(6);
+            require(average() < .0001f, "point lamp skipped solid blocker");
+            lights[0] = position;
+            f.begin();
+            clear(*primaryMaterial, {128.f / 255, 0, 0, 0});
+            f.submit();
+        }
         lights[3] = saved;
         lights[4] = previous;
         world[1] = sun;

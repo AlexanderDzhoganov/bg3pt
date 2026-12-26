@@ -173,7 +173,7 @@ Hit intersect(float3 origin,float3 direction,float limit) {
 }
 // Mask 8 holds authored sunlight blockers with no camera material.
 // Exclude them from local lights, bounced paths and guide distances.
-bool unblocked(Surface s,float3 direction,float lengthToLight,bool solar=false) {
+bool unblocked(Surface s,float3 direction,float lengthToLight,bool solar=false,float fixture=0) {
     float offset=offsetFor(s.p);
     float signN=dot(s.n,direction)<0?-1.0:1.0;
     RayDesc ray;
@@ -183,7 +183,10 @@ bool unblocked(Surface s,float3 direction,float lengthToLight,bool solar=false) 
     ray.TMax=max(offset,lengthToLight-2*offset);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
     q.TraceRayInline(scene,RAY_FLAG_NONE,params.mode==11?3:(solar?15:7),ray);
-    CHECK_CUTOUT(q,ray,params.size)
+    // A lantern cover can sit inside the emitter. Keep the whole ray
+    // for solid geometry and at least its near half for cutouts.
+    float limit=max(ray.TMax*.5,ray.TMax-fixture);
+    CHECK_CUTOUT_IF(q,ray,params.size,fixture==0 || q.CandidateTriangleRayT()<=limit)
     return q.CommittedStatus()==COMMITTED_NOTHING;
 }
 // Burley diffuse and a GGX microfacet lobe. Both include the foreshortening

@@ -103,7 +103,7 @@ float3 projectorColour(uint flags,float2 uv,bool volume) {
 }
 struct Incident {
     float3 l,radiance;
-    float distance,shadowWeight;
+    float distance,shadowWeight,fixture;
 };
 // Some authored emitters are area fills with a constant attenuation
 // term. They can be placed inside the fixture, or behind the set. Respect
@@ -128,7 +128,7 @@ float lampShadowWeight(Light l,float invR2,bool volume) {
 // Cards approximate a continuous bundle of strands. Treat nearby layers
 // in the same visible lock as a single attenuating medium. The deepest
 // covered layer sets the path length independently of triangle order.
-float strandVisibility(Surface s,float3 l,float lengthToLight) {
+float strandVisibility(Surface s,float3 l,float lengthToLight,float fixture) {
     const float extent=.08;
     float offset=offsetFor(s.p);
     RayDesc ray;
@@ -142,6 +142,7 @@ float strandVisibility(Surface s,float3 l,float lengthToLight) {
     while(q.Proceed()){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
         float t=q.CandidateTriangleRayT();
+        if(t>max(ray.TMax*.5,ray.TMax-fixture))continue;
         float3 p=ray.Origin+l*t;
         uint tri=triangleBase(q.CandidateInstanceID())+q.CandidatePrimitiveIndex()
                  +q.CandidateGeometryIndex()*params.alphaBase;
@@ -161,15 +162,15 @@ float strandVisibility(Surface s,float3 l,float lengthToLight) {
     return tint*(1-smoothstep(.01,extent,span));
 }
 #endif
-float localVisibility(Surface s,float3 l,float distance) {
+float localVisibility(Surface s,float3 l,float distance,float fixture=0) {
 #ifdef BG3PT_FIBER
-    [branch] if(s.kind==5 && params.mode!=12)return strandVisibility(s,l,distance);
+    [branch] if(s.kind==5 && params.mode!=12)return strandVisibility(s,l,distance,fixture);
 #endif
-    return unblocked(s,l,distance)?1:0;
+    return unblocked(s,l,distance,false,fixture)?1:0;
 }
 float visibility(Surface s, Incident e) {
     if(e.shadowWeight<=0)return 1;
-    return lerp(1,localVisibility(s,e.l,e.distance),e.shadowWeight);
+    return lerp(1,localVisibility(s,e.l,e.distance,e.fixture),e.shadowWeight);
 }
 Incident evaluateLight(Surface s,uint key,float minDistance2,bool volume=false) {
     Incident e=(Incident)0;
@@ -209,6 +210,10 @@ Incident evaluateLight(Surface s,uint key,float minDistance2,bool volume=false) 
         float t=max(d2,minDistance2)*invR2;
         if(t>=1.0)return e;
         e.shadowWeight=lampShadowWeight(l,invR2,volume);
+        // Only non-shadowing point lights can live in a translucent
+        // fixture. Bound the allowance by both range and physical size.
+        if(key<SPOT_LIGHT && !(l.shadowFlags&3) && l.bias>=0)
+            e.fixture=min(.5,.06/max(.001,l.position.w));
         e.distance=sqrt(d2);
         e.l=delta/e.distance;
         float cone=0.25;
