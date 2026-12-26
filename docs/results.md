@@ -96,6 +96,29 @@ The forest still has too much blue in the distance. In the canopy view, the inte
 
 Two 41-second turns at a 24 FPS cap each covered 984 frames. Lighting, fog history and RR were present throughout both. Emerald Grove had no missing masks. The park had four frames with missing masks, up to 13 per frame. Two cloud recordings in the grove and three in the park arrived late. The frame cap lets us test continuity. See the uncapped runs below for throughput.
 
+### Attenuating the incoming daylight
+
+In the homogeneous fog test, a unit isotropic sky produced 1.016 in clear air and 1.020 with scattering but no absorption. With absorption alone at optical depth one, the measured ratio was 0.370 against the expected 0.368. The direct-only test now reads the same material as the full pass.
+
+In two forest captures looking along the same path, the far blue signal before exposure changed from 1.68 to 1.58 times stock. After exposure it was still 1.80 times stock. In a separate canopy view, extending the local path from 12 to 32 m changed the far blue ratio from 1.74 to 1.73. This leaves most of the excess blue unexplained. Two more turns in the park covered 2,473 frames without a missing mask. The earlier intermittent failure remains open.
+
+### Overcast and indoor comparisons
+
+Six more saves loaded on a second Linux PC with an RTX 3090. The comparison uses the same native 4K DLAA method as the foliage test. These measurements precede the change to leaf transmission and the attenuation of daylight in fog. For each scene, `tools/test-linux --scene NAME` targets the position of the first party member in that save. A teleport does not reproduce the save’s camera or story state.
+
+| Scene | Matches | Stock luma | ReSTIR luma | Mean absolute luma difference |
+| --- | ---: | ---: | ---: | ---: |
+| Sussur Tree | 2,224 | 86.64 | 84.39 | 8.22 |
+| Moonrise Towers docks | 1,985 | 87.81 | 85.53 | 9.40 |
+| Reithwin Tollhouse | 1,952 | 60.72 | 89.87 | 29.15 |
+| Jannath’s Estate | 2,009 | 87.47 | 98.58 | 22.49 |
+| Flymm Cargo | 2,109 | 89.79 | 89.46 | 11.39 |
+| Devil’s Fee | 2,169 | 41.59 | 33.67 | 9.73 |
+
+At the tollhouse, average sun visibility agreed within 0.3 percentage points, but the integrated fog had 1.77 times the green signal of stock before exposure. In the estate courtyard, 110 of 1,581 matched receivers saw sunlight through the ray scene where the stock mask transmitted at most 20%. Inside the shop, both sun tests were blocked on all 1,989 matched samples. Indirect lighting there still looks dark and warm.
+
+The 41-second turn at the tollhouse recorded 612 frames with lighting, volume history and RR present throughout. There were 39 late cloud recordings and no missing masks. On quitting after the test, the headless Gamescope process exited with signal 11. The system journal identified Gamescope after the game process had exited. The cause has not been established.
+
 ### Direct light from a partially sampled list
 
 A synthetic scene has two local emitters. One contributes to the surface and the other has zero intensity. With one candidate per frame, discarding the zero-weight histories favored the bright samples. The renderer now counts a dark estimate when its receiver and source list are still valid. Each cell records a compact identifier for all its emitters. Changes to a light slot or its on/off state invalidate the old estimates, including ones that selected a different light. As with other compact tags, collisions are possible.
