@@ -4125,6 +4125,13 @@ struct SceneTest {
                         "indirect light lost its normalization weight");
             }
             require(spread > out.depth, "indirect reconstruction didn't span neighboring rays");
+            // The lone source texel contributes 1/4 to its bilinear
+            // footprint. A normalized 2D tent gives it a peak weight
+            // of 1/radius^2. The closest two even slabs use 8 and 4.
+            auto peak = [&](u32 layer) { return pixels[4 * ((layer * out.height + 1) * out.width + 1)]; };
+            require(out.depth == 4 && peak(0) == 0x1c00 && peak(2) == 0x2400 && peak(0) < peak(1) &&
+                        peak(1) < peak(2) && peak(2) < peak(3),
+                    "indirect footprint or filter normalization");
             // Current red with half the footprint valid, previous green
             // with one quarter valid and half today's exposure. History
             // must change chromaticity without adding coverage. A newly

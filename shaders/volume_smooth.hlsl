@@ -42,22 +42,47 @@ float4 stabilize(float4 current,uint3 id,uint3 size) {
     return float4(lerp(current.rgb,min(64000*current.w,L),0.95*confidence),current.w);
 }
 
+// Near the eye, adjacent rays run through almost the same material.
+// A camera turn can move the closest probes completely out of history.
+// Widen only the indirect estimate over the first three depth slabs.
+// Each group shares one tile and the horizontal part of the tent filter.
+static const uint maxRadius=8;
+static const uint pitch=8+2*(maxRadius-1);
+groupshared float4 tile[pitch][pitch];
+groupshared float4 rows[pitch][8];
+
 [numthreads(8,8,1)]
-void main(uint3 id:SV_DispatchThreadID) {
+void main(uint3 id:SV_DispatchThreadID,uint2 lane:SV_GroupThreadID) {
     uint3 size,src;
     filtered.GetDimensions(size.x,size.y,size.z);
-    if(any(id>=size))return;
+    if(id.z>=size.z)return;
     radiance.GetDimensions(src.x,src.y,src.z);
-    float3 center=float3(id.xy*2+1,id.z+0.5);
+    uint radius=max(3,8-2*min(id.z,3));
+    uint margin=radius-1;
+    uint span=8+2*margin;
+    float2 first=(float2(id.xy-lane)-margin)*2+1;
     float3 step=1.0/src;
-    float4 sum=0;
-    [unroll]for(int y=-2;y<=2;y++){
-        float wy=3-abs(y);
-        [unroll]for(int x=-2;x<=2;x++){
-            float wx=3-abs(x);
-            float3 tap=center+float3(2*x,2*y,0);
-            sum+=radiance.SampleLevel(linearClamp,tap*step,0)*(wx*wy);
+    [loop]for(uint y=lane.y;y<span;y+=8){
+        [loop]for(uint x=lane.x;x<span;x+=8){
+            float3 tap=float3(first+float2(x,y)*2,id.z+0.5);
+            tile[y][x]=radiance.SampleLevel(linearClamp,tap*step,0);
         }
     }
-    filtered[id]=stabilize(sum*(1.0/81),id,size);
+    GroupMemoryBarrierWithGroupSync();
+    [loop]for(uint y=lane.y;y<span;y+=8){
+        uint x=lane.x+margin;
+        float4 row=tile[y][x]*radius;
+        [loop]for(uint d=1;d<radius;d++)
+            row+=(tile[y][x-d]+tile[y][x+d])*(radius-d);
+        rows[y][lane.x]=row;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if(any(id.xy>=size.xy))return;
+    uint center=lane.y+margin;
+    float4 sum=rows[center][lane.x]*radius;
+    [loop]for(uint j=1;j<radius;j++)
+        sum+=(rows[center-j][lane.x]+rows[center+j][lane.x])*(radius-j);
+    // Each one-dimensional tent sums to the square of its radius.
+    float unit=1.0/(radius*radius);
+    filtered[id]=stabilize(sum*(unit*unit),id,size);
 }

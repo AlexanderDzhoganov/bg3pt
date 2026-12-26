@@ -55,6 +55,15 @@ A Vulkan test leaves one column open and aims it at the peak of a phase function
 
 In another pair of 64-frame turns at the wreck on the RTX 4090, the 99th percentile change fell to 26.2% and 32.8% in the group with less than 5% overlap. Stock measured 5.6% and 10.8%. These 613 traced comparisons are mostly short segments along the screen edges. The 156,576 comparisons with at least 80% overlap measured 2.29% and 2.63% versus 2.82% and 3.48% in stock. No traced sample in either group crossed the 40% or 250% thresholds. Stationary light still varied more at 1.31% versus 0.50%. The close view of the shaft gave 0.996 times the stock total and a median ratio of 0.798. These are measurements of fog lighting before image reconstruction.
 
+We widened the filter for bounced light in the three depth slabs closest to the camera. It shares the input samples across an 8 × 8 workgroup and filters horizontally and vertically. Direct sunlight keeps the original footprint. Two more turns in each direction gave the following 99th percentile changes.
+
+| Visible overlap | First turn / return | Repeat / return |
+| --- | ---: | ---: |
+| Under 5% | 12.6% / 20.1% | 14.1% / 18.1% |
+| At least 80% | 2.16% / 2.40% | 2.12% / 2.32% |
+
+None of the 302,359 well-matched pairs crossed the 40% or 250% thresholds. Stationary variation was 1.27% and 1.33%. The shaft’s total was 1.001 times stock, its median ratio 0.792. In separate 41-second camera turns, the median GPU time for the whole fog pass was 1.060 ms before the wider filter and 1.037 ms with it. The difference is small enough to be run-to-run variation. All 981 frames in the second turn had fog history and RR, with five late cloud recordings and no missing masks or known stock lighting draws.
+
 ### Hair at the wreck
 
 The strand shader and RR guide now apply transmittance once for light passing through a strand and twice for paths with one internal reflection. In a synthetic test, halving the strand transmittance left 50.3% of the transmitted signal.
