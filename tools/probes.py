@@ -22,13 +22,14 @@ CELLS = OWNERS + WIDTH * HEIGHT
 TRANSPORT = CELLS + WIDTH * HEIGHT
 VOLUME = TRANSPORT + 4 * WIDTH * HEIGHT
 PEAKS = VOLUME + 2 * WIDTH * HEIGHT
+SOLAR = PEAKS + 7 * WIDTH * HEIGHT
 
 
 def read(directory):
     raw = (directory / "lighting.bin").read_bytes()
     if len(raw) not in (EXTRA * 16, ENERGY * 16, INSTANCES * 16, BOUNCES * 16,
                         TERRAIN * 16, OWNERS * 16, CELLS * 16, TRANSPORT * 16,
-                        VOLUME * 16, PEAKS * 16, (PEAKS + 7 * WIDTH * HEIGHT) * 16):
+                        VOLUME * 16, PEAKS * 16, SOLAR * 16, (SOLAR + 12) * 16):
         raise ValueError("Incomplete lighting capture")
     return list(struct.iter_unpack("<4f", raw))
 
@@ -201,6 +202,17 @@ def transport_summary(data):
               f"sky radiance visible/open={visible_sky:.5g}/{open_sky:.5g} visibility={fraction:.2%}")
 
 
+def check_solar(data):
+    if len(data) <= SOLAR or data[3][0] < 6:
+        return
+    *clear, transmission = data[SOLAR]
+    if not 0 <= transmission <= 1 or any(
+            not math.isfinite(c) or c < 0 or
+            not math.isclose(s, c * transmission, rel_tol=1e-4, abs_tol=1e-6)
+            for s, c in zip(data[0], clear)):
+        raise ValueError("Invalid clear sunlight or cloud transmission")
+
+
 def check_energy(data, require_dark=False):
     if len(data) <= ENERGY:
         if require_dark:
@@ -213,6 +225,7 @@ def check_energy(data, require_dark=False):
     if w < 1 or h < 1 or sum(count) != w*h or sum(bad):
         raise ValueError("Incomplete or nonfinite lighting targets")
     if mode >= 6:
+        check_solar(data)
         queued = int(data[EXTRA + LIGHTS - 1][3])
         if not 0 <= queued <= w*h or (mode in (6, 9, 10, 14) and queued):
             raise ValueError("Invalid fresh path count")
@@ -452,6 +465,11 @@ def summarize(directory, emitters, sample, require_dark=False, baseline=None, pe
                 print("mean diffuse red", statistics.mean(p[3][0] for p in front))
         return
     print("sun RGB and pre-exposure", show(data[0]))
+    if len(data) > SOLAR:
+        print("clear sun RGB and cloud transmission", show(data[SOLAR]))
+        print("direct and atmospheric directions", show(data[SOLAR+1][:3]), show(data[SOLAR+6][:3]))
+        print("atmosphere and cloud controls", show(data[SOLAR+4]))
+        print("solar tint and override", show(data[SOLAR+5]))
     print("zenith RGB and history flag", show(data[2]))
     print("point, spot, total, frame", show(data[1]))
     if emitters:

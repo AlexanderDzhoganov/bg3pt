@@ -18,6 +18,21 @@ void main(uint2 t:SV_DispatchThreadID) {
     Cell global=globalCell((Cell)0);
     if(i==0){
         data[0]=float4(solarPower(0),exposure[0]);
+        // Keep clear-sky power, cloud transmittance and the authored
+        // controls separate. This appendix is only written during probes.
+        const uint solar=516+128+1+25*64*36;
+        data[solar]=float4(clearSolarPower(),(params.flags&8)!=0?cloudShadow(0):1);
+        data[solar+1]=world.row[0];
+        data[solar+2]=world.row[1];
+        data[solar+3]=world.row[13];
+        data[solar+4]=world.row[15];
+        data[solar+5]=world.row[23];
+        data[solar+6]=world.row[24];
+        data[solar+7]=world.row[10];
+        data[solar+8]=world.row[12];
+        data[solar+9]=world.row[14];
+        data[solar+10]=world.row[16];
+        data[solar+11]=world.row[18];
         data[1]=float4(global.points,global.spots,global.count,params.frame);
         data[2]=float4(skyRadiance(float3(0,1,0)),params.history);
         data[3]=float4(params.mode,params.size,params.flags&255);

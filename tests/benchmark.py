@@ -19,6 +19,26 @@ def frames(fps, duration):
 
 
 class Benchmark(unittest.TestCase):
+    def test_direct_sun_probe(self):
+        with TemporaryDirectory() as name:
+            path = Path(name)
+            raw = path / "lighting.bin"
+            raw.write_bytes(bytes(16 * probes.SOLAR))
+            probes.check_solar(probes.read(path))  # Earlier captures have no appendix.
+            raw.write_bytes(bytes(16 * (probes.SOLAR + 1)))
+            with self.assertRaisesRegex(ValueError, "Incomplete lighting"):
+                probes.read(path)
+            raw.write_bytes(bytes(16 * (probes.SOLAR + 12)))
+            data = probes.read(path)
+        data[3] = 8, 3840, 2160, 1
+        data[0] = 3, 2, 1, .001
+        data[probes.SOLAR] = 12, 8, 4, .25
+        probes.check_solar(data)
+        for t in (0., .5, 1.1, float("nan")):
+            data[probes.SOLAR] = 12, 8, 4, t
+            with self.assertRaisesRegex(ValueError, "cloud transmission"):
+                probes.check_solar(data)
+
     def test_interleaved_peaks(self):
         n = probes.WIDTH * probes.HEIGHT
         data = [(0.,) * 4] * (probes.PEAKS + 7 * n)

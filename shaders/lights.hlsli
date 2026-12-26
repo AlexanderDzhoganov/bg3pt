@@ -72,12 +72,14 @@ float cloudShadow(float3 position){
     float bottom=lerp(cloudTransmission(uint2(lo.x,hi.y)),cloudTransmission(hi),f.x);
     return lerp(top,bottom,f.y);
 }
-float3 solarPower(float3 position){
+float3 clearSolarPower(){
     if((params.flags&8)==0)return defaultSun();
-    float3 sun=asfloat(uint3(materialAtlas[SKY_START+CLEAR_START+SOLAR_INDEX],
-                             materialAtlas[SKY_START+CLEAR_START+SOLAR_INDEX+1],
-                             materialAtlas[SKY_START+CLEAR_START+SOLAR_INDEX+2]));
-    return sun*cloudShadow(position);
+    return asfloat(uint3(materialAtlas[SKY_START+CLEAR_START+SOLAR_INDEX],
+                         materialAtlas[SKY_START+CLEAR_START+SOLAR_INDEX+1],
+                         materialAtlas[SKY_START+CLEAR_START+SOLAR_INDEX+2]));
+}
+float3 solarPower(float3 position){
+    return clearSolarPower()*((params.flags&8)!=0?cloudShadow(position):1);
 }
 float3 maskColour(uint index) {
     uint t=materialAtlas[index];
