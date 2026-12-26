@@ -271,7 +271,7 @@ u32 TextureCache::makeMap(Command& c, u32 first, u32 count) {
     }
     if (!enabled || !r.textures || r.textures->maps.size() >= mapLimit ||
         !Command::hasCoverageMap(r.alphaSource) || !in || in->ambiguous || in->source != r.alphaSource ||
-        !in->function || !in->function->shader || !count || count > 65535 ||
+        !in->function || !in->function->shader || !count ||
         r.attributeStart + count > r.textures->attributeCount)
         return 0;
     const bool projected = r.alphaSource == Command::AlphaSource::ProjectedAlpha;
@@ -365,15 +365,23 @@ void TextureCache::bakeMaps(Command& c, VkDescriptorBufferInfo coordinates,
         std::memcpy(push.low, job.low, sizeof(job.low));
         std::memcpy(push.high, job.high, sizeof(job.high));
         VkDescriptorBufferInfo params{controls.buffer, j * parameterStride, 64};
-        if (job.kernel == &projectedMask)
-            job.kernel->run(cb, job.count, 1,
-                            {attributes, coordinates, job.globals, params, job.noise, job.mask, sampler},
-                            &push);
-        else
-            job.kernel->run(cb, job.count, 1,
-                            {attributes, coordinates, job.globals, r.camera, params, job.noise, sampler,
-                             projected, r.light, r.camera, job.mask},
-                            &push);
+        // One workgroup evaluates a triangle. Large draws can span
+        // several disjoint ranges of the same input and output buffers.
+        for (u32 left = job.count; left;) {
+            const u32 count = std::min(left, d.props.limits.maxComputeWorkGroupCount[0]);
+            if (job.kernel == &projectedMask)
+                job.kernel->run(cb, count, 1,
+                                {attributes, coordinates, job.globals, params, job.noise, job.mask, sampler},
+                                &push);
+            else
+                job.kernel->run(cb, count, 1,
+                                {attributes, coordinates, job.globals, r.camera, params, job.noise, sampler,
+                                 projected, r.light, r.camera, job.mask},
+                                &push);
+            push.attribute += count;
+            push.first += count;
+            left -= count;
+        }
         computeBarrier(d, cb);
     }
 }
@@ -527,6 +535,14 @@ void TextureCache::rememberAlpha(Command& c, u64 mesh, u32 copies, u32 first) {
         in.function = std::make_shared<Command::CoverageFunction>();
         in.function->shader = p->fs;
         std::memcpy(in.function->params.data(), raw, bytes);
+        if (projected) {
+            // The camera fade splits one colour draw into several depth
+            // draws. Compare just the constants read by coverage_projected
+            // so that the fade switch and unused controls cannot split the
+            // same physical mask into conflicting materials.
+            auto& params = in.function->params;
+            params[3] = params[5] = params[8] = 0;
+        }
         texture = projected || scrolling ? 2u : 1u;
     } else if (in.source == Source::ScaledAlpha || in.source == Source::PaintedAlpha) {
         auto params = d.mapped(c.gfxSets.read(d, 1, 0).buffer, 4);
@@ -1009,7 +1025,9 @@ bool TextureCache::init(bool tiny) {
     while (n > large && offset(n + 1) > d.props.limits.maxStorageBufferRange)
         --n;
     slots.resize(n + 1);
-    if (enabled && (!attributes.create((tiny ? 128ull : 65535ull) * mapBytes,
+    // All painted, projected and animated draws share this stream. The
+    // Lower City stairs alone have 83,630 painted triangles in one view.
+    if (enabled && (!attributes.create((tiny ? 128ull : 256ull * 1024) * mapBytes,
                                        VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT |
                                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                                            (tiny ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0)) ||

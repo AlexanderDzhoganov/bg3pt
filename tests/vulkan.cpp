@@ -2147,6 +2147,17 @@ struct SceneTest {
         r.drawKey = 296;
         r.alphaSource = Command::coverageMaterial(0xf861fcfe2b51ac3cull, 0x37a38cf3053dcbcfull);
         geo.textures.rememberAlpha(c, r.drawKey);
+        // A subset of the same colour draw has its camera fade disabled.
+        u[3] = 0;
+        u[5] = 2;
+        u[8] = .75f;
+        geo.textures.rememberAlpha(c, r.drawKey);
+        require(!r.masks->alpha.at(r.drawKey).ambiguous, "projected camera fade split the material");
+        geo.textures.rememberAlpha(c, 297);
+        u[7] = .25f;
+        geo.textures.rememberAlpha(c, 297);
+        require(r.masks->alpha.at(297).ambiguous, "projected edge threshold lost");
+        u[7] = .75f;
         r.alphaSource = Command::coverageMaterial(0x488f76b04f9c272aull, 0x02abb80e68d059c4ull);
         geo.textures.matchAlpha(c);
         require(r.alphaSource == Command::AlphaSource::ProjectedAlpha && r.alphaInput,
@@ -2154,6 +2165,11 @@ struct SceneTest {
         ++d.images[weather.image].serial;
         require(!geo.textures.makeMap(c, geo.maxTriangles, 2), "stale projected texture");
         --d.images[weather.image].serial;
+        // Force the two triangles into separate dispatches. Only the
+        // second is opaque, so both offsets must advance together.
+        auto& maxGroups = d.props.limits.maxComputeWorkGroupCount[0];
+        const u32 realLimit = maxGroups;
+        maxGroups = 1;
         require(geo.textures.makeMap(c, geo.maxTriangles, 2) == TextureCache::mapTile,
                 "projected coverage scheduling");
         r.textures->track(0, 2, false, 0);
@@ -2171,6 +2187,7 @@ struct SceneTest {
         require(coords[3] == 0x80000 && coords[7] == ~0u && coords[11] == ~0u && coords[15] == 0x80000 &&
                     coords[19] == 0 && coords[23] == 0,
                 "projected weather coverage");
+        maxGroups = realLimit;
         r.textures.reset();
         d.images.erase(weather.image);
         d.views.erase(weather.view);

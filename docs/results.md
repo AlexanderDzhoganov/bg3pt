@@ -107,8 +107,12 @@ The following camera turns used 3840 × 2160 DLAA with a 24 FPS capture limit. E
 | Grymforge | 1,104 | A second animated material with a shorter list of controls passed the same coverage checks. |
 | Arcane Tower | 622 | The magic cylinder lights the platform. Some upper corners are darker than stock. |
 | Lower City docks | 931 | The painted cutouts kept their masks through the turn. The traced pavement is brighter in sunlight. |
+| Lower City stairs | 247 | The larger material buffer held the entire view. Some fallen leaves have black outlines. |
+| Undercity Ruins | 947 | The camera fade kept the projected material intact. The area around the party is brighter than stock. |
 
 Before the changes, Moonrise reported missing masks on 355 of 577 frames and rejected casters on 71. A second turn still had errors. The Gauntlet reported missing masks on all 768 frames. A depth-only camera fade can reveal a character to the player while the wall behind them stays solid for lighting. BG3PT now distinguishes those fades from physical openings and evaluates the opacity of repeated and animated materials separately.
+
+At the stairs, 214 of 546 frames had at least one missing mask. A single view needed 83,630 painted triangles. The renderer now splits larger batches according to the device's compute dispatch limit. In the Undercity, overlapping camera fades used to make otherwise identical masks conflict. That test went from 720 affected frames out of 720 to 101 out of 730 after adding the projected material, then to zero after comparing the constants used for coverage. Both new runs used the RTX 3090. The stairs run had two history resets and seven frames without fog history.
 
 At the docks, the earlier run lost up to 18 masks per frame and reported a loss on all 610 frames. The opacity of these surfaces depends on a painted vertex weight. BG3PT now interpolates that weight on the triangle and evaluates the cutout on the appropriate layer. During the new run the camera turned for 33 of the 60 seconds. Both this run and the Arcane Tower run used a Linux RTX 3090. Use the separate RTX 4090 timings below for performance.
 
