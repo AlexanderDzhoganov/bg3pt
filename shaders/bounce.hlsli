@@ -48,7 +48,7 @@ float3 shadeVertex(float3 position,Hit hit,float3 incoming,out Surface bounce,ou
     if(bounce.kind!=1){
         DI direct=initialDI(bounce,c,2,rng);
         lamp=lampSlot(direct.key);
-        result=total(shadeDI(bounce,direct,rng));
+        result=total(shadeDI(bounce,direct,rng,true));
     }
 #if !defined(BG3PT_FORWARD) && !defined(BG3PT_VOLUME_PROPOSAL)
     if(mapped && (params.flags&2)) {

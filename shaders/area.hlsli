@@ -71,11 +71,31 @@ bool inForge(){
            world.row[13].z>0.999 && all(world.row[11].rgb==0) &&
            all(abs(world.row[6].xyz-float3(-616,14,353))<128);
 }
-Lobes areaLighting(Surface s,bool medium,float3 forward,float g,inout uint rng) {
+// Luminous caps and the cool light spilling from the upper cavern.
+// These sources stay in the same place during dialogue and exploration.
+static const float3 colonyCentre=float3(99,44,-113);
+bool inColony(){
+    return world.row[15].x==0 && all(abs(world.row[6].xyz-colonyCentre)<56) &&
+           dot(world.row[0].xyz,float3(-.556,.469,-.686))>.999 &&
+           all(abs(world.row[10].rgb-float3(8.23,8.62,10.7))<.2);
+}
+float4 colonySphere(uint i){
+    if(i==0)return float4(89.2,46.6,-112.2,2.4);
+    if(i==1)return float4(90,46.1,-120,3.8);
+    if(i==2)return float4(111,42,-126,11);
+    return float4(102.25,45.55,-108.9,1.76);
+}
+float3 colonyEmission(uint i){
+    if(i==0)return float3(360,1390,2800);
+    if(i==1)return float3(440,210,135);
+    if(i==2)return float3(37,52,80);
+    return float3(918,945,1220);
+}
+Lobes areaLighting(Surface s,bool medium,float3 forward,float g,inout uint rng,bool secondary=false) {
     Lobes dark=(Lobes)0;
     if(params.mode==10 || !((params.flags>>10)&0xfffffu))return dark;
-    bool forge=inForge();
-    if(!forge && !inMenuSet())return dark;
+    bool forge=inForge(),colony=inColony();
+    if(!forge && !colony && !inMenuSet())return dark;
     float zone=1;
     if(forge){
         // Taper by distance in world space so turning the camera cannot
@@ -84,24 +104,56 @@ Lobes areaLighting(Surface s,bool medium,float3 forward,float g,inout uint rng) 
         zone=(1-smoothstep(40,65,length(eye+s.p)))*(1-smoothstep(96,126,length(eye)));
         if(zone<=0)return dark;
     }
+    if(colony){
+        float3 eye=world.row[6].xyz-colonyCentre;
+        zone=(1-smoothstep(20,40,length(eye+s.p)))*(1-smoothstep(44,55,length(eye)));
+        if(zone<=0)return dark;
+    }
     AreaSample sample=(AreaSample)0;
     sample.stream.mass=1;
     // Diffuse and volume proposals use the lights' solid angles.
     // GGX uses its own visible-normal proposal. A narrow, bright
     // reflection then has finite sample weights even at grazing angles.
     float3 specL=0,specValue=0;
-    if(!medium && dot(s.n,s.v)>0){
+#ifdef BG3PT_FIBER
+    if(!secondary && !medium && s.kind==5){
+        float pdf;
+        specL=sampleFiber(s,random2(rng),random01(rng),pdf);
+        specValue=fiberResponse(s,specL).specular/max(1e-9,pdf);
+    }else
+#endif
+    if(!secondary && !medium && dot(s.n,s.v)>0){
         specL=ggxDirection(s,random2(rng));
         specValue=bsdf(s,specL).specular/max(1e-9,ggxDensity(s,specL));
     }
     float3 blue=max(0,world.row[23].rgb)*world.row[15].y;
+    float sum=0;
+    float4 selected=0;
+    float3 radiance=0;
     [loop] for(uint j=0;j<4;++j){
+        // Link the hair light to character fibers. Skin, fabric and the
+        // ground are lit by the other spheres and game emitters.
+        if(colony && j==3 && (medium || s.channel!=3 || s.kind!=5))continue;
         float gain=((params.flags>>(10+5*j))&31)*0.125;
         if(!gain)continue;
-        float4 sphere=forge?forgeSphere(j):menuSphere(j);
+        float4 sphere=forge?forgeSphere(j):(colony?colonySphere(j):menuSphere(j));
         float3 delta=sphere.xyz-world.row[6].xyz-s.p;
-        float3 L=forge?forgeEmission(j)*zone:(j==3?float3(420,135,35):blue*float3(0.65,0.82,1.25));
+        float3 L=forge?forgeEmission(j)*zone:colony?colonyEmission(j)*zone:
+                 (j==3?float3(420,135,35):blue*float3(0.65,0.82,1.25));
         L*=max(0,exposure[0])*gain;
+        if(secondary){
+            // Pick one sphere by power and projected area before evaluating
+            // the rough secondary BSDF. Store L divided by its relative
+            // weight so the final sum accounts for the selection PDF.
+            float r2=sphere.w*sphere.w;
+            float w=luminance(L)*r2/max(r2,dot(delta,delta));
+            sum+=w;
+            if(w>0 && random01(rng)*sum<w){
+                selected=float4(delta,sphere.w);
+                radiance=L/w;
+            }
+            continue;
+        }
         float omega;
         float3 l=cone(delta,sphere.w,random2(rng),omega);
         Lobes response=(Lobes)0;
@@ -112,6 +164,11 @@ Lobes areaLighting(Surface s,bool medium,float3 forward,float g,inout uint rng) 
             response.specular=specValue;
             areaProposal(sample,delta,sphere.w,L,specL,response,rng);
         }
+    }
+    if(secondary && sum>0){
+        float omega;
+        float3 l=cone(selected.xyz,selected.w,random2(rng),omega);
+        areaProposal(sample,selected.xyz,selected.w,radiance*(sum*omega),l,bsdf(s,l),rng);
     }
     float weight=finalize(sample.stream);
     if(weight<=0)return dark;

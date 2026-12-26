@@ -1062,6 +1062,56 @@ struct SceneTest {
         render(6);
         require(average() == 0, "forge source outside its region");
         restir.forgeLights = previousForge;
+        auto previousColony = restir.colonyLights;
+        restir.colonyLights = 8;
+        world[0] = {-.556f, .469f, -.686f, 0};
+        world[6] = {89.2f, 46.6f, -106.2f, 1};
+        world[10] = {8.23f, 8.62f, 10.7f, 1};
+        std::copy_n(world[6].data(), 3, camera.position);
+        render(6);
+        require(average() > 0, "missing mushroom light");
+        world[0][0] = .556f;
+        render(6);
+        require(average() == 0, "mushroom light in unrelated region");
+
+        // A diffuse bounce from z=1 sees two sources at different
+        // distances. Sampling one by projected power must leave their
+        // combined energy equal to the sum of the independent estimates.
+        world[0][0] = -.556f;
+        world[6] = {89, 46, -123, 1};
+        std::copy_n(world[6].data(), 3, camera.position);
+        std::copy_n(save.data() + 7, 3, world + 7);
+        plane(1, 100);
+        auto indirect = [&](u32 sources) {
+            restir.colonyLights = sources;
+            render(7, 12);
+            return average();
+        };
+        auto dark = indirect(0);
+        auto first = indirect(20), second = indirect(4 << 5);
+        auto both = indirect(20 | (4 << 5));
+        std::cout << "indirect area lights " << first << " + " << second << " vs " << both << " (background "
+                  << dark << ")\n";
+        require(first > dark && second > dark && std::abs(first + second - dark - both) < .1f * both,
+                "secondary area selection energy");
+        // The small rim source is linked to character hair alone.
+        restir.colonyLights = 8u << 15;
+        world[6] = {102.25f, 45.55f, -102.9f, 1};
+        std::copy_n(world[6].data(), 3, camera.position);
+        plane(4, 100);
+        world[7] = world[8] = world[9] = {0, 0, 100, 0};
+        auto rim = [&](u32 kind, u32 channel) {
+            f.begin();
+            clear(*primaryMaterial, {128.f / 255, .5f, 1, float(kind | (channel << 4)) / 255});
+            f.submit();
+            render(6);
+            return average();
+        };
+        require(rim(5, 3) > 0 && rim(5, 0) == 0 && rim(3, 3) == 0 && rim(0, 3) == 0, "hair light linking");
+        f.begin();
+        clear(*primaryMaterial, {128.f / 255, 0, 0, 0});
+        f.submit();
+        restir.colonyLights = previousColony;
         std::copy(save.begin(), save.end(), world);
         camera = previous;
         restir.menuLights = previousMenu;

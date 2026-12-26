@@ -180,6 +180,7 @@ struct Restir {
     ~Restir();
     int giReuse = std::clamp(envInt("BG3PT_GI_REUSE", 2), 0, 3);
     // Per-source intensity in eighths. The shader also checks the title sky.
+    u32 colonyLights = envInt("BG3PT_COLONY_LIGHTS", 1) ? (5u | (5u << 5) | (6u << 10) | (20u << 15)) : 0;
     u32 forgeLights = envInt("BG3PT_FORGE_LIGHTS", 1) ? (5u | (2u << 5) | (6u << 10) | (6u << 15)) : 0;
     u32 menuLights = envInt("BG3PT_MENU_LIGHTS", 1) ? (7u | (8u << 5) | (9u << 10) | (8u << 15)) : 0;
     // Independent controls for isolating the two atmospheric contributions in a trace.
