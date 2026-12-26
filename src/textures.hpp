@@ -192,7 +192,7 @@ struct TextureCache {
         std::unique_ptr<Kernel> variants[2];
     };
     Map<std::shared_ptr<Layout>, GroundKernels> groundKernels;
-    Kernel project{d}, cookie{d}, sheet{d}, panel{d}, foliage{d}, stone{d};
+    Kernel projectedMask{d}, project{d}, cookie{d}, sheet{d}, panel{d}, foliage{d}, stone{d};
     VkSampler clamp{}, repeat{};
     static constexpr u32 sheetCount = 16, skyTile = sheetCount + sheetCount / 4 + 1, reserved = skyTile;
     void rememberSheet(Command&, u64);

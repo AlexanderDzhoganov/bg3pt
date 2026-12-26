@@ -138,10 +138,11 @@ const VkGraphicsPipelineCreateInfo* PipelinePatch::apply(u32 count,
             continue;
         bool hasUV = false;
         auto material = Command::coverageMaterial(vs->hash, fragment);
-        auto attributes = material == Command::AlphaSource::PaintedAlpha ? FeedbackAttributes::Painted
-                          : material == Command::AlphaSource::Procedural ? FeedbackAttributes::Procedural
-                          : material == Command::AlphaSource::Scrolling  ? FeedbackAttributes::Scrolling
-                                                                         : FeedbackAttributes::UV;
+        auto attributes = material == Command::AlphaSource::ProjectedAlpha ? FeedbackAttributes::Projected
+                          : material == Command::AlphaSource::PaintedAlpha ? FeedbackAttributes::Painted
+                          : material == Command::AlphaSource::Procedural   ? FeedbackAttributes::Procedural
+                          : material == Command::AlphaSource::Scrolling    ? FeedbackAttributes::Scrolling
+                                                                           : FeedbackAttributes::UV;
         auto code = positionFeedback(vs->code, &hasUV, attributes);
         if (code.empty())
             continue;

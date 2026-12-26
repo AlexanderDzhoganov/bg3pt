@@ -274,6 +274,7 @@ u32 TextureCache::makeMap(Command& c, u32 first, u32 count) {
         !in->function || !in->function->shader || !count || count > 65535 ||
         r.attributeStart + count > r.textures->attributeCount)
         return 0;
+    const bool projected = r.alphaSource == Command::AlphaSource::ProjectedAlpha;
     const bool scrolling = r.alphaSource == Command::AlphaSource::Scrolling;
     TextureBatch::MapJob job{};
     job.function = in->function;
@@ -282,11 +283,20 @@ u32 TextureCache::makeMap(Command& c, u32 first, u32 count) {
     job.count = count;
     {
         std::shared_lock tracker(d.mutex);
-        for (u32 j = 0; j < (scrolling ? 2u : 1u); ++j)
+        for (u32 j = 0; j < (projected || scrolling ? 2u : 1u); ++j)
             if (!in->serial[j] || sampledImage(d, in->images[j]) != in->serial[j])
                 return 0;
         job.noise = in->images[0];
-        job.mask = scrolling ? in->images[1] : job.noise;
+        job.mask = projected || scrolling ? in->images[1] : job.noise;
+        if (projected) {
+            // Recover the absolute position from this draw's floating origin.
+            job.globals = c.gfxSets.read(d, 0, 2).buffer;
+            if (!job.globals.buffer || job.globals.range < 224)
+                return 0;
+            job.kernel = &projectedMask;
+            r.textures->maps.push_back(job);
+            return mapTile;
+        }
         job.globals = c.gfxSets.read(d, 0, 0).buffer;
         if (!job.globals.buffer || job.globals.range < 32)
             return 0;
@@ -355,10 +365,15 @@ void TextureCache::bakeMaps(Command& c, VkDescriptorBufferInfo coordinates,
         std::memcpy(push.low, job.low, sizeof(job.low));
         std::memcpy(push.high, job.high, sizeof(job.high));
         VkDescriptorBufferInfo params{controls.buffer, j * parameterStride, 64};
-        job.kernel->run(cb, job.count, 1,
-                        {attributes, coordinates, job.globals, r.camera, params, job.noise, sampler,
-                         projected, r.light, r.camera, job.mask},
-                        &push);
+        if (job.kernel == &projectedMask)
+            job.kernel->run(cb, job.count, 1,
+                            {attributes, coordinates, job.globals, params, job.noise, job.mask, sampler},
+                            &push);
+        else
+            job.kernel->run(cb, job.count, 1,
+                            {attributes, coordinates, job.globals, r.camera, params, job.noise, sampler,
+                             projected, r.light, r.camera, job.mask},
+                            &push);
         computeBarrier(d, cb);
     }
 }
@@ -497,18 +512,22 @@ void TextureCache::rememberAlpha(Command& c, u64 mesh, u32 copies, u32 first) {
     bool product = in.product();
     u32 start = in.source == Source::SkinnedProduct ? 1 : 0;
     u32 texture = in.source == Source::Cutout20 ? 2 : start + 1;
+    const bool projected = in.source == Source::ProjectedAlpha;
     if (Command::hasCoverageMap(in.source)) {
         const bool scrolling = in.source == Source::Scrolling;
         auto p = lookup(d.pipelines, c.graphics);
         const auto controls = c.gfxSets.read(d, 1, scrolling ? 1 : 0).buffer;
-        const u32 bytes = p && p->fs && p->fs->hash == 0xaf0954630eaeefb0ull ? 16u : scrolling ? 32u : 64u;
+        const u32 bytes = projected                                            ? 40u
+                          : p && p->fs && p->fs->hash == 0xaf0954630eaeefb0ull ? 16u
+                          : scrolling                                          ? 32u
+                                                                               : 64u;
         auto raw = d.mapped(controls, bytes);
-        if (!p || !p->fs || p->fs->code.empty() || !raw)
+        if (!p || !p->fs || (!projected && p->fs->code.empty()) || !raw)
             return;
         in.function = std::make_shared<Command::CoverageFunction>();
         in.function->shader = p->fs;
         std::memcpy(in.function->params.data(), raw, bytes);
-        texture = scrolling ? 2u : 1u;
+        texture = projected || scrolling ? 2u : 1u;
     } else if (in.source == Source::ScaledAlpha || in.source == Source::PaintedAlpha) {
         auto params = d.mapped(c.gfxSets.read(d, 1, 0).buffer, 4);
         if (!params)
@@ -545,11 +564,12 @@ void TextureCache::rememberAlpha(Command& c, u64 mesh, u32 copies, u32 first) {
     }
     // The camera fade uses a noise lookup to soften the view-dependent
     // cutaway. That noise is not a surface property for secondary rays.
-    const u32 inputs = in.source == Source::CameraFade                                             ? 0u
-                       : product || in.source == Source::Layered || in.source == Source::Scrolling ? 2u
-                                                                                                   : 1u;
+    const u32 inputs =
+        in.source == Source::CameraFade                                                          ? 0u
+        : product || projected || in.source == Source::Layered || in.source == Source::Scrolling ? 2u
+                                                                                                 : 1u;
     for (u32 j = 0; j < inputs; ++j) {
-        auto tex = c.gfxSets.read(d, 1, texture + j);
+        auto tex = c.gfxSets.read(d, 1, texture + (projected ? 2 * j : j));
         if (tex.type != ReadImage || !(in.serial[j] = sampledImage(d, tex.image)))
             return;
         in.images[j] = tex.image;
@@ -1013,6 +1033,8 @@ bool TextureCache::init(bool tiny) {
             "stone",
             {ReadImage, ReadImage, ReadImage, ReadImage, ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER, SSBO},
             sizeof(TextureBatch::Update::Stone)) ||
+        !projectedMask.create("coverage_projected",
+                              {SSBO, SSBO, UBO, UBO, ReadImage, ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER}, 8) ||
         !panel.create("panel", {ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER, SSBO}) ||
         !cookie.create("projector", {ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER, SSBO}) ||
         !project.create("material", {SSBO, ReadImage, ReadImage, SSBO},

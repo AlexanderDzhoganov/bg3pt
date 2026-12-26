@@ -282,10 +282,12 @@ struct Command {
         Transmission,
         ScaledAlpha,
         PaintedAlpha,
+        ProjectedAlpha,
         CameraFade
     };
     static bool hasCoverageMap(AlphaSource source) {
-        return source == AlphaSource::Procedural || source == AlphaSource::Scrolling;
+        return source == AlphaSource::Procedural || source == AlphaSource::Scrolling ||
+               source == AlphaSource::ProjectedAlpha;
     }
     static bool needsAttributes(AlphaSource source) {
         return source == AlphaSource::PaintedAlpha || hasCoverageMap(source);
@@ -307,6 +309,9 @@ struct Command {
         if ((vertex == 0xc0db8e30b7675b26ull && fragment == 0x153feccddd3bd443ull) ||
             (vertex == 0x273057b5a1eb52d1ull && fragment == 0xff769b9dd91a54aaull))
             return AlphaSource::PaintedAlpha;
+        if ((vertex == 0xf861fcfe2b51ac3cull && fragment == 0x37a38cf3053dcbcfull) ||
+            (vertex == 0x488f76b04f9c272aull && fragment == 0x02abb80e68d059c4ull))
+            return AlphaSource::ProjectedAlpha;
         if ((vertex == 0x059ed414fd3b35c7ull || vertex == 0x1946f2a9dc1d3eebull) &&
             fragment == 0xe76935edb1ee5412ull)
             return AlphaSource::CameraFade;

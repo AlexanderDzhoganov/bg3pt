@@ -2084,6 +2084,79 @@ struct SceneTest {
                     coords[2] == 0x3400b000 && coords[6] == 0 && coords[7] == 0 && coords[8] == 0,
                 "painted alpha and UV recovery");
         r.textures.reset();
+        // Keep UVs and the transparent base layer the same. The same
+        // point picks opposite halves of a projected layer when its
+        // normal turns from +Z to +X. The floating origin contributes X.
+        GpuImage weather{d};
+        GpuBuffer origin{d}, ramp{d};
+        require(weather.create(2, 1, VK_FORMAT_R8G8B8A8_UNORM) &&
+                    origin.create(224, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true) &&
+                    ramp.create(8, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true),
+                "projected coverage inputs");
+        std::memset(origin.ptr, 0, 224);
+        static_cast<float*>(origin.ptr)[52] = .25f;
+        const u32 pixels[] = {0x00008000, 0x000080ff};
+        std::memcpy(ramp.ptr, pixels, sizeof(pixels));
+        f.begin();
+        clear(noise, {0, 0, 0, 0});
+        weather.transition(c.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {2, 1, 1};
+        d.vk.CmdCopyBufferToImage(c.handle, ramp.buffer, weather.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+        std::memset(data, 0, sizeof(data));
+        for (u32 j = 0; j < 6; ++j) {
+            data[j][4] = .75f;
+            data[j][j < 3 ? 8 : 6] = 1;
+        }
+        d.vk.CmdUpdateBuffer(c.handle, geo.textures.attributes.buffer, TextureCache::mapBytes, sizeof(data),
+                             data);
+        f.submit();
+        d.images[weather.image] = {879, weather.format, weather.size, VK_IMAGE_USAGE_SAMPLED_BIT};
+        d.views[weather.view] = {
+            weather.image, weather.format, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, VK_IMAGE_VIEW_TYPE_2D};
+        d.sets[global].bindings = {{2, {UBO, {}, origin.descriptor()}}};
+        d.sets[set].bindings = {{0, {UBO, {}, material.descriptor()}},
+                                {2, {ReadImage, noise.descriptor()}},
+                                {4, {ReadImage, weather.descriptor()}}};
+        std::fill_n(u, 24, 0.f);
+        u[3] = u[4] = u[6] = 1;
+        u[7] = .75f;
+        u[9] = .5f;
+        r.textures = std::make_shared<TextureBatch>();
+        r.textures->attributeCount = 3;
+        r.attributeStart = 1;
+        r.drawKey = 296;
+        r.alphaSource = Command::coverageMaterial(0xf861fcfe2b51ac3cull, 0x37a38cf3053dcbcfull);
+        geo.textures.rememberAlpha(c, r.drawKey);
+        r.alphaSource = Command::coverageMaterial(0x488f76b04f9c272aull, 0x02abb80e68d059c4ull);
+        geo.textures.matchAlpha(c);
+        require(r.alphaSource == Command::AlphaSource::ProjectedAlpha && r.alphaInput,
+                "projected coverage pairing");
+        ++d.images[weather.image].serial;
+        require(!geo.textures.makeMap(c, geo.maxTriangles, 2), "stale projected texture");
+        --d.images[weather.image].serial;
+        require(geo.textures.makeMap(c, geo.maxTriangles, 2) == TextureCache::mapTile,
+                "projected coverage scheduling");
+        r.textures->track(0, 2, false, 0);
+        r.textures->track(geo.maxTriangles, 2, true, TextureCache::mapTile);
+        r.textures->mapped = 2;
+        plane(4, 100, true);
+        f.begin();
+        barrier(d, c.handle, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        VkBufferCopy result{geo.maxTriangles * 48ull, 0, 96};
+        d.vk.CmdCopyBuffer(c.handle, geo.stream.buffer, readback.buffer, 1, &result);
+        barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+        f.submit();
+        require(coords[3] == 0x80000 && coords[7] == ~0u && coords[11] == ~0u && coords[15] == 0x80000 &&
+                    coords[19] == 0 && coords[23] == 0,
+                "projected weather coverage");
+        r.textures.reset();
+        d.images.erase(weather.image);
+        d.views.erase(weather.view);
+        std::cout << "painted coverage, projected masks and texture generations passed\n";
         d.frame += 17; // let the next fixture use all four test atlas slots
         r.drawKey = 0;
         c.graphics = {};
