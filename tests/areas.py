@@ -33,6 +33,7 @@ class Inventory(unittest.TestCase):
         self.file = Path(tmp.name)/"example.lsv"
         self.file.write_bytes(example())
 
+    @unittest.skipUnless(importlib.util.find_spec("lz4"), "install lz4 for save metadata")
     def test_destination_from_save(self):
         before = self.file.read_bytes()
         dest = areas.destination(self.file)
