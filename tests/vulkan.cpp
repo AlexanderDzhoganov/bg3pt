@@ -2110,6 +2110,39 @@ struct SceneTest {
                     coords[2] == 0x3400b000 && coords[6] == 0 && coords[7] == 0 && coords[8] == 0,
                 "painted alpha and UV recovery");
         r.textures.reset();
+        // Instanced panels use the same feedback stream, with both red
+        // and green used to blend three maps. No paired prepass needed.
+        r.textures = std::make_shared<TextureBatch>();
+        r.textures->attributeCount = 3;
+        r.alphaInput = {};
+        r.alphaSource = Command::coverageMaterial(0x78622222a9eb144bull, 0x1e02cc267cef7eb7ull);
+        r.stone = 3;
+        d.sets[set].bindings = {{1, {UBO, {}, material.descriptor()}},
+                                {5, {ReadImage, noise.descriptor()}},
+                                {6, {ReadImage, noise.descriptor()}}};
+        require(Command::needsAttributes(r.alphaSource) && !geo.textures.makeMap(c, geo.maxTriangles, 2),
+                "incomplete instanced paint");
+        d.sets[set].bindings[7] = {ReadImage, noise.descriptor()};
+        require(geo.textures.makeMap(c, geo.maxTriangles, 2) == TextureCache::mapTile &&
+                    r.textures->coordinates.size() == 1,
+                "instanced paint coordinates");
+        const auto modelTile = r.textures->coordinates.front().layout.paintedTile;
+        f.begin();
+        geo.textures.upload(c);
+        geo.uploadUV(c);
+        barrier(d, c.handle, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        d.vk.CmdCopyBuffer(c.handle, geo.scratch.buffer, readback.buffer, 1, &packed);
+        barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+        f.submit();
+        require(modelTile > 1536 && modelTile <= 1792 &&
+                    coords[0] == ((modelTile << 20) | (128u << 9) | 256u) && (coords[1] >> 20) == 0 &&
+                    (coords[2] >> 20) == 0xf00 && coords[6] == (modelTile << 20) &&
+                    (coords[7] >> 20) == 0xf00 && (coords[8] >> 20) == 0,
+                "instanced paint weights and UVs");
+        r.stone = 0;
+        r.textures.reset();
         // Keep UVs and the transparent base layer the same. The same
         // point picks opposite halves of a projected layer when its
         // normal turns from +Z to +X. The floating origin contributes X.
@@ -4626,6 +4659,57 @@ struct SceneTest {
                 ++d.buffers[paint.buffer].serial;
             }
         }
+        // The monastery depth pass has the same weights, with scales
+        // and textures bound separately from the visible surface.
+        d.frame += 17;
+        auto& shadowMaps = d.sets[set].bindings;
+        auto savedMaps = shadowMaps;
+        shadowMaps = {{0, {UBO, {}, controls.descriptor()}},
+                      {1, {ReadImage, mask.descriptor()}},
+                      {2, {ReadImage, mask.descriptor()}}};
+        r.vertexHash = paintedCasterVertex;
+        r.casterPass = r.elide = true;
+        r.rigid = std::make_shared<MeshBatch>();
+        r.rigid->cameraRead = true;
+        r.tile = geo.textures.find(c);
+        require(!r.tile && !geo.pool.collect(geo, c, 12, 1, 0, 0, 0) && r.rigid->entries.empty() &&
+                    r.rigid->missingAlpha == 1,
+                "incomplete painted caster sealed a cutout");
+        shadowMaps[3] = {ReadImage, solid.descriptor()};
+        r.tile = geo.textures.find(c);
+        require(r.tile > 1536 && r.tile <= 1792 && geo.pool.collect(geo, c, 12, 1, 0, 0, 0),
+                "three-layer painted caster");
+        auto paintedPass = r.rigid;
+        f.begin();
+        geo.textures.upload(c);
+        geo.pool.observe(geo, c);
+        r.rigid = std::make_shared<MeshBatch>();
+        r.rigid->cameraRead = true;
+        r.textures.reset();
+        r.vertexHash = 0;
+        r.casterPass = r.elide = false;
+        require(geo.pool.collect(geo, c, 12, 1, 0, 0, 0) && r.rigid->entries.front().shape.cameraCopy,
+                "same-frame shadow build displaced the painted camera draw");
+        f.submit();
+        plane(4, 100);
+        render(6);
+        require(!geo.pool.offscreen && average(0, w / 2) < .003f && fullyLit(average(w / 2, w)),
+                "same-frame painted coverage");
+        // Each camera view consumes the preceding shadow passes.
+        // Observe the next one with the camera now looking away.
+        r.rigid = paintedPass;
+        r.casterPass = r.elide = true;
+        f.begin();
+        geo.pool.observe(geo, c);
+        f.submit();
+        r.casterPass = r.elide = false;
+        r.rigid = std::make_shared<MeshBatch>();
+        r.rigid->cameraRead = true;
+        plane(4, 100);
+        render(6);
+        require(geo.pool.offscreen == 1 && average(0, w / 2) < .003f && fullyLit(average(w / 2, w)),
+                "painted caster opacity");
+        shadowMaps = savedMaps;
         // The four-layer variant repeats its second texture at a different
         // scale. Select it with blue. Only alpha selects the fifth layer.
         for (u32 kind : {4u, 5u, 6u}) {

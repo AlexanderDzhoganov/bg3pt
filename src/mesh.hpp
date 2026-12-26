@@ -6,6 +6,9 @@ namespace pt {
 struct Geometry;
 struct TextureCache;
 
+// Instanced depth draw with independent paint weights and three opacity maps.
+constexpr Hash paintedCasterVertex = 0xae482965f1543ebbull;
+
 struct Shape {
     u64 vertex{}, index{};
     u32 start{}, stride{}, first{}, indexSize{}, count{};
@@ -14,7 +17,7 @@ struct Shape {
     u32 tile{}, uvStart{}, uvStride{}, uvFormat{}, gridBytes{};
     u64 uv{}, terrain{}, paint{};
     u32 paintStart{}, paintStride{}, paintFormat{};
-    bool unlitBlack{};
+    bool unlitBlack{}, cameraCopy{};
     bool operator==(const Shape&) const = default;
     u64 key() const;
 };

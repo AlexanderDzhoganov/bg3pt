@@ -174,8 +174,9 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice device, VkPipelineCache p
             const bool procedural =
                 p.vertex() == 0x553ecc702c11316eull || p.vertex() == 0x659fd4a55ca25708ull;
             if (auto inputs = ci.pVertexInputState;
-                inputs && (procedural || p.vertex() == 0xeff2f50caedd3dedull ||
-                           p.vertex() == 0x8f0668e2f8ef19d1ull || p.vertex() == 0x13adfb47500e8b05ull)) {
+                inputs &&
+                (procedural || p.vertex() == 0xeff2f50caedd3dedull || p.vertex() == 0x8f0668e2f8ef19d1ull ||
+                 p.vertex() == 0x13adfb47500e8b05ull || p.vertex() == paintedCasterVertex)) {
                 for (u32 n = 0; n < inputs->vertexAttributeDescriptionCount; ++n) {
                     const auto& a = inputs->pVertexAttributeDescriptions[n];
                     if (a.location != (procedural ? 0u : 5u))

@@ -41,6 +41,7 @@ VertexLayout::Source source(Hash hash, u32& param) {
     case 0x488f76b04f9c272aull:
     case 0xb614eb2334cf553aull:
     case 0x26011c7954402b19ull:
+    case paintedCasterVertex:
     case 0x13adfb47500e8b05ull:
     case 0x8f0668e2f8ef19d1ull:
         return VertexLayout::Instances;
@@ -310,7 +311,7 @@ u64 Shape::key() const {
     mix((u64(start) << 32) | stride);
     mix((u64(first) << 32) | indexSize);
     mix((u64(count) << 32) | u32(base));
-    mix(cutout | (u32(unlitBlack) << 1));
+    mix(cutout | (u32(unlitBlack) << 1) | (u32(cameraCopy) << 2));
     mix((u64(tile) << 32) | uvStart);
     mix(uv);
     mix(terrain);
@@ -506,6 +507,12 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
                 s.uvFormat = alpha->uvFormat;
                 s.tile = r.tile;
             }
+        }
+        // With a missing map or an unknown fragment variant this mesh
+        // could seal a window or an entire archway in the shadow view.
+        if (r.vertexHash == paintedCasterVertex && !(r.casterPass && r.stone == 3 && s.cutout && s.tile)) {
+            ++batch.missingAlpha;
+            return false;
         }
         if (r.stone >= 3 && s.tile) {
             auto& a = r.erosion;
@@ -721,8 +728,20 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
     if (!r.casterPass) {
         std::lock_guard lock(mutex);
         auto frame = d.frame.load();
-        for (size_t i = count; i < batch.entries.size(); i += field ? 1 : copies) {
-            auto slot = acquire(g, batch.entries[i].shape, frame);
+        const u32 group = field ? 1 : copies;
+        for (size_t i = count; i < batch.entries.size(); i += group) {
+            auto& shape = batch.entries[i].shape;
+            auto slot = acquire(g, shape, frame);
+            if (slot && slot->usable > frame && shape.paint) {
+                // A shadow command buffer may already be building the
+                // same painted mesh. Feedback lacks its colour stream and
+                // the shadow build cannot be used until the next frame.
+                // Keep a separate camera slot for this first encounter.
+                // Both copies still describe the same placement.
+                for (u32 j = 0; j < group; ++j)
+                    batch.entries[i + j].shape.cameraCopy = true;
+                slot = acquire(g, shape, frame);
+            }
             if (!slot || slot->usable > frame) {
                 markFeedback();
                 batch.entries.resize(count);

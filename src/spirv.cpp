@@ -79,12 +79,12 @@ std::vector<Word> positionFeedback(Words m, bool* uv, FeedbackAttributes attribu
     Word f32 = 0, coord = 0, location = ~0u;
     Word vector[5]{}, outputType[5]{}, control = 0, normal = 0;
     const bool extra = attributes != FeedbackAttributes::UV;
-    const bool scrolling = attributes == FeedbackAttributes::Scrolling;
+    const bool uvControlNormal = attributes == FeedbackAttributes::UVControlNormal;
     const bool painted = attributes == FeedbackAttributes::Painted;
     const bool projected = attributes == FeedbackAttributes::Projected;
-    const Word coordLoc = projected || scrolling ? 0u : painted ? 1u : 3u;
-    const Word controlLoc = painted ? 0u : scrolling ? 1u : 2u;
-    const Word normalLoc = projected ? 1u : painted || scrolling ? 2u : 4u;
+    const Word coordLoc = projected || uvControlNormal ? 0u : painted ? 1u : 3u;
+    const Word controlLoc = painted ? 0u : uvControlNormal ? 1u : 2u;
+    const Word normalLoc = projected ? 1u : painted || uvControlNormal ? 2u : 4u;
     std::unordered_map<Word, Word> locations;
     Word entry = 0, position = 0;
     size_t modeAt = 0, decorationAt = 0;

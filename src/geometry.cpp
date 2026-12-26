@@ -138,11 +138,13 @@ const VkGraphicsPipelineCreateInfo* PipelinePatch::apply(u32 count,
             continue;
         bool hasUV = false;
         auto material = Command::coverageMaterial(vs->hash, fragment);
-        auto attributes = material == Command::AlphaSource::ProjectedAlpha ? FeedbackAttributes::Projected
-                          : material == Command::AlphaSource::PaintedAlpha ? FeedbackAttributes::Painted
-                          : material == Command::AlphaSource::Procedural   ? FeedbackAttributes::Procedural
-                          : material == Command::AlphaSource::Scrolling    ? FeedbackAttributes::Scrolling
-                                                                           : FeedbackAttributes::UV;
+        auto attributes =
+            material == Command::AlphaSource::ProjectedAlpha ? FeedbackAttributes::Projected
+            : material == Command::AlphaSource::PaintedAlpha ? FeedbackAttributes::Painted
+            : material == Command::AlphaSource::Procedural   ? FeedbackAttributes::Procedural
+            : material == Command::AlphaSource::Scrolling || material == Command::AlphaSource::PaintedModel
+                ? FeedbackAttributes::UVControlNormal
+                : FeedbackAttributes::UV;
         auto code = positionFeedback(vs->code, &hasUV, attributes);
         if (code.empty())
             continue;
@@ -635,7 +637,7 @@ void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int o
     }
     // Transform feedback only carries clip position and UV. Do not claim
     // valid coverage for a painted mesh without vertex weights.
-    if (r.stone >= 3)
+    if (r.stone >= 3 && !mapped)
         r.tile = 0;
     bool cutout = r.masked && tris <= maxCutouts - r.cutoutTriangles;
     if (r.masked && !cutout)

@@ -1,5 +1,6 @@
 #include "textures.hpp"
 #include "material.hpp"
+#include "mesh.hpp"
 #include <cmath>
 #include <tuple>
 
@@ -250,22 +251,23 @@ u64 sampledImage(Device& d, VkDescriptorImageInfo info) {
 u32 TextureCache::makeMap(Command& c, u32 first, u32 count) {
     auto& r = c.raster;
     auto in = r.alphaInput;
-    if (r.alphaSource == Command::AlphaSource::PaintedAlpha) {
-        if (!enabled || !r.textures || !in || in->ambiguous || in->source != r.alphaSource || !count ||
-            r.attributeStart + count > r.textures->attributeCount)
+    const bool model = r.alphaSource == Command::AlphaSource::PaintedModel;
+    if (model || r.alphaSource == Command::AlphaSource::PaintedAlpha) {
+        if (!enabled || !r.textures || (!model && (!in || in->ambiguous || in->source != r.alphaSource)) ||
+            !count || r.attributeStart + count > r.textures->attributeCount)
             return 0;
         const u32 tile = find(c);
         if (!tile)
             return 0;
-        // Prepack the coordinates during UV recovery. A per-triangle
-        // selector is sufficient for nonnegative vertex weights.
+        // Prepack the coordinates and coverage controls during UV
+        // recovery, including per-instance paint from the colour draw.
         TextureBatch::Coordinates job{};
         job.indices = job.uv = attributes.descriptor();
         job.layout.total = count;
         job.layout.outputStart = first * 3;
         job.layout.uvStart = r.attributeStart * mapBytes;
         job.layout.paintedTile = tile;
-        job.layout.scale = in->ramp[0];
+        job.layout.scale = model ? 1.f : in->ramp[0];
         r.textures->coordinates.push_back(job);
         return mapTile;
     }
@@ -758,7 +760,8 @@ void TextureCache::matchAlpha(Command& c, u32 copies, u32 first) {
     r.alphaInput = nullptr;
     if (r.transmission)
         return transmission(c, r.drawKey);
-    if (!enabled || r.alphaSource == Command::AlphaSource::None)
+    if (!enabled || r.alphaSource == Command::AlphaSource::None ||
+        r.alphaSource == Command::AlphaSource::PaintedModel)
         return;
     auto frame = d.frame.load();
     if (r.capture && r.alphaSource == Command::AlphaSource::Albedo) {
@@ -1515,9 +1518,15 @@ u32 TextureCache::find(Command& c) {
             };
             if (!r.masked || r.stone - 3 >= std::size(layouts))
                 return 0;
-            const auto& layers = layouts[r.stone - 3];
+            // The depth variant exposes just the three maps at set 1,
+            // bindings 1..3 and their UV scales at binding 0. Sharing
+            // the normal atlas key also shares the page with a camera
+            // draw when all three images and UV scales agree.
+            static constexpr Layers shadow{3, {1, 2, 3}, {0, 1, 2}};
+            const bool caster = r.vertexHash == paintedCasterVertex && r.casterPass && r.stone == 3;
+            const auto& layers = caster ? shadow : layouts[r.stone - 3];
             const auto bytes = (layers.scale[layers.count - 1] + 1) * sizeof(float);
-            auto params = d.mapped(c.gfxSets.read(d, 1, 1).buffer, bytes);
+            auto params = d.mapped(c.gfxSets.read(d, 1, caster ? 0 : 1).buffer, bytes);
             if (!params)
                 return 0;
             auto& p = item.stone;

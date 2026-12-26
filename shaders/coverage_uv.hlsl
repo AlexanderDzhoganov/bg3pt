@@ -22,17 +22,26 @@ void main(uint3 id:SV_DispatchThreadID) {
     if(i>=cfg.total)return;
     if(cfg.paintedTile!=0){
         // The input is the colour draw's feedback, in triangle order.
-        // Green vertex weights are nonnegative, so any positive corner
-        // enables the mask throughout the triangle interior. Apply UV
-        // scale before wrapping so fractional repeats cross seams.
         uint at=cfg.uvStart+i*108;
-        float3 green=asfloat(uint3(texStream.Load(at+12),texStream.Load(at+48),texStream.Load(at+84)));
         uint3 encoded=0;
-        if(any(green>0)){
-            float2 a=asfloat(texStream.Load2(at))*cfg.scale;
-            float2 b=asfloat(texStream.Load2(at+36))*cfg.scale;
-            float2 c=asfloat(texStream.Load2(at+72))*cfg.scale;
-            encoded=encodeUV(cfg.paintedTile,a,b,c);
+        if(cfg.paintedTile>1536 && cfg.paintedTile<=1792){
+            // Three-layer model. Each vertex carries a UV followed by
+            // RGBA weights and a normal in the 36-byte feedback stream.
+            float2 a=asfloat(texStream.Load2(at));
+            float2 b=asfloat(texStream.Load2(at+36));
+            float2 c=asfloat(texStream.Load2(at+72));
+            encoded=encodePaint(cfg.paintedTile,0,a,b,c,asfloat(texStream.Load4(at+8)),
+                                asfloat(texStream.Load4(at+44)),asfloat(texStream.Load4(at+80)));
+        }else{
+            // Green is nonnegative. Any positive corner enables the
+            // mask throughout the triangle. Scale before wrapping UVs.
+            float3 green=asfloat(uint3(texStream.Load(at+12),texStream.Load(at+48),texStream.Load(at+84)));
+            if(any(green>0)){
+                float2 a=asfloat(texStream.Load2(at))*cfg.scale;
+                float2 b=asfloat(texStream.Load2(at+36))*cfg.scale;
+                float2 c=asfloat(texStream.Load2(at+72))*cfg.scale;
+                encoded=encodeUV(cfg.paintedTile,a,b,c);
+            }
         }
         uint outAt=cfg.outputStart+i*3;
         coords[outAt]=asfloat(encoded.xy);

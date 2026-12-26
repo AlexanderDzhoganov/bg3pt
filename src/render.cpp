@@ -355,13 +355,14 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
         c.raster.panel = c.raster.casterPass && p && p->vertex() == 0x26011c7954402b19ull &&
                          p->fragment() == 0xd2a89c0b3eadad6eull;
         auto pair = [&](Hash vs, Hash fs) { return p && p->vertex() == vs && p->fragment() == fs; };
-        c.raster.stone = pair(0x8f0668e2f8ef19d1ull, 0x7073be65810658aeull)   ? 3
-                         : pair(0x13adfb47500e8b05ull, 0x5d89234c5cc2890full) ? 4
-                         : pair(0x8f0668e2f8ef19d1ull, 0xd1bb5aeaf5529ee1ull) ? 5
-                         : pair(0x13adfb47500e8b05ull, 0x6880f5b156f7bb61ull) ? 6
-                         : pair(0x488f76b04f9c272aull, 0x2e8f39e446dc6f34ull) ? 1
-                         : pair(0xb614eb2334cf553aull, 0x03e4a5a417d5d429ull) ? 2
-                                                                              : 0;
+        c.raster.stone = c.raster.casterPass && pair(paintedCasterVertex, 0x251e6e6ceee7ab64ull) ? 3
+                         : pair(0x8f0668e2f8ef19d1ull, 0x7073be65810658aeull)                    ? 3
+                         : pair(0x13adfb47500e8b05ull, 0x5d89234c5cc2890full)                    ? 4
+                         : pair(0x8f0668e2f8ef19d1ull, 0xd1bb5aeaf5529ee1ull)                    ? 5
+                         : pair(0x13adfb47500e8b05ull, 0x6880f5b156f7bb61ull)                    ? 6
+                         : pair(0x488f76b04f9c272aull, 0x2e8f39e446dc6f34ull)                    ? 1
+                         : pair(0xb614eb2334cf553aull, 0x03e4a5a417d5d429ull)                    ? 2
+                                                                                                 : 0;
         c.raster.albedoShader = pair(0x4cc5556fb7b129eaull, 0x89af35e5269a0b91ull) ? p->fs : nullptr;
         c.raster.dyed = pair(0x9382fd324ef459c8ull, 0x5a560242e2b39426ull);
         c.raster.strands = pair(0x71c4d545fbe9ec0aull, 0x135d3f20f9a1f030ull) ||
@@ -409,6 +410,8 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
             c.raster.alphaSource = Source::Cutout20;
         else if (p)
             c.raster.alphaSource = Command::coverageMaterial(p->vertex(), p->fragment());
+        if (c.raster.alphaSource == Source::PaintedModel)
+            c.raster.stone = 3;
         c.raster.alphaTest = c.raster.stone >= 3 || c.raster.panel || c.raster.foliage ||
                              c.raster.alphaSource != Source::None || (p && p->fs && p->fs->cutout);
         c.raster.dissolve = pair(0x731bd3beb2db55a8ull, 0xdf48afcce01db487ull) ||
