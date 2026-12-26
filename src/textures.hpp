@@ -204,7 +204,8 @@ struct TextureCache {
     // checked against its current generation before it can enter a job.
     static constexpr u64 coverageLifetime = 240;
     Map<u64, FoliageInput> leaves;
-    Map<u64, Command::AlphaInput> depthMaterials;
+    Map<u64, Command::AlphaInput> depthMaterials, transmissionMasks;
+    void transmission(Command&, u64 mesh);
     Map<u64, Command::SheetInput> sheetInputs;
     std::unordered_set<Hash> reportedMasks;
     bool traceMasks = envInt("BG3PT_TRACE_MASKS") != 0;

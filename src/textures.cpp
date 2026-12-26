@@ -585,11 +585,58 @@ void TextureCache::rememberAlpha(Command& c, u64 mesh, u32 copies, u32 first) {
             in.opacity, id(in.uvSerial), in.uvOffset, in.uvStride, id(keys.group), copies, id(in.serial[0]));
 }
 
+void TextureCache::transmission(Command& c, u64 mesh) {
+    auto& r = c.raster;
+    r.alphaInput = nullptr;
+    if (!enabled || !mesh)
+        return;
+    std::shared_lock tracker(d.mutex);
+    const auto key = alphaKeys(d, c, mesh, 0, 0).mesh;
+    if (!key)
+        return;
+    const auto frame = d.frame.load();
+    if (r.casterPass) {
+        auto tex = c.gfxSets.read(d, 1, 1);
+        Command::AlphaInput in{};
+        if (tex.type != ReadImage || !(in.serial[0] = sampledImage(d, tex.image)))
+            return;
+        in.images[0] = tex.image;
+        in.source = Command::AlphaSource::Transmission;
+        in.frame = frame;
+        std::lock_guard lock(mutex);
+        if (transmissionMasks.size() >= 2048) {
+            std::erase_if(transmissionMasks,
+                          [&](auto& a) { return a.second.frame + coverageLifetime < frame; });
+            if (transmissionMasks.size() >= 2048)
+                transmissionMasks.clear();
+        }
+        auto [it, fresh] = transmissionMasks.try_emplace(key, in);
+        if (!fresh && it->second.frame < frame)
+            it->second = in;
+        else if (!fresh && it->second.frame == frame && !sameCoverage(it->second, in))
+            it->second.ambiguous = true;
+        r.alphaCopy = in;
+    } else {
+        // The opaque colour shader covers both window glass and solid props.
+        // Match the exact mesh and both buffer generations before using its
+        // shadow-only transmission map in the camera acceleration structure.
+        std::lock_guard lock(mutex);
+        auto in = lookup(transmissionMasks, key);
+        if (!in || in->ambiguous || frame - in->frame > coverageLifetime ||
+            sampledImage(d, in->images[0]) != in->serial[0])
+            return;
+        r.alphaCopy = *in;
+    }
+    r.alphaInput = &r.alphaCopy;
+    r.masked = true;
+}
 void TextureCache::matchAlpha(Command& c, u32 copies, u32 first) {
     auto& r = c.raster;
     r.transparent = false;
     r.cameraFade = false;
     r.alphaInput = nullptr;
+    if (r.transmission)
+        return transmission(c, r.drawKey);
     if (!enabled || r.alphaSource == Command::AlphaSource::None)
         return;
     auto frame = d.frame.load();
@@ -1194,12 +1241,13 @@ u32 TextureCache::find(Command& c) {
             item.leaves.mask[3] = in->opacity;
             std::memcpy(item.leaves.mask, in->ramp, sizeof(in->ramp));
             using Source = Command::AlphaSource;
-            item.leaves.kind = product                             ? 2u
-                               : in->source == Source::RedAlpha    ? 3u
-                               : in->source == Source::SmoothAlpha ? 4u
-                               : in->source == Source::BlueRamp    ? 5u
-                               : in->source == Source::Cutout20    ? 7u
-                                                                   : 1u;
+            item.leaves.kind = product                              ? 2u
+                               : in->source == Source::RedAlpha     ? 3u
+                               : in->source == Source::SmoothAlpha  ? 4u
+                               : in->source == Source::BlueRamp     ? 5u
+                               : in->source == Source::Cutout20     ? 7u
+                               : in->source == Source::Transmission ? 9u
+                                                                    : 1u;
             if (in->source == Source::Layered) {
                 auto& f = item.leaves;
                 f.kind = 6;

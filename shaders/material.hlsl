@@ -1,3 +1,4 @@
+#include "texcoord.hlsli"
 // Sample the currently resident base-colour layer of a BG3 virtual
 // texture. The page table points to the nearest resident mip. Address it
 // directly and do not request new pages from the game's streamer.
@@ -31,6 +32,7 @@ void main(uint2 pixel:SV_DispatchThreadID) {
             float4 t=physical.Load(int4(px,0));
             uint4 rgba=uint4(round(saturate(t)*255));
             value=min(0xfffffffeu,rgba.x|(rgba.y<<8)|(rgba.z<<16)|(rgba.w<<24));
+            if(value==TRANSMITTING_TEXEL)value^=1;
         }
     }
     cache[address]=value;

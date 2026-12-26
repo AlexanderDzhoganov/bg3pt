@@ -2238,7 +2238,66 @@ struct SceneTest {
                     (pixel[3] >> 24) == 0 && (pixel[4] >> 24) == 0 && (pixel[5] >> 24) == 254 &&
                     (pixel[6] >> 24) == 0 && (pixel[7] >> 24) == 0,
                 "alpha ramps");
-        std::cout << "single alpha, channel selection and opacity ramps passed\n";
+        d.frame += 17;
+        f.begin();
+        r.textures = std::make_shared<TextureBatch>();
+        // A glass surface writes primary depth, but its dedicated shadow
+        // material can still pass a ray. Use opposite red values with the
+        // same UVs and make sure only the matching geometry gets the mask.
+        const auto oldVertex = c.vertices[0], oldIndex = c.indices;
+        c.vertices[0] = c.indices = material.buffer;
+        const auto oldKey = r.drawKey;
+        const auto wasMasked = r.masked;
+        auto windowMask = [&](u64 key, GpuImage& image) {
+            r.drawKey = key;
+            r.casterPass = r.elide = true;
+            d.sets[set].bindings = {{1, {ReadImage, image.descriptor()}}};
+            geo.textures.transmission(c, key);
+            auto tile = geo.textures.find(c);
+            require(tile && r.masked, "dedicated glass material");
+            r.casterPass = r.elide = false;
+            r.transmission = true;
+            r.masked = false;
+            geo.textures.matchAlpha(c);
+            require(r.masked && r.alphaInput && geo.textures.find(c) == tile, "glass not paired to view");
+            return tile;
+        };
+        auto clearGlass = windowMask(482, noise);
+        auto frame = windowMask(483, mask);
+        require(clearGlass != frame, "glass coverage alias");
+        r.masked = false;
+        ++d.images[mask.image].serial;
+        geo.textures.matchAlpha(c);
+        require(!r.masked && !r.alphaInput, "stale shadow material");
+        --d.images[mask.image].serial;
+        ++d.buffers[material.buffer].serial;
+        geo.textures.matchAlpha(c);
+        require(!r.masked && !r.alphaInput, "stale shadow geometry");
+        --d.buffers[material.buffer].serial;
+        r.drawKey = 484;
+        geo.textures.matchAlpha(c);
+        require(!r.masked && !r.alphaInput, "transmission on unrelated solid");
+        r.drawKey = oldKey;
+        r.masked = wasMasked;
+        r.transmission = false;
+        c.vertices[0] = oldVertex;
+        c.indices = oldIndex;
+        geo.textures.upload(c);
+        barrier(d, c.handle, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        i = 0;
+        for (auto slot : {clearGlass, frame})
+            for (u32 x : {64u, 192u}) {
+                VkBufferCopy range{TextureCache::offset(slot) + x * 4, i++ * 4, 4};
+                vkCmdCopyBuffer(c.handle, geo.textures.atlas.buffer, readback.buffer, 1, &range);
+            }
+        barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+        f.submit();
+        require(pixel[0] == 0x01ffffff && pixel[1] == 0x01ffffff && (pixel[2] >> 24) == 254 &&
+                    (pixel[3] >> 24) == 254,
+                "inverse red transmission");
+        std::cout << "single alpha, channel selection, glass transmission and opacity ramps passed\n";
         // Two copies of one mesh have distinct depth materials. Record
         // their transforms in a different order than the colour draws.
         r.vertexLayout.kind = VertexLayout::Instances;

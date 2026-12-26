@@ -86,6 +86,7 @@ bool covered(float3 position,uint2 size,uint index,float2 bary){
     // Any-hit queries only need alpha and the unknown-coverage sentinel.
     // Delay colour unpacking and three-layer paint until the closest hit.
     uint t=texelAt(index,bary,true);
+    if(t==TRANSMITTING_TEXEL)return false;
     bool known=t!=0xffffffffu;
     if(known && (t>>24)>=128)return true;
 

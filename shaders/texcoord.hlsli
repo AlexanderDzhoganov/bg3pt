@@ -3,6 +3,8 @@
 // A tile of zero has no usable coordinates. Low bits are available
 // for textureless materials. One marks an uncached heightfield.
 static const uint BLACK_BLOCKER=2u;
+// Reserved atlas value for a surface that writes depth and passes light.
+static const uint TRANSMITTING_TEXEL=0x01ffffffu;
 static const uint MAP_TILE=2047u;
 bool coverageHeader(uint header){return (header>>18)==2u;}
 // The terrain tag is an arithmetic base, not a bit mask. Bit 24

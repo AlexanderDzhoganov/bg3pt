@@ -270,6 +270,7 @@ struct Command {
         Cutout20,
         Procedural,
         Scrolling,
+        Transmission,
         CameraFade
     };
     static bool hasCoverageMap(AlphaSource source) {
@@ -325,7 +326,7 @@ struct Command {
         PendingPass pending;
         bool prepass{}, alphaTest{}, masked{}, casterPass{}, aoPass{}, particles{}, dissolve{}, panel{},
             foliage{};
-        bool strands{}, leafAtZero{}, dyed{}, transparent{}, cameraFade{}, extraUV{};
+        bool strands{}, leafAtZero{}, transmission{}, dyed{}, transparent{}, cameraFade{}, extraUV{};
         u32 stone{}, attributeStart{};
         AlphaSource alphaSource{};
         const AlphaInput* alphaInput{};

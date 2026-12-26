@@ -358,10 +358,14 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
                            pair(0x3e54034ae387c1beull, 0x3401af28f1664322ull);
         c.raster.leafAtZero = pair(0x82cda852352a6416ull, 0x1595e7f7c27b5b49ull);
         c.raster.foliage = c.raster.strands || c.raster.leafAtZero ||
+                           pair(0xa7c42894b6a4199cull, 0xb7d61f5d678c1185ull) ||
+                           pair(0xbb04c6631ab7f6f7ull, 0x5ff943b4e5b71b63ull) ||
                            pair(0x589db5caeaa26a04ull, 0xfaf611cdf6923fbeull) ||
                            pair(0x9555192c298c09a3ull, 0xd9e0a456e15e15faull) ||
                            pair(0x6b4269b7cdfb7a97ull, 0xd6ce699409f08b93ull);
         using Source = Command::AlphaSource;
+        c.raster.transmission = c.raster.casterPass ? pair(0x2285e12bbe434fd2ull, 0xf88d5f1137e6be5dull)
+                                                    : pair(0x72cdf3494e529e56ull, 0xe20dfd3f07919df1ull);
         c.raster.alphaSource = Source::None;
         if (pair(0x99ec1fc85d14e593ull, 0x1308712ce8f72b67ull) ||
             pair(0xd243be1870c9851dull, 0x70970bd37fe57de3ull) ||
@@ -426,8 +430,18 @@ bool Renderer::beginDraw(Command& c, u32 vertices, u32 instances, u32 first, int
         else
             pass.start(d.vk, c.handle);
     }
+    auto meshKey = [&] {
+        u64 key = (id(c.vertices[0]) + c.vertexOffsets[0]) * 0x9e3779b97f4a7c15ull;
+        if (indexed)
+            key ^= (id(c.indices) + c.indexOffset) * 0x94d049bb133111ebull;
+        key ^= (u64(first) << 32) ^ u32(offset) ^ (u64(vertices) * 1099511628211ull);
+        return key;
+    };
     if (c.raster.casterPass && indexed && firstInstance != ~0u) {
+        c.raster.alphaInput = nullptr;
         c.raster.masked = c.raster.alphaTest;
+        if (c.raster.transmission && c.raster.elide)
+            geo.textures.transmission(c, meshKey());
         c.raster.tile = geo.textures.find(c);
         if (!geo.pool.collect(geo, c, vertices, instances, first, offset, firstInstance) && c.trace) {
             std::shared_lock lock(d.mutex);
@@ -474,11 +488,7 @@ bool Renderer::beginDraw(Command& c, u32 vertices, u32 instances, u32 first, int
     if (r.casterPass || ((isStockLighting(r.program) || r.litForward) && !r.forwardBound))
         ++c.stats.stock;
     if (r.capture || (r.prepass && (r.alphaTest || r.particles))) {
-        u64 key = (id(c.vertices[0]) + c.vertexOffsets[0]) * 0x9e3779b97f4a7c15ull;
-        if (indexed)
-            key ^= (id(c.indices) + c.indexOffset) * 0x94d049bb133111ebull;
-        key ^= (u64(first) << 32) ^ u32(offset) ^ (u64(vertices) * 1099511628211ull);
-        key = Command::Cutouts::materialKey(key, r.particles, r.dissolve);
+        const u64 key = Command::Cutouts::materialKey(meshKey(), r.particles, r.dissolve);
         r.drawKey = key;
         if (r.prepass) {
             r.masks->meshes.insert(key);

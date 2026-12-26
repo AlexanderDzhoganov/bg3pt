@@ -1,3 +1,4 @@
+#include "texcoord.hlsli"
 // Bake a view-independent silhouette from ordinary sampled images.
 // The primary surface still uses the engine's full depth and material data.
 [[vk::binding(0)]] Texture2D<float4> distortion;
@@ -45,6 +46,16 @@ void main(uint2 t:SV_DispatchThreadID) {
         // The two camera cutaway segments in the depth shader apply to
         // primary visibility. Keep the physical alpha cutoff for rays.
         if(cfg.kind==7)threshold=0.2;
+        // A window can be opaque to the camera and transmit light. Its
+        // shadow material discards samples strictly above half red.
+        if(cfg.kind==9){
+            if(a.r>0.5){
+                atlas[t.y*cfg.width+t.x]=TRANSMITTING_TEXEL;
+                return;
+            }
+            alpha=1;
+            a.rgb=float3(0.33,0.30,0.27);
+        }
         if(cfg.kind==8){
             float3 dye=distortion.SampleLevel(linearRepeat,uv,0).rgb;
             float3 tint=dye.r*cfg.tints[0].rgb+dye.g*cfg.tints[1].rgb+dye.b*cfg.tints[2].rgb;
