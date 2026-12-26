@@ -100,6 +100,64 @@ def percentiles(values):
     return {f"p{p}": value(p*.01) for p in (50, 90, 99)}
 
 
+def sections(folder):
+    """Integrate captured material and incident light along the view-depth axis."""
+    field = folder / "volume.bin"
+    material = folder / "medium.bin"
+    with field.open("rb") as light, material.open("rb") as mist:
+        header, props = light.read(32), mist.read(32)
+        if len(header) != 32 or len(props) != 32 or header[:20] != props[:20]:
+            raise ValueError(f"Unmatched volume and medium in {folder}")
+        w, h, depth, rows, frame, exposure, g, start = struct.unpack("<5I3f", header)
+        if (min(w, h, depth, rows) < 1 or rows != 16 or w*depth > 512*128
+                or struct.unpack_from("<3I", props, 20) != (1, 0, 0)
+                or not all(map(math.isfinite, (exposure, g, start))) or exposure <= 0):
+            raise ValueError(f"Unknown cross-section format in {folder}")
+        count = w*rows*depth
+        if field.stat().st_size != 32+count*16 or material.stat().st_size != 32+count*8:
+            raise ValueError(f"Incomplete cross sections in {folder}")
+        transmitted, scattered, received = [], [], []
+        empty = clipped = dark = 0
+        for row in range(rows):
+            # The lighting kernel writes depth first. Image copies store X first.
+            sources = light.read(w*depth*16)
+            coefficients = mist.read(w*depth*8)
+            for x in range(w):
+                near, trans, weight, energy = start, 1., 0., 0.
+                for z in range(depth):
+                    r, green, b, far = struct.unpack_from("<4f", sources, (x*depth+z)*16)
+                    # The material outside the visible column is undefined.
+                    if far == 0:
+                        break
+                    sr, sg, sb, sigma = struct.unpack_from("<4e", coefficients, (z*w+x)*8)
+                    if (not all(math.isfinite(v) and v >= 0 for v in (r, green, b, sr, sg, sb, sigma))
+                            or not math.isfinite(far) or far < near):
+                        raise ValueError(f"Invalid volume interval at {x}, row {row}, depth {z}")
+                    # Integrate Beer–Lambert attenuation analytically. The stored
+                    # coefficients use 8192 units per inverse scene length.
+                    dt = far-near
+                    sigma /= 8192
+                    segment = -math.expm1(-sigma*dt)/sigma if sigma else dt
+                    amount = trans*segment/8192
+                    weight += amount*(.2126*sr+.7152*sg+.0722*sb)
+                    energy += amount*(.2126*sr*r+.7152*sg*green+.0722*sb*b)
+                    trans *= math.exp(-sigma*dt)
+                    near = far
+                if near == start:
+                    clipped += 1
+                elif weight <= 0:
+                    empty += 1
+                else:
+                    transmitted.append(trans)
+                    scattered.append(energy)
+                    received.append(energy/weight)
+                    dark += energy == 0
+    return dict(frame=frame, measured=len(received), clipped=clipped, empty=empty,
+                dark=dark, transmission=percentiles(transmitted) if received else {},
+                incident=percentiles(received) if received else {},
+                scattered=percentiles(scattered) if received else {})
+
+
 def summarize(frames, floor=0):
     """Exclude changing depth and unlit columns. Inputs must use the same camera."""
     if len(frames) < 3 or not (math.isfinite(floor) and floor >= 0):
@@ -133,7 +191,16 @@ if __name__ == "__main__":
     cli.add_argument("--floor", type=float, default=0, help="Minimum mean scene-linear luminance")
     cli.add_argument("--motion", action="store_true", help="Compare overlapping ray segments in fog.bin")
     cli.add_argument("--min-motion", type=float, default=0, help="Minimum displacement in fog cells")
+    cli.add_argument("--sections", action="store_true", help="Compare light and fog density in matching volume.bin and medium.bin files")
     args = cli.parse_args()
+    if args.sections:
+        if args.motion or args.floor or args.min_motion or not all(f.is_dir() for f in args.captures):
+            cli.error("--sections takes one or more capture directories without motion or floor options")
+        try:
+            print(json.dumps({str(f): sections(f) for f in args.captures}, indent=2))
+        except (OSError, ValueError, struct.error) as error:
+            cli.error(str(error))
+        raise SystemExit
     if args.motion:
         if len(args.captures) != 1 or not args.captures[0].is_file():
             cli.error("--motion needs one fog.bin")

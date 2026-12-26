@@ -38,6 +38,8 @@ LightingProbe::~LightingProbe() {
     for (auto event : seriesDone)
         if (event)
             d.vk.DestroyEvent(d.handle, event, nullptr);
+    if (mediumDone)
+        d.vk.DestroyEvent(d.handle, mediumDone, nullptr);
     if (volumeDone)
         d.vk.DestroyEvent(d.handle, volumeDone, nullptr);
     if (done)
@@ -240,6 +242,53 @@ bool LightingProbe::finishSeries(u64 now) {
 // Compare incident volumetric lighting only for explicit captures. Depth
 // maps are read exclusively in stock mode. Keep both sets of diagnostics
 // on the command buffer of the surface capture to order their GPU writes.
+// Match the horizontal sections in volume.bin with the material before
+// lighting. In particular a dark column might contain very little fog.
+// Copy only the requested rows and only for an explicit diagnostic frame.
+void LightingProbe::captureMedium(Command& c) {
+    if (!readSections || !frame || frame != c.trace || captureBuffer != c.handle || mediumHeader[0])
+        return;
+    constexpr u32 rows = 16, capacity = 512 * rows * 128 * 8;
+    VkImage image{};
+    VkExtent3D size{};
+    {
+        std::shared_lock tracker(d.mutex);
+        auto output = c.csSets.read(d, 1, 0);
+        auto v = lookup(d.views, output.image.imageView);
+        if (output.type != WriteImage || output.image.imageLayout != VK_IMAGE_LAYOUT_GENERAL || !v ||
+            v->format != VK_FORMAT_R16G16B16A16_SFLOAT || v->type != VK_IMAGE_VIEW_TYPE_3D ||
+            v->range.baseMipLevel || v->range.baseArrayLayer)
+            return;
+        auto i = lookup(d.images, v->image);
+        if (!i || !(i->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) || i->format != v->format)
+            return;
+        size = i->size;
+        image = v->image;
+    }
+    VkEventCreateInfo info{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+    const auto stride = u64(size.width) * size.depth * 8;
+    if (!size.height || !stride || stride * rows > capacity ||
+        (!medium.buffer && !medium.create(capacity, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) || !medium.ptr ||
+        (!mediumDone && d.vk.CreateEvent(d.handle, &info, nullptr, &mediumDone) != VK_SUCCESS) ||
+        d.vk.ResetEvent(d.handle, mediumDone) != VK_SUCCESS)
+        return;
+    VkBufferImageCopy strips[rows]{};
+    for (u32 j = 0; j < rows; ++j) {
+        strips[j].bufferOffset = j * stride;
+        strips[j].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        strips[j].imageOffset.y = int((2 * j + 1) * size.height / (2 * rows));
+        strips[j].imageExtent = {size.width, 1, size.depth};
+    }
+    auto cb = c.handle;
+    barrier(d, cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    d.vk.CmdCopyImageToBuffer(cb, image, VK_IMAGE_LAYOUT_GENERAL, medium.buffer, rows, strips);
+    barrier(d, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+            VK_ACCESS_HOST_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    d.vk.CmdSetEvent(cb, mediumDone, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    mediumHeader = {size.width, size.height, size.depth, rows, u32(d.frame.load()), 1, 0, 0};
+}
 void LightingProbe::captureVolume(Command& c, bool baseline, bool sequence) {
     const auto now = d.frame.load();
     if (sequence) {
@@ -369,12 +418,19 @@ void LightingProbe::flush(u64 capture) {
         return;
     if (pendingVolume && d.vk.GetEventStatus(d.handle, volumeDone) != VK_EVENT_SET)
         return;
+    if (mediumHeader[0] && d.vk.GetEventStatus(d.handle, mediumDone) != VK_EVENT_SET)
+        return;
     pendingVolume = false;
     captureBuffer = {};
     if (frame == capture) {
         if (sectionBytes) {
             std::ofstream sectionFile(dataDir() / "volume.bin", std::ios::binary);
             sectionFile.write(static_cast<const char*>(sections.ptr), sectionBytes);
+            if (mediumHeader[0] && !std::memcmp(mediumHeader.data(), sections.ptr, sizeof(u32) * 5)) {
+                std::ofstream material(dataDir() / "medium.bin", std::ios::binary);
+                material.write(reinterpret_cast<const char*>(mediumHeader.data()), sizeof(mediumHeader));
+                material.write(static_cast<const char*>(medium.ptr), (sectionBytes - 32) / 2);
+            }
         }
         if (detailBytes) {
             std::ofstream detailFile(dataDir() / "surface.bin", std::ios::binary);
@@ -410,6 +466,7 @@ void LightingProbe::flush(u64 capture) {
         }
         log("sampled lighting frame=%llu written=%d", id(frame), out.good());
     }
+    mediumHeader = {};
     frame = 0;
     instanceShapes.clear();
 }

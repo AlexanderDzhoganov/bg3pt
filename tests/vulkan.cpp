@@ -3675,6 +3675,17 @@ struct SceneTest {
             column.captureBuffer = c.handle;
             column.frame = c.trace = 1;
             column.finish(c.handle);
+            GpuImage mist{d};
+            require(mist.create(x, y, VK_FORMAT_R16G16B16A16_SFLOAT, z), "medium probe fixture");
+            auto original = desc[0];
+            column.captureMedium(c);
+            require(!column.mediumHeader[0], "captured a light field as density");
+            clear(mist, {1, 2, 4, 8});
+            d.images[mist.image] = {serial++, mist.format, mist.size, VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+            d.views[mist.view] = {mist.image, mist.format, {}, VK_IMAGE_VIEW_TYPE_3D};
+            desc[0] = {WriteImage, mist.descriptor()};
+            column.captureMedium(c);
+            desc[0] = original;
             column.captureVolume(c, false);
             c.trace = 0;
             f.submit();
@@ -3687,6 +3698,15 @@ struct SceneTest {
                         "volume column radiance");
             }
             require(column.sectionBytes == 16 * (2 + 16 * x * z), "wrong volume cross section size");
+            require(column.mediumHeader[0] == x && column.mediumHeader[1] == y &&
+                        column.mediumHeader[2] == z &&
+                        d.vk.GetEventStatus(d.handle, column.mediumDone) == VK_EVENT_SET,
+                    "missing medium sections");
+            auto properties = static_cast<uint16_t*>(column.medium.ptr);
+            for (u32 j = 0; j < 16 * x * z * 4; ++j)
+                require(properties[j] == (15 + j % 4) * 1024, "incorrect medium cross section");
+            d.images.erase(mist.image);
+            d.views.erase(mist.view);
             auto slices = static_cast<Vec*>(column.sections.ptr);
             for (u32 j = 0; j < 16 * x * z; ++j) {
                 auto p = slices[2 + j];

@@ -900,6 +900,11 @@ void VKAPI_CALL onCmdDispatch(VkCommandBuffer commandBuffer, uint32_t groupCount
                 probe.captureVolume(c, !replaced, true);
         }
     }
+    if (c.trace && c.program == Program::FogSetup && groupCountZ > 1 && d.renderer && envInt("BG3PT_PROBE")) {
+        std::lock_guard guard(d.trace.mutex);
+        if (d.trace.probe)
+            d.trace.probe->captureMedium(c);
+    }
     if (c.trace && c.program == Program::FogLight && d.renderer && envInt("BG3PT_PROBE")) {
         std::lock_guard guard(d.trace.mutex);
         if (d.trace.probe)

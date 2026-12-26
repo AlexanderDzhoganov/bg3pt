@@ -1,6 +1,8 @@
 """Check the qualification script with constructed presentation times."""
 import contextlib
 import io
+import math
+import struct
 import sys
 from pathlib import Path
 import unittest
@@ -19,6 +21,33 @@ def frames(fps, duration):
 
 
 class Benchmark(unittest.TestCase):
+    def test_medium_sections(self):
+        with TemporaryDirectory() as name:
+            folder = Path(name)
+            # Two columns. Only the second depth sample of the first column
+            # has density. Undefined material after the depth limit is ignored.
+            dims = (2, 16, 2, 16, 741)
+            header = struct.pack("<5I3f", *dims, .01, 0, 0)
+            a = struct.pack("<4f", 1, 1, 1, 1)
+            b = struct.pack("<4f", 3, 3, 3, 3)
+            field = folder / "volume.bin"
+            field.write_bytes(header + (a+b+a+bytes(16))*16)
+            medium = folder / "medium.bin"
+            pattern = (bytes(16) + struct.pack("<4e", 4096, 4096, 4096, 8192)
+                       + struct.pack("<4e", math.nan, 0, 0, 0))
+            data = struct.pack("<8I", *dims, 1, 0, 0) + pattern*16
+            medium.write_bytes(data)
+            result = fog.sections(folder)
+            self.assertEqual((result["measured"], result["empty"], result["dark"]), (16, 16, 0))
+            self.assertAlmostEqual(result["incident"]["p50"], 3)
+            self.assertAlmostEqual(result["transmission"]["p50"], math.exp(-2))
+            self.assertAlmostEqual(result["scattered"]["p50"], 1.5*(1-math.exp(-2)))
+            for invalid in (data[:-1], data[:16]+bytes(4)+data[20:],
+                            data[:48]+struct.pack("<e", math.inf)+data[50:]):
+                medium.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    fog.sections(folder)
+
     def test_direct_sun_probe(self):
         with TemporaryDirectory() as name:
             path = Path(name)

@@ -105,7 +105,9 @@ struct History {
 };
 struct LightingProbe {
     Device& d;
-    GpuBuffer samples{d}, records{d}, sections{d};
+    GpuBuffer samples{d}, records{d}, sections{d}, medium{d};
+    std::array<u32, 8> mediumHeader{};
+    void captureMedium(Command&);
     VkSampler historySampler{};
     Kernel detail{d};
     u32 detailBytes{}, sectionBytes{};
@@ -113,7 +115,7 @@ struct LightingProbe {
     void captureDetail(VkCommandBuffer, const Inputs&, u32);
     Map<u32, Shape> instanceShapes;
     Kernel read{d}, reference{d}, blockers{d}, transport{d}, volume{d};
-    VkEvent done{}, volumeDone{};
+    VkEvent done{}, volumeDone{}, mediumDone{};
     VkCommandBuffer captureBuffer{};
     bool pendingVolume{};
     u64 frame{};
