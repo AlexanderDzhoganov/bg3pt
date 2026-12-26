@@ -27,7 +27,7 @@ float longitudinal(float x,float width) {
 // through the bundle loses energy to occlusion and higher-order scatter.
 // This escape probability is an approximation for cards, calibrated
 // against the range of direct and indirect responses on pale and dark hair.
-static const float fiberEscape=0.36;
+static const float fiberEscape=0.41;
 // Approximate the transmittance for one traversal with the authored
 // pigment. TT crosses the fiber once. TRT crosses it again after an
 // internal reflection, losing pigment and bundle throughput each time.
@@ -61,7 +61,10 @@ Lobes fiberResponse(Surface s,float3 l) {
     // is pi squared. The card includes a small population of paths
     // that travel only half the pigment thickness.
     float3 multi=lerp(pigment,sqrt(pigment),0.20);
-    f.diffuse=multi*through*(cosI*INV_PI*INV_PI*(0.85*s.scatter));
+    // The TT path can use at most two traversals' worth of escape
+    // probability. Spend only the remaining albedo on broad scattering.
+    float broad=min(s.scatter,1-sq(fiberEscape));
+    f.diffuse=multi*through*(cosI*INV_PI*INV_PI*broad);
     return f;
 }
 // The same attachment carries the authored sheen RGB on woven

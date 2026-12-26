@@ -46,10 +46,11 @@ The table shows mean brightness in the final 8-bit image, sampled at the hair ma
 
 | Character | Wide, stock / traced | Close, stock / traced | Front, stock / traced |
 | --- | ---: | ---: | ---: |
-| Tav | 138 / 139 | 138 / 147 | 136 / 137 |
-| Astarion | 111 / 107 | 110 / 113 | 123 / 121 |
+| Tav | 139 / 140 | 137 / 149 | 134 / 142 |
+| Astarion | 112 / 109 | 111 / 107 | 126 / 121 |
+| Shadowheart | — | 22 / 25 | 55 / 53 |
 
-In the first Steam test, Tav’s close view averaged 227 and 55% of the hair samples exceeded 235. No sampled hair in the revised close view exceeded 235. The rear view still has less contrast than stock.
+In the first Steam test, Tav’s close view averaged 227 and 55% of the hair samples exceeded 235. No sampled hair in the revised close view exceeded 235. The rear view still has less contrast than stock. These comparison images use 4K DLAA on the Linux RTX 3090. The shader estimates strand escape at 41% and limits broad scattering by the remaining energy after transmission. The same escape estimate feeds the RR guide.
 
 ### Direct light from a partially sampled list
 
@@ -108,7 +109,10 @@ The following camera turns used 3840 × 2160 DLAA with a 24 FPS capture limit. E
 | Arcane Tower | 622 | The magic cylinder lights the platform. Some upper corners are darker than stock. |
 | Lower City docks | 931 | The painted cutouts kept their masks through the turn. The traced pavement is brighter in sunlight. |
 | Lower City stairs | 247 | The larger material buffer held the entire view. Some fallen leaves have black outlines. |
-| Undercity Ruins | 947 | The camera fade kept the projected material intact. The area around the party is brighter than stock. |
+| Undercity Ruins, doorway | 947 | The camera fade kept the projected material intact. The area around the party is brighter than stock. |
+| Undercity Ruins, pier | 876 | The path to the water and the brazier are visible in both versions. |
+
+In the first Undercity view the ratio of summed diffuse and specular light over 2,271 matched surfaces was 1.29. The separate fog comparison was also brighter, with a median ratio of 1.32 across 6,831 columns. At the pier the fog ratio was 0.97 across 6,829 columns. A single level-wide exposure adjustment would affect both views.
 
 Before the changes, Moonrise reported missing masks on 355 of 577 frames and rejected casters on 71. A second turn still had errors. The Gauntlet reported missing masks on all 768 frames. A depth-only camera fade can reveal a character to the player while the wall behind them stays solid for lighting. BG3PT now distinguishes those fades from physical openings and evaluates the opacity of repeated and animated materials separately.
 
