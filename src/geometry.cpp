@@ -1200,7 +1200,9 @@ void Geometry::build(Command& c) {
         d.trace.end(d, c);
         d.trace.begin(d, c, "pt-tlas",
                       std::to_string(pool.instances.size()) +
-                          " bottomCommands=" + std::to_string(bottomCommands));
+                          " bottomCommands=" + std::to_string(bottomCommands) +
+                          " camera=" + std::to_string(pool.instances.size() - pool.offscreen) +
+                          " hidden=" + std::to_string(pool.offscreen));
     }
     Build(Build::Instances, instance.address, u32(pool.instances.size())).record(d, cb, top, temp);
     barrier(d, cb, buildStage, writeAS, compute, readAS);

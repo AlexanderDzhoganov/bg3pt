@@ -88,6 +88,7 @@ def verify(image, evidence, mode):
     require(len(lighting) >= probes.INSTANCES, f"No full-frame lighting proof for {image}")
     with contextlib.redirect_stdout(io.StringIO()):
         probes.check_energy(lighting, mode == 14)
+        probes.check_instances(lighting, trace)
         probes.peak_summary(lighting)
     match = f"NGX eval frame={frame} "
     samples = [line for line in log if match in line]

@@ -26,6 +26,7 @@ SOLAR = PEAKS + 7 * WIDTH * HEIGHT
 BLOCKERS = SOLAR + 12
 RECOVERY = BLOCKERS + WIDTH * HEIGHT
 CARDS = RECOVERY + WIDTH * HEIGHT
+FACES = CARDS + WIDTH * HEIGHT
 
 
 def read(directory):
@@ -33,7 +34,7 @@ def read(directory):
     if len(raw) not in (EXTRA * 16, ENERGY * 16, INSTANCES * 16, BOUNCES * 16,
                         TERRAIN * 16, OWNERS * 16, CELLS * 16, TRANSPORT * 16,
                         VOLUME * 16, PEAKS * 16, SOLAR * 16, BLOCKERS * 16,
-                        CARDS * 16, (CARDS + WIDTH * HEIGHT) * 16):
+                        CARDS * 16, FACES * 16, (FACES + WIDTH * HEIGHT) * 16):
         raise ValueError("Incomplete lighting capture")
     return list(struct.iter_unpack("<4f", raw))
 
@@ -238,6 +239,26 @@ def check_solar(data):
             not math.isclose(s, c * transmission, rel_tol=1e-4, abs_tol=1e-6)
             for s, c in zip(data[0], clear)):
         raise ValueError("Invalid clear sunlight or cloud transmission")
+
+
+def check_instances(data, trace):
+    """Match the probe to the instance ranges recorded for this build."""
+    if data[3][0] == 0:
+        return
+    if len(data) > FACES:
+        count = sum(data[INSTANCES][:2])
+        for sun, bounce, camera, distance in data[FACES:FACES + WIDTH * HEIGHT]:
+            if (sun not in (-1, 0, 1) or bounce not in (-1, 0, 1)
+                    or not 0 <= camera <= count or camera != int(camera)
+                    or not math.isfinite(distance) or distance < 0 or bool(camera) != bool(distance)):
+                raise ValueError("Invalid triangle side or camera blocker")
+    for match in re.finditer(r" pt-tlas \d+ (\d+) [^\n]*?camera=(\d+) hidden=(\d+)\b", trace):
+        if len(data) <= INSTANCES:
+            raise ValueError("Missing probe for ray-tracing instances")
+        camera, submitted = data[INSTANCES][:2]
+        total, visible, extra = map(int, match.groups())
+        if visible + extra != total or (camera, submitted) != (visible, extra):
+            raise ValueError("Lighting probe and frame trace disagree on the ray-tracing instances")
 
 
 def check_energy(data, require_dark=False):
@@ -541,6 +562,9 @@ def compare_visibility(data, baseline):
 def summarize(directory, emitters, sample, require_dark=False, baseline=None, peak_threshold=None):
     data = read(directory)
     check_energy(data, require_dark)
+    trace = directory / "trace.txt"
+    if trace.is_file():
+        check_instances(data, trace.read_text())
     transport_summary(data)
     peak_summary(data, peak_threshold)
     volume_summary(data)
@@ -596,6 +620,12 @@ def summarize(directory, emitters, sample, require_dark=False, baseline=None, pe
         for key, row in zip(("pos, type", "normal, channel", "base, roughness", "diffuse, local",
                              "specular, GI age", "blocker, base, triangle, distance"), data[i:i+6]):
             print(key, show(row))
+        if len(data) > FACES:
+            sun, bounce, camera, distance = data[FACES + y * WIDTH + x]
+            side = {-1: "back", 0: "miss", 1: "front"}
+            print("triangle side at sun and bounce hits", side[sun], side[bounce])
+            if camera > 0:
+                print(f"camera hits instance {int(camera)-1} at {distance:.3g} m in front of the surface")
         if len(data) > EXTRA:
             print("local open/rays/linked/fill", show(data[EXTRA + LIGHTS + y * WIDTH + x]))
         if len(data) > RECOVERY:

@@ -150,6 +150,12 @@ The tollhouse mist still had 38% too much green light before exposure. In the vi
 
 A video memory warning interrupted the launcher during startup. The game continued in the isolated session. Gamescope crashed on shutdown after the captures. The journal for that exit identified Gamescope and recorded no game crash.
 
+### Instance counts in diagnostic captures
+
+Of 47 frame traces with matching lighting probes, 24 had an instance count that differed from the recorded acceleration structure build. A draw worker could replace the CPU list before the probe read its size. In the village frame, for example, the trace showed 5,471 instances while the probe reported 5,722. This can assign blockers to the wrong group and affects earlier instance counts. The lighting rays themselves traversed the GPU scene.
+
+The probe and mode 10 now use range markers stored with that scene. A Vulkan regression test changes the CPU count after the build and checks that the original camera and hidden ranges survive in the probe, including GPU deduplication. Another test uses a half-transparent card and verifies that the opaque half is still identified as a hidden sun blocker in mode 10.
+
 ### Direct light from a partially sampled list
 
 A synthetic scene has two local emitters. One contributes to the surface and the other has zero intensity. With one candidate per frame, discarding the zero-weight histories favored the bright samples. The renderer now counts a dark estimate when its receiver and source list are still valid. Each cell records a compact identifier for all its emitters. Changes to a light slot or its on/off state invalidate the old estimates, including ones that selected a different light. As with other compact tags, collisions are possible.

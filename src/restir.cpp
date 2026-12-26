@@ -48,7 +48,7 @@ LightingProbe::~LightingProbe() {
 bool LightingProbe::init() {
     VkEventCreateInfo info{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
     return d.vk.CreateEvent(d.handle, &info, nullptr, &done) == VK_SUCCESS &&
-           samples.create(16 * (516 + 128 + 64 * 36 * 28 + 1 + 12), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+           samples.create(16 * (516 + 128 + 64 * 36 * 29 + 1 + 12), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                           true) &&
            transport.create("transport", resolveBindings, sizeof(Push)) &&
            read.create("probe",
@@ -68,8 +68,6 @@ void LightingProbe::capture(Command& c, const Inputs& v, Geometry& geo, History&
     auto probePush = *static_cast<const Push*>(push);
     {
         std::lock_guard lock(geo.pool.mutex);
-        probePush.candidates = u32(geo.pool.instances.size());
-        probePush.spatial = std::min(probePush.candidates, geo.pool.offscreen);
         // A draw worker can already be assembling a different instance
         // list. Identify a mesh by the BLAS triangle offset returned by the
         // query. No Vulkan handles or device addresses enter the capture.
@@ -924,8 +922,6 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
         p.flags |= 1u << 31;
     if (mode != 10 && giReuse >= 2)
         p.flags |= 512u;
-    if (mode == 10)
-        p.flags |= u32(geo.pool.instances.size() - geo.pool.offscreen) << 9;
     float translation = 0, cosine = 0;
     for (int j = 0; j < 3; ++j) {
         p.previousForward[j] = previous.view[j * 4 + 2];

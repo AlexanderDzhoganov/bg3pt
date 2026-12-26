@@ -168,8 +168,8 @@ void main(uint2 pixel:SV_DispatchThreadID) {
         CHECK_CUTOUT(q,shadow,params.size)
         spec=0.1;
         if(q.CommittedStatus()==COMMITTED_TRIANGLE_HIT){
-            uint index=q.CommittedInstanceIndex();
-            spec=feedbackInstance(q.CommittedInstanceID())?float3(1,0,0):(index>=(params.flags>>9)?float3(0,0,1):float3(0,1,0));
+            bool hidden=q.CommittedInstanceContributionToHitGroupIndex()!=0;
+            spec=feedbackInstance(q.CommittedInstanceID())?float3(1,0,0):(hidden?float3(0,0,1):float3(0,1,0));
             spec*=0.36+0.61/(1+q.CommittedRayT()*0.1);
         }
         diff=0;

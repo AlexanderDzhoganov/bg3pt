@@ -1382,6 +1382,7 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, std::option
                 ++panels;
             bent += item.panelBend;
             entry.mask = panel ? 8 : caster ? 4 : 2;
+            entry.instanceShaderBindingTableRecordOffset = caster ? 1u : 0u;
             entry.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
             entry.instanceCustomIndex = blockIndex(slot->offset);
             if (shape.terrain)
@@ -1432,6 +1433,13 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, std::option
     barrier(d, cb, asStage | compute | VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_ACCESS_TRANSFER_WRITE_BIT);
+    // Inline ray queries have no hit table. Use its 24-bit offset for
+    // diagnostics so a later draw worker cannot change the TLAS ranges.
+    // The first instance always belongs to the camera. Any hidden tail
+    // ends in a nonzero marker carrying its first index.
+    instances.front().instanceShaderBindingTableRecordOffset = u32(instances.size());
+    if (offscreen)
+        instances.back().instanceShaderBindingTableRecordOffset = u32(instances.size()) - offscreen;
     constexpr size_t chunk = 65536 / sizeof(VkAccelerationStructureInstanceKHR);
     for (size_t i = 0; i < instances.size(); i += chunk)
         d.vk.CmdUpdateBuffer(cb, g.instance.buffer, i * sizeof(instances[0]),

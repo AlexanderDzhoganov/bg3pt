@@ -30,6 +30,33 @@ submit 5 cmd 20 frame 44 stock=0 missed=0 missing_masks=0 rr=1 sr=0 replaced=1 s
 
 
 class TestAudit(unittest.TestCase):
+    def test_instance_ranges_belong_to_captured_frame(self):
+        probes = gallery.probes
+        data = [(0,) * 4] * (probes.INSTANCES + 1)
+        data[3] = (8, 3840, 2160, 0)
+        data[probes.INSTANCES] = (657, 4814, 3707, 52)
+        trace = "2878 pt-tlas 0 5471 bottomCommands=1 camera=657 hidden=4814\n"
+        probes.check_instances(data, trace)
+        probes.check_instances(data, "2878 pt-tlas 0 5471 bottomCommands=1\n")
+        with self.assertRaisesRegex(ValueError, "instances"):
+            probes.check_instances(data, trace.replace("5471", "5470"))
+        for counts in ((953, 4769), (658, 4813)):
+            data[probes.INSTANCES] = (*counts, 3707, 52)
+            with self.assertRaisesRegex(ValueError, "instances"):
+                probes.check_instances(data, trace)
+
+    def test_camera_blocker_indices(self):
+        probes = gallery.probes
+        data = [(0,) * 4] * (probes.FACES + probes.WIDTH * probes.HEIGHT)
+        data[3] = (8, 3840, 2160, 0)
+        data[probes.INSTANCES] = (1, 3, 2, 0)
+        data[-1] = (1, -1, 4, .75)
+        probes.check_instances(data, "")
+        for record in ((2, 1, 1, 1), (-1, 1, 5, 1), (-1, 0, 0, .5), (0, 0, 1, 0)):
+            data[-1] = record
+            with self.assertRaisesRegex(ValueError, "blocker"):
+                probes.check_instances(data, "")
+
     def test_wind_feedback_ownership(self):
         # The reused draw writes no new main feedback. Its ray hits must
         # still resolve to the original shader, on refresh and in between.

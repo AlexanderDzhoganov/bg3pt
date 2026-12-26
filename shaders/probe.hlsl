@@ -60,16 +60,20 @@ void main(uint2 t:SV_DispatchThreadID) {
         data[1]=float4(global.points,global.spots,global.count,params.frame);
         data[2]=float4(skyRadiance(float3(0,1,0)),params.history);
         data[3]=float4(params.mode,params.size,params.flags&255);
-        // Probe-only constants identify the end of each TLAS range.
-        // Count masks after GPU deduplication. No addresses leave the GPU.
-        uint firstHidden=params.candidates-params.spatial;
+        // Read the same range markers that were uploaded with this TLAS.
+        // GPU deduplication clears the mask but preserves the offset.
+        uint size;
+        instances.GetDimensions(size);
+        uint count=clamp(instances.Load(52)&0xffffff,1u,size/64u);
+        uint tail=instances.Load((count-1)*64+52)&0xffffff;
+        uint firstHidden=tail>0?min(tail,count):count;
         uint live=0,panels=0;
-        [loop] for(uint j=firstHidden;j<params.candidates;++j) {
+        [loop] for(uint j=firstHidden;j<count;++j) {
             uint mask=instances.Load(j*64+48)>>24;
             live+=uint(mask!=0);
             panels+=uint((mask&8)!=0);
         }
-        data[extra+128+2*64*36]=float4(firstHidden,params.spatial,live,panels);
+        data[extra+128+2*64*36]=float4(firstHidden,count-firstHidden,live,panels);
     }
     if(i<min(128u,global.count)){
         uint key=keyAt(global,i);
@@ -111,7 +115,7 @@ void main(uint2 t:SV_DispatchThreadID) {
     PackedGI b=(PackedGI)0;
     if(params.mode!=6)b=screenGI[tileIndex(tileOf(pixel))];
     data[o+4]=float4(specular[pixel],float(historyAge(b)));
-    float4 blocker=0;
+    float4 blocker=0,faces=0;
     if(!sky(s)){
         RayDesc shadow;
         float eps=offsetFor(s.p);
@@ -133,6 +137,7 @@ void main(uint2 t:SV_DispatchThreadID) {
                 base=start;
             }
             blocker=float4(index,base,primitive,q.CommittedRayT());
+            faces.x=q.CommittedTriangleFrontFace()?1:-1;
         }
     }
     data[o+5]=blocker;
@@ -157,9 +162,10 @@ void main(uint2 t:SV_DispatchThreadID) {
                 else if(coverageHeader(asuint(vertices[hit.index*3].w)))sampleInfo.x=6;
                 else sampleInfo.x=texelAt(hit.index,hit.bary)!=0xffffffffu?3:4;
                 sampleInfo.z=hit.distance;
+                faces.y=hit.front?1:-1;
                 uint header=asuint(vertices[hit.index*3].w);
                 uint flags=uint(header==1 || terrainHeaderValid(header));
-                flags|=uint(hit.instance>=params.candidates-params.spatial)<<1;
+                flags|=uint(!hit.feedback && (instances.Load(hit.instance*64+52)&0xffffff)!=0)<<1;
                 flags|=uint((header>>20)!=0)<<2;
                 // The auxiliary streams share the main unpack order, including
                 // any holes left by culled objects. A local primitive number
@@ -183,6 +189,10 @@ void main(uint2 t:SV_DispatchThreadID) {
         float dist=length(s.p);
         float epsilon=max(.01,.001*dist);
         Hit h=intersect(0,safeNormal(s.p),dist+epsilon);
+        // A prop may be cut away for the camera but present in the
+        // shadow draw. Report its ID and how far in front of the visible
+        // surface it lies. Distances are along the camera ray, in metres.
+        if(h.index!=INVALID && h.distance<dist-epsilon)faces.zw=float2(h.instance+1,dist-h.distance);
         if(h.index!=INVALID && abs(h.distance-dist)<=epsilon){
             uint header=asuint(vertices[h.index*3].w);
             if(header==1 || terrainHeaderValid(header)){
@@ -233,6 +243,7 @@ void main(uint2 t:SV_DispatchThreadID) {
     data[blockers+i]=blockedLamp;
     data[blockers+64*36+i]=recovered;
     data[blockers+2*64*36+i]=cards;
+    data[blockers+3*64*36+i]=faces;
     data[extra+128+5*64*36+1+i]=cellInfo;
     // Cover every pixel of both linear HDR targets. Interleave the work so
     // adjacent lanes always read adjacent pixels, including at odd extents.

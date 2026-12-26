@@ -182,7 +182,7 @@ float3 triangleNormal(uint tri,float3 towards){
 struct Hit {
     float distance;
     uint index,instance,offset;
-    bool feedback;
+    bool feedback,front;
     float2 bary;
     float3 normal;
 };
@@ -200,11 +200,13 @@ Hit intersect(float3 origin,float3 direction,float limit) {
     h.index=INVALID;
     h.instance=INVALID;
     h.feedback=false;
+    h.front=false;
     h.offset=0;
     h.normal=0;
     h.bary=0;
     if(q.CommittedStatus()==COMMITTED_TRIANGLE_HIT){
         h.instance=q.CommittedInstanceIndex();
+        h.front=q.CommittedTriangleFrontFace();
         h.feedback=feedbackInstance(q.CommittedInstanceID());
         h.distance=q.CommittedRayT();
         h.bary=q.CommittedTriangleBarycentrics();

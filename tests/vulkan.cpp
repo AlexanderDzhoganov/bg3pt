@@ -2039,6 +2039,11 @@ struct SceneTest {
                         c.stats.maskedTriangles == wind.triangles,
                     "wind triangle accounting");
             require(geo.pool.instances.size() == 1 + wind.jobs.size(), "wind instance accounting");
+            require(
+                geo.pool.instances.front().instanceShaderBindingTableRecordOffset ==
+                        geo.pool.instances.size() &&
+                    (wind.jobs.empty() || !geo.pool.instances.back().instanceShaderBindingTableRecordOffset),
+                "wind instances were tagged as hidden");
             for (u32 j = 0; j < wind.jobs.size(); ++j)
                 require(geo.pool.instances[j + 1].instanceCustomIndex == wind.jobs[j].base,
                         "wind material lost its primitive offset");
@@ -5013,6 +5018,17 @@ struct SceneTest {
         render(6);
         float left = average(0, w / 2), right = average(w / 2, w);
         require(geo.pool.offscreen == 1 && fullyLit(left) && right < .003f, "directional blocker opacity");
+        const auto& instances = geo.pool.instances;
+        require(instances.front().instanceShaderBindingTableRecordOffset == instances.size() &&
+                    instances.back().instanceShaderBindingTableRecordOffset == instances.size() - 1,
+                "hidden tail range");
+        // Alter the CPU range before the debug view. Ray queries must
+        // still identify the hidden panel from the submitted instance.
+        geo.pool.offscreen = 0;
+        render(10, 1, true, true);
+        auto tag = static_cast<u32*>(readback.ptr)[w * (h / 2) + 3 * w / 4];
+        require((tag >> 22) > 0 && (tag & 0x3fffff) == 0, "wrong panel classification");
+        geo.pool.offscreen = 1;
         auto sun = world[1];
         world[1] = {};
         cell[1] = 1;
@@ -5749,7 +5765,12 @@ struct SceneTest {
                 plane(4, 100);
                 if (envInt("BG3PT_PROBE"))
                     c.trace = 737 + kind;
+                // Simulate a draw worker recording the next frame before
+                // the CPU has dispatched this frame's lighting probes.
+                const auto pending = geo.pool.offscreen;
+                geo.pool.offscreen = 0;
                 render(6);
+                geo.pool.offscreen = pending;
                 c.trace = 0;
                 if (envInt("BG3PT_PROBE")) {
                     auto& probe = d.trace.probe;
