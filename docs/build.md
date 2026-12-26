@@ -54,9 +54,12 @@ tools/test-linux --list-waypoints
 TEST_DLAA=1 tools/test-linux --waypoint WAYP_UND_Myconid 0
 TEST_DLAA=1 tools/test-linux --waypoint WAYP_CRE_Monastery 0
 TEST_DLAA=1 tools/test-linux --position WLD_Main_A 100.75 45.125 -101.25 0
+TEST_DLAA=1 tools/test-linux --at-save "/path/to/other-scene.lsv" 0
 ```
 
 The final `0` chooses the most recent local save. You can substitute `--file "/path/to/scene.lsv"` for that index. The test launcher generates a small Osiris add-on in `.local/test/locator` and mounts it only inside that session. Select **Continue**, check that **BG3PT Locator** is enabled on the verification screen and choose **Start Game**. Wait for the second loading screen and the final move. The next plain `tools/test-linux 0` uses your original save again without the add-on.
+
+Use `--at-save` to take your test party to the first character's coordinates in another save. Only the destination comes from that file. Your starting save supplies the characters and story state. This is useful when comparing the same hair and armour across locations. `--file` alone loads the other party and story as well.
 
 For `--position`, supply the internal level ID and the three world coordinates from `tools/areas.py` in order. **Y is elevation**. The map shows only two coordinates. A location can be inaccessible or unsafe without the right quest state, and a scripted transition can redirect the party. Use a scene save for exact lighting, time of day, party and camera.
 

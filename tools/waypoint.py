@@ -112,6 +112,16 @@ ParentTargetEdge "Start"
 '''
 
 
+def position(destination):
+    fields = destination.split(":")
+    if len(fields) != 4 or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{1,63}", fields[0]):
+        raise ValueError("expected a listed waypoint or LEVEL:X:Y:Z")
+    values = [float(item) for item in fields[1:]]
+    if not all(math.isfinite(v) and abs(v) <= 100000 for v in values):
+        raise ValueError("invalid coordinates")
+    return fields[0], values
+
+
 def route(destination, ids):
     if destination in ids:
         act = ids[destination]
@@ -123,14 +133,9 @@ THEN
 TeleportTo(_Avatar, _Destination, "", 1, 1, 1, 1, 1);''')
     if destination.startswith("WAYP_"):
         raise ValueError("unknown waypoint, see tools/test-linux --list-waypoints")
-    fields = destination.split(":")
-    if len(fields) != 4 or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{1,63}", fields[0]):
-        raise ValueError("expected a listed waypoint or LEVEL:X:Y:Z")
-    values = [float(item) for item in fields[1:]]
-    if not all(math.isfinite(v) and abs(v) <= 100000 for v in values):
-        raise ValueError("invalid coordinates")
+    level, values = position(destination)
     xyz = ", ".join(f"{n:.6f}" for n in values)
-    return goal(fields[0], f'''THEN
+    return goal(level, f'''THEN
 TeleportToPosition(_Avatar, {xyz}, "", 1, 1, 1, 1, 1);''')
 
 

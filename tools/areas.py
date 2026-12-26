@@ -148,6 +148,17 @@ def location(file):
                 position=[x, y, z], version=str(info["Game Version"]))
 
 
+def destination(file):
+    """Use the first party position only, without loading the other save."""
+    row = location(file)
+    xyz = ":".join(f"{n:.6f}" for n in row["position"])
+    target = row["level"] + ":" + xyz
+    # Use the same level and coordinate validation as --position.
+    from waypoint import position
+    position(target)
+    return target
+
+
 def inventory(paths):
     if not paths:
         base = Path(os.getenv("XDG_DATA_HOME") or Path.home()/".local/share")
@@ -170,7 +181,18 @@ def main():
                         help="save or directory, default is the native Linux Story profile")
     parser.add_argument("--match", default="", help="filter by level or subregion")
     parser.add_argument("--json", action="store_true", help="print one JSON record per save")
+    parser.add_argument("--destination", type=Path, metavar="SAVE",
+                        help="read one LEVEL:X:Y:Z locator target at full precision")
     args = parser.parse_args()
+    if args.destination is not None:
+        if args.paths or args.match or args.json:
+            parser.error("--destination accepts a single save without filters")
+        try:
+            print(destination(args.destination))
+        except (OSError, ValueError, TypeError, KeyError, IndexError, struct.error,
+                OverflowError, RecursionError, zlib.error) as error:
+            parser.error(f"reading the destination failed ({error})")
+        return
     count = errors = 0
     for index, file in inventory(args.paths):
         try:

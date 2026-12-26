@@ -29,6 +29,10 @@ done
 while (( $# )); do
     case "$1" in
         --file) export BG3PT_TEST_FILE=${2:?Expected a .lsv file}; shift 2 ;;
+        --at-save)
+            BG3PT_TEST_WAYPOINT=$(python3 -B "$root/tools/areas.py" --destination "${2:?Expected a target .lsv file}")
+            export BG3PT_TEST_WAYPOINT
+            shift 2 ;;
         --waypoint) export BG3PT_TEST_WAYPOINT=${2:?Expected a waypoint key}; shift 2 ;;
         --position)
             [[ $# -ge 5 ]] || { echo "Expected --position LEVEL X Y Z" >&2; exit 2; }

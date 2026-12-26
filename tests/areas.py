@@ -33,6 +33,17 @@ class Inventory(unittest.TestCase):
         self.file = Path(tmp.name)/"example.lsv"
         self.file.write_bytes(example())
 
+    def test_destination_from_save(self):
+        before = self.file.read_bytes()
+        dest = areas.destination(self.file)
+        self.assertEqual(dest, "Test:10.000000:4.000000:-7.000000")
+        self.assertIn("TeleportToPosition(_Avatar, 10.000000, 4.000000, -7.000000,",
+                      waypoint.route(dest, {}))
+        self.assertEqual(self.file.read_bytes(), before)
+        self.file.write_bytes(example(pointer=99999))
+        with self.assertRaises(ValueError):
+            areas.destination(self.file)
+
     def test_isolated_copy_name(self):
         name = areas.stage_name(self.file)
         self.assertRegex(name, r"^Area-[0-9a-f]{16}$")
