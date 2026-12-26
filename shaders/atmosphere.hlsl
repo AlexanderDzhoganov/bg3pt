@@ -89,6 +89,9 @@ void main(uint2 xy:SV_DispatchThreadID) {
         environment[SOLAR_INDEX+1]=asuint(power.y);
         environment[SOLAR_INDEX+2]=asuint(power.z);
         float3 cloudPower=power;
+        // Fixed lights store their intensity in RGB instead of a scalar.
+        float beam=world.row[15].x>0 && world.row[23].w==0 ? world.row[15].y :
+            max(world.row[1].x,max(world.row[1].y,world.row[1].z));
         if(active && world.row[23].w==0 && height>0) {
             float altitude=clamp(air.shell.x+height,r,air.shell.y);
             float radial=dot(safeNormal(eye),sun)*altitude;
@@ -97,15 +100,18 @@ void main(uint2 xy:SV_DispatchThreadID) {
             // nominally white water droplets look like amber dust.
             float3 tint=weather.row[5].rgb;
             if(!any(tint>0))tint=world.row[23].rgb;
-            cloudPower=towardsSun(altitude,radial)*max(0,tint*world.row[15].y)*exposure[0]*(1-share);
+            float3 source=towardsSun(altitude,radial)*max(0,tint*world.row[15].y)*(1-share);
+            cloudPower=source*exposure[0];
+            // An atmospheric sun can supply a separate unit-luminance
+            // directional tint. With this source, limit the irradiance on
+            // the horizontal cloud layer after extinction. Keep the scalar
+            // calibration when the tint is absent and blend during fades.
+            float horizontal=saturate(sun.y)*luminance(source);
+            beam=lerp(beam,horizontal,saturate(luminance(world.row[1].rgb)));
         }
-        // Map the weather's brightness to the irradiance of an equally
-        // bright diffuse hemisphere. Limit the source, not individual
-        // scattering paths. Keep the beam tint, air column and the
-        // direction-dependent phase function in the cloud integrator.
-        // Fixed lights store their intensity in RGB instead of a scalar.
-        float beam=world.row[15].x>0 && world.row[23].w==0 ? world.row[15].y :
-            max(world.row[1].x,max(world.row[1].y,world.row[1].z));
+        // Map weather brightness to the irradiance of an equally bright
+        // diffuse hemisphere. A common scale preserves the beam tint and
+        // the angular distribution for both scattering events.
         if(weather.row[6].y>0 && beam>0)
             cloudPower*=saturate(weather.row[6].y/(INV_PI*beam));
         environment[CLOUD_SOLAR]=asuint(cloudPower.x);

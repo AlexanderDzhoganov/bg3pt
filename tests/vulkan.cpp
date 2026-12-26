@@ -3895,9 +3895,18 @@ struct SceneTest {
         // Cloud illumination and shadow opacity are independent. Compare
         // the GPU inputs to both scattering events, before random walks
         // and temporal filtering can obscure the source calibration.
-        auto checkCloudSource = [&](float beam) {
+        auto checkCloudSource = [&](float fixedBeam = 0.f, float tintWeight = 1.f) {
             float level = params[6][1];
             auto bright = run(1, 1, 8);
+            float beam = fixedBeam;
+            if (fixedBeam == 0) {
+                // In a planetary sky the weather brightness limits the
+                // incident horizontal irradiance, in scene units.
+                auto channel = [&](u32 k) { return std::bit_cast<float>(bright[12 + k]) / *exposure; };
+                float horizontal =
+                    world[24][1] * (.2126f * channel(0) + .7152f * channel(1) + .0722f * channel(2));
+                beam = (1 - tintWeight) * world[15][1] + tintWeight * horizontal;
+            }
             params[6][1] = beam * .25f / 3.14159265f;
             auto faint = run(1, 1, 8, true);
             params[6][1] = level;
@@ -3992,7 +4001,18 @@ struct SceneTest {
         world[23] = {1, 1, 1, 0};
         world[24] = {0, 1, 0, 1};
         params[5] = {.4f, .8f, 1.6f, 0};
-        checkCloudSource(1);
+        world[1] = {1, 1, 1, 0};
+        checkCloudSource();
+        world[24] = {.8f, .6f, 0, 1};
+        *exposure = .125f;
+        checkCloudSource();
+        world[1] = {.5f, .5f, .5f, 0};
+        checkCloudSource(0, .5f);
+        world[1] = {};
+        checkCloudSource(0, 0);
+        world[1] = power;
+        *exposure = 1;
+        world[24] = {0, 1, 0, 1};
         params[5] = {};
         // Compare both uses of the same column at zenith. The primary
         // skydome already integrates the first order, so only the higher
