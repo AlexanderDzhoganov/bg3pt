@@ -2929,6 +2929,22 @@ struct SceneTest {
         lights[3] = saved;
         render(6);
         require(average() < 0.0001f, "physical light leaked through wall");
+        // Equal inverse-square and fill power at half of the 10-unit radius.
+        // An occluder blocks all direct power but only the linked part of
+        // the authored fill. Moving the light itself isn't necessary.
+        lights[3][2] = .04f;
+        plane(1, 100);
+        render(6);
+        float open = average();
+        require(open > .01f, "mixed lamp lost");
+        plane(3, 100);
+        render(6);
+        require(std::abs(average() / open - .5f) < .02f, "mixed lamp contact shadow");
+        lights[4][0] = std::bit_cast<float>(3u);
+        lights[4][1] = 1;
+        render(6);
+        require(average() < .0001f, "mixed lamp ignored shadow control");
+        lights[3] = saved;
         lights[4] = previous;
         world[1] = sun;
         cell[1] = 2;

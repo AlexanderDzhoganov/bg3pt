@@ -109,10 +109,20 @@ struct Incident {
 // term. They can be placed inside the fixture, or behind the set. Respect
 // their separate surface and participating-medium shadow controls. A
 // shadowing source only ever uses visibility from the ray-traced scene.
-float shadowStrength(uint flags,float weight,bool fill,bool volume) {
+float shadowStrength(uint flags,float weight,bool volume) {
     if(params.mode==12)return 1;
-    if(params.mode!=13 && !fill)return 1;
     return (flags&(volume?2u:1u))?saturate(weight):0;
+}
+// A positive bias mixes an inverse-square lamp with a constant fill.
+// Estimate the fill fraction once per source using the same half-radius
+// intensity as the game's pure fill lights. Varying this fraction with
+// receiver distance would cut a dark ring into the centre of a brazier.
+// Pure inverse-square lights remain fully occluded behind walls.
+float lampShadowWeight(Light l,float invR2,bool volume) {
+    float linked=shadowStrength(l.shadowFlags,l.shadowWeight,volume);
+    if(l.bias<0 || params.mode==13)return linked;
+    if(l.bias==0)return 1;
+    return lerp(1,linked,l.bias/(4*invR2+l.bias));
 }
 float visibility(Surface s, Incident e) {
     if(e.shadowWeight<=0)return 1;
@@ -141,7 +151,7 @@ Incident evaluateLight(Surface s,uint key,float minDistance2,bool volume=false) 
         if(curve==1)v*=v;
         else if(curve==2)v=smoothstep(0,1,v);
         else if(curve==3)v=v*v*v*(10+v*(6*v-15));
-        e.shadowWeight=shadowStrength(p.shadowFlags,p.shadowWeight,true,volume);
+        e.shadowWeight=shadowStrength(p.shadowFlags,p.shadowWeight,volume);
         e.l=safeNormal(p.direction);
         float dz=dot(e.l,p.rowZ.xyz);
         e.distance=max(0.01,abs(dz)>1e-6 ? (dz<0?-q.z:1-q.z)/dz : p.extent.z);
@@ -155,7 +165,7 @@ Incident evaluateLight(Surface s,uint key,float minDistance2,bool volume=false) 
         float invR2=sq(l.position.w);
         float t=max(d2,minDistance2)*invR2;
         if(t>=1.0)return e;
-        e.shadowWeight=shadowStrength(l.shadowFlags,l.shadowWeight,l.bias<0,volume);
+        e.shadowWeight=lampShadowWeight(l,invR2,volume);
         e.distance=sqrt(d2);
         e.l=delta/e.distance;
         float cone=0.25;
