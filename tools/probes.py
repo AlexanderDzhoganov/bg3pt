@@ -376,6 +376,12 @@ def lighting_regions(data, baseline):
     return sorted(result, key=lambda item: abs(item[-1]), reverse=True)
 
 
+def has_sun(data):
+    # A full capture includes power above the clouds. A passing cloud
+    # should not turn a daylight scene into the no-sun comparison group.
+    return any(c > 0 for c in data[SOLAR if len(data) > SOLAR else 0][:3])
+
+
 def matched_lighting(data, baseline, *, aggregate=False):
     """Compare linear diffuse and total radiance on the same receivers.
 
@@ -389,13 +395,16 @@ def matched_lighting(data, baseline, *, aggregate=False):
     little or nothing while the surviving paths carry extra weight.
     """
     groups = collections.defaultdict(list)
+    daylight = has_sun(data)
     for _, ray, original, lit, reference, total, stock_total in _matched_receivers(data, baseline):
         kind = ray[0][3]
         visibility, ndotl, _, _ = original[5]
         ratio = (lit, reference, total, stock_total) if aggregate else (lit / reference, total / stock_total)
         # The exact sun direction can fall on either side of a moving
         # shadow boundary. Require both captures to agree in each group.
-        if visibility < 0:
+        if not daylight:
+            groups["no_sun"].append(ratio)
+        elif visibility < 0:
             groups["no_sun_mask"].append(ratio)
         elif visibility > .95 and ndotl > .2 and not ray[5][3]:
             groups["sunlit"].append(ratio)
@@ -426,10 +435,14 @@ def compare_visibility(data, baseline):
     # Ignore mismatched materials, moving silhouettes and grazing normals.
     count = collections.Counter()
     sums = [0., 0.]
+    daylight = has_sun(data)
     for ray, original in zip(pixels(data), pixels(baseline)):
         if (ray[0][3] == 1 or ray[0][3] != original[0][3] or
                 math.dist(ray[0][:3], original[0][:3]) > max(.08, original[5][2] * .012) or
                 math.dist(ray[1], original[1]) > .25):
+            continue
+        if not daylight:
+            count["no_sun"] += 1
             continue
         if original[5][0] < 0:
             count["no_sun_mask"] += 1
@@ -451,6 +464,8 @@ def compare_visibility(data, baseline):
             count["agree"] += 1
     if count["matched"]:
         print("sun visibility, ray and stock", show(v / count["matched"] for v in sums), dict(count))
+    elif count["no_sun"]:
+        print("No directional light in the traced scene, skipping sun visibility comparison")
     elif count["no_sun_mask"]:
         print("Stock directional shadow mask absent, skipping sun visibility comparison")
     else:

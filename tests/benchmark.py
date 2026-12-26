@@ -243,6 +243,28 @@ class Benchmark(unittest.TestCase):
         self.assertIn("mask absent", output.getvalue())
         self.assertNotIn("blocked_only", output.getvalue())
 
+    def test_indoor_receivers(self):
+        ray = [(0.,) * 4] * (probes.SOLAR + 1)
+        stock = ray.copy()
+        ray[0] = stock[0] = (0, 0, 0, 1)
+        ray[3], stock[3] = (8, 320, 180, 0), (0, 320, 180, 0)
+        for i in range(2):
+            k = OFFSET + 6 * i
+            ray[k] = stock[k] = (1, 2, 3, 0)
+            ray[k+1] = stock[k+1] = (0, 1, 0, 1)
+            ray[k+2] = stock[k+2] = (.5, .5, .5, .6)
+            ray[k+3] = stock[k+3] = (2, 2, 2, 0)
+            stock[k+5] = (1, 1, 8, 0)
+        ray[OFFSET+5] = (0, 0, 0, 3)
+        self.assertEqual(matched_lighting(ray, stock), {"no_sun": (2, 1., 1.)})
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            probes.compare_visibility(ray, stock)
+        self.assertIn("No directional light", output.getvalue())
+        self.assertNotIn("blocked_only", output.getvalue())
+        # A cloud masks the beam at the camera only.
+        ray[probes.SOLAR] = (1, 1, 1, 0)
+        self.assertEqual(matched_lighting(ray, stock), {"sunlit": (1, 1., 1.)})
+
     def test_lighting_regions(self):
         ray = [(0.,) * 4] * EXTRA
         stock = ray.copy()
