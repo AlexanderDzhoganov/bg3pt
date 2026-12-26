@@ -12,7 +12,7 @@ struct Constants {
     uint strideX,strideY;
     uint cells,listSize,lightCount,projectorCount;
     uint candidates,spatial,flags,alphaBase;
-    uint cookieMask;
+    uint cookieCount;
     float3 previousForward;
     float4 previousRight,previousUp; // inverse projection axes and NDC jitter
 };

@@ -88,8 +88,10 @@ float3 maskColour(uint index) {
 }
 float3 projectorColour(uint flags,float2 uv,bool volume) {
     uint slot=(flags>>1)-1;
-    if(slot>=32 || (params.cookieMask&(1u<<min(slot,31u)))==0)return 1;
-    uint start=slot*(256*256+64*64);
+    if(slot>=params.cookieCount)return 1;
+    uint start=materialAtlas[COOKIE_TABLE+slot];
+    if(start==0)return 1;
+    --start;
     if(volume)start+=256*256;
     uint size=volume?64:256;
     float2 xy=clamp(uv*size-0.5,0,size-1);

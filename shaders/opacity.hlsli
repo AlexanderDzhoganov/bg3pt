@@ -1,6 +1,7 @@
 #ifndef BG3PT_OPACITY
 #define BG3PT_OPACITY
 #include "texcoord.hlsli"
+#include "atlas_layout.hlsli"
 #include "instance_offset.hlsli"
 [[vk::binding(BG3PT_ATLAS)]] StructuredBuffer<uint> materialAtlas;
 float4 layerRGBA(uint rgba){
@@ -34,7 +35,7 @@ uint texelAt(uint tri,float2 bary,bool opacityOnly=false){
         uint w=tile<=256?256:128;
         uint2 ij=min(uint2(saturate(p)*w),w-1);
         uint start=tile<=256?(tile-1)*65536:(256*65536+(tile-257)*16384);
-        uint ground=materialAtlas[32*(256*256+64*64)+start+ij.y*w+ij.x];
+        uint ground=materialAtlas[MATERIAL_START+start+ij.y*w+ij.x];
         return (ground>>24)==254 ? ground : 0xffffffffu;
     }
     if(tile>1536 && tile<=1792){
@@ -44,7 +45,7 @@ uint texelAt(uint tri,float2 bary,bool opacityOnly=false){
         float4 blend=unpackPaint(w,mode)*(1-bary.x-bary.y)+unpackPaint(w>>8,mode)*bary.x+unpackPaint(w>>16,mode)*bary.y;
         uint2 size=uint2(mode==2?85:128,mode==3?256:128);
         uint2 ij=min(uint2(frac(uv)*size),size-1);
-        uint index=32*(256*256+64*64)+(tile-1537)*65536+ij.y*256+ij.x;
+        uint index=MATERIAL_START+(tile-1537)*65536+ij.y*256+ij.x;
         float4 combined=lerp(layerRGBA(materialAtlas[index]),layerRGBA(materialAtlas[index+size.x]),blend.x);
         if(mode!=3)combined=lerp(combined,layerRGBA(materialAtlas[index+(mode==2?170:32768)]),blend.y);
         if(mode==1 || mode==2)combined=lerp(combined,layerRGBA(materialAtlas[index+32768+(mode==2?0:128)]),blend.z);
@@ -59,7 +60,7 @@ uint texelAt(uint tri,float2 bary,bool opacityOnly=false){
     if(tile>=2048){
         uint frame=tile&15,age=(tile>>4)&127;
         uint2 ij=uint2(frac(uv)*256);
-        const uint base=32*(256*256+64*64);
+        const uint base=MATERIAL_START;
         uint t=materialAtlas[base+frame*65536+ij.y*256+ij.x];
         uint col=t>>24;
         uint index=base+16*65536+frame*16384+age*128+max(1u,col)-1;
@@ -68,13 +69,13 @@ uint texelAt(uint tri,float2 bary,bool opacityOnly=false){
     }
     if(tile>1280) {
         uint2 ij=uint2(frac(uv)*1024);
-        uint index=32*(256*256+64*64)+(tile-1281)*65536+ij.y*32+(ij.x>>5);
+        uint index=MATERIAL_START+(tile-1281)*65536+ij.y*32+(ij.x>>5);
         return (materialAtlas[index]&(1u<<(ij.x&31))) ? 0xfe808080u : 0u;
     }
     uint size=tile<=256?256:128;
     uint2 px=uint2(frac(uv)*size);
     uint offset=tile<=256?(tile-1)*65536:(256*65536+(tile-257)*16384);
-    return materialAtlas[32*(256*256+64*64)+offset+px.y*size+px.x];
+    return materialAtlas[MATERIAL_START+offset+px.y*size+px.x];
 }
 float3 texelColor(uint t){
     return float3(t&255,(t>>8)&255,(t>>16)&255)/255.0;

@@ -3811,6 +3811,9 @@ struct SceneTest {
         GpuImage warm{d}, cool{d};
         auto& masks = d.sets[set1].masks;
         masks = std::make_unique<ProjectorImages>();
+        require(masks->reserveRange(245, 6) == 6 && masks->reserveRange(ProjectorImages::limit, 1) == 0 &&
+                    masks->images.size() == 251,
+                "sparse projector range");
         f.begin();
         for (auto* a : {&warm, &cool}) {
             require(a->create(8, 8, VK_FORMAT_R8G8B8A8_UNORM), "projector tint");
@@ -3839,6 +3842,29 @@ struct SceneTest {
         run(fieldB, fieldA, 2, true, 0.25f);
         std::cout << "projector masks red=" << a << " then " << b << "\n";
         require(std::abs(a - 0.75f) < 0.02f && std::abs(b - 0.25f) < 0.02f, "projector masks");
+        // A sparse 2D descriptor may be above the old 32-slot limit.
+        // Shift its logical slot without changing the resident texture.
+        auto sampleMask = [&](u32 slot, float expected) {
+            src[0][3] = std::bit_cast<float>(2u * (slot + 1));
+            render(6);
+            require(std::abs(average() / untinted - expected) < .02f, "sparse projector tint");
+        };
+        masks->images[250] = warm.descriptor();
+        sampleMask(250, .75f);
+        run(fieldA, fieldB, 2, true, .75f);
+        sampleMask(249, 1.f);
+        masks->images[250] = {};
+        masks->images[46] = warm.descriptor();
+        sampleMask(46, .75f);
+        sampleMask(250, 1.f);
+        masks->images[250] = warm.descriptor();
+        masks->images[46] = {};
+        sampleMask(46, 1.f);
+        sampleMask(250, .75f);
+        require(masks->reserveRange(ProjectorImages::limit - 1, 2) == 1, "projector range bound");
+        for (u32 j = 3; j < 46; ++j)
+            masks->images[j] = cool.descriptor();
+        sampleMask(250, .75f);
         v.projectors = saved;
         world[1] = sun;
         for (auto* a : {&fieldA, &fieldB, &limit, &warm, &cool}) {

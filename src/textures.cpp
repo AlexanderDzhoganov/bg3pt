@@ -203,7 +203,7 @@ bool FeedbackLayout::fit(TextureBatch& batch, u32 opaque, u32 masked, u32 maxNew
 }
 
 VkDeviceSize TextureCache::offset(u32 slot) {
-    constexpr VkDeviceSize prefix = cookieBytes * ProjectorImages::count;
+    constexpr VkDeviceSize prefix = cookieTable + ProjectorImages::limit * sizeof(u32);
     if (slot <= large)
         return prefix + VkDeviceSize(slot - 1) * 256 * 256 * 4;
     return prefix + VkDeviceSize(large) * 256 * 256 * 4 + VkDeviceSize(slot - large - 1) * 128 * 128 * 4;
@@ -1015,15 +1015,17 @@ u32 TextureCache::uploadCookies(Command& c, VkSampler sampler) {
         VkDescriptorImageInfo image;
         u32 slot;
     };
-    std::array<Pending, ProjectorImages::count> updates;
-    u32 count = 0, mask = 0;
+    std::array<Pending, ProjectorImages::tiles> updates;
+    u32 count = 0, used = 0, skipped = 0;
+    nextOffsets.clear();
     {
         std::shared_lock tracker(d.mutex);
         auto set = lookup(d.sets, c.csSets.slots[1].handle);
         if (!set || !set->masks)
             return 0;
-        for (u32 j = 0; j < cookies.size(); ++j) {
-            const auto& input = set->masks->images[j];
+        const auto& inputs = set->masks->images;
+        for (u32 j = 0; j < inputs.size(); ++j) {
+            const auto& input = inputs[j];
             if (!input.imageView)
                 continue;
             auto view = lookup(d.views, input.imageView);
@@ -1036,13 +1038,45 @@ u32 TextureCache::uploadCookies(Command& c, VkSampler sampler) {
             if (c.trace)
                 log("projector mask=%u image=%llu size=%ux%u format=%d mip=%u", j, id(image->serial),
                     image->size.width, image->size.height, int(view->format), view->range.baseMipLevel);
-            mask |= 1u << j;
-            auto& prev = cookies[j];
+            // Many levels have hundreds of cubemaps and just a handful
+            // of projected 2D textures. Deduplicate aliases before baking.
+            u32 tile = 0;
+            while (tile < used &&
+                   (cookies[tile].serial != image->serial || cookies[tile].view != input.imageView))
+                ++tile;
+            if (tile == cookies.size()) {
+                ++skipped;
+                continue;
+            }
+            nextOffsets.resize(j + 1);
+            nextOffsets[j] = 1 + tile * (cookieBytes / sizeof(u32));
+            if (tile < used)
+                continue;
+            ++used;
+            auto& prev = cookies[tile];
             if (prev.serial == image->serial && prev.view == input.imageView &&
                 !(image->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT)))
                 continue;
-            updates[count++] = {input, j};
+            updates[count++] = {input, tile};
             prev = {image->serial, input.imageView};
+        }
+        if (c.trace)
+            log("projector descriptors=%u tiles=%u baked=%u skipped=%u", u32(inputs.size()), used, count,
+                skipped);
+    }
+    // A logical slot may move even if every physical tile is still valid.
+    // Upload only the live prefix. The frame constants bound all reads.
+    if (cookieOffsets != nextOffsets) {
+        cookieOffsets.swap(nextOffsets);
+        if (!cookieOffsets.empty()) {
+            constexpr auto readers =
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            barrier(d, c.handle, readers | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+            d.vk.CmdUpdateBuffer(c.handle, atlas.buffer, cookieTable, cookieOffsets.size() * sizeof(u32),
+                                 cookieOffsets.data());
+            barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, readers,
+                    VK_ACCESS_SHADER_READ_BIT);
         }
     }
     if (count) {
@@ -1058,7 +1092,7 @@ u32 TextureCache::uploadCookies(Command& c, VkSampler sampler) {
         if (c.trace)
             d.trace.end(d, c);
     }
-    return mask;
+    return u32(cookieOffsets.size());
 }
 void TextureCache::missingMask(Command& c, bool space) {
     ++c.stats.missingMasks;

@@ -597,12 +597,12 @@ void VKAPI_CALL onUpdateDescriptorSets(VkDevice device, uint32_t descriptorWrite
         if (w.dstBinding == Set::materialBinding && w.descriptorType == ReadImage)
             d.sets[w.dstSet].writeMaterials(w.dstArrayElement, w.descriptorCount, w.pImageInfo);
         if (w.dstBinding == ProjectorImages::binding && w.descriptorType == ReadImage &&
-            w.dstArrayElement < ProjectorImages::count && w.descriptorCount) {
+            w.dstArrayElement < ProjectorImages::limit && w.descriptorCount) {
             auto& arr = d.sets[w.dstSet].masks;
             if (!arr)
                 arr = std::make_unique<ProjectorImages>();
-            std::copy_n(w.pImageInfo, std::min(w.descriptorCount, ProjectorImages::count - w.dstArrayElement),
-                        arr->images.begin() + w.dstArrayElement);
+            auto n = arr->reserveRange(w.dstArrayElement, w.descriptorCount);
+            std::copy_n(w.pImageInfo, n, arr->images.begin() + w.dstArrayElement);
         }
         if (w.dstArrayElement || !w.descriptorCount)
             continue;
@@ -641,10 +641,10 @@ void VKAPI_CALL onUpdateDescriptorSets(VkDevice device, uint32_t descriptorWrite
                 dst.writeMaterials(c.dstArrayElement + j, 1, &image);
             }
         }
-        if (c.dstBinding == ProjectorImages::binding && c.dstArrayElement < ProjectorImages::count) {
+        if (c.dstBinding == ProjectorImages::binding && c.dstArrayElement < ProjectorImages::limit) {
             if (!dst.masks)
                 dst.masks = std::make_unique<ProjectorImages>();
-            auto n = std::min(c.descriptorCount, ProjectorImages::count - c.dstArrayElement);
+            auto n = dst.masks->reserveRange(c.dstArrayElement, c.descriptorCount);
             // Vulkan forbids overlapping copies within a single set.
             for (u32 j = 0; j < n; ++j)
                 dst.masks->images[c.dstArrayElement + j] = src->imageAt(c.srcBinding, c.srcArrayElement + j);

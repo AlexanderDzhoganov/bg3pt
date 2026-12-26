@@ -219,14 +219,16 @@ struct TextureCache {
     u32 findSheet(Command&, u32, u32);
     void bakeSheet(Command&, const TextureBatch::Sheet&);
     ~TextureCache();
-    // Reserve the first 8.5 MiB for colour masks. Each includes a lower
-    // resolution footprint for participating media.
+    // Reserve the first 8.5 MiB for colour masks and their volume mips,
+    // followed by a sparse descriptor-to-tile map (see atlas_layout.hlsli).
     static constexpr u32 cookieBytes = 4 * (256 * 256 + 64 * 64);
+    static constexpr u32 cookieTable = cookieBytes * ProjectorImages::tiles;
     struct CookieSlot {
         u64 serial{};
         VkImageView view{};
     };
-    std::array<CookieSlot, ProjectorImages::count> cookies{};
+    std::array<CookieSlot, ProjectorImages::tiles> cookies{};
+    std::vector<u32> cookieOffsets, nextOffsets;
     u32 uploadCookies(Command&, VkSampler);
     bool enabled = envInt("BG3PT_TEXTURES", 1);
     struct Slot {

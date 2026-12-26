@@ -167,7 +167,7 @@ struct Restir {
     bool cloud(Command&, Geometry&, u32);
     VkSampler linearClamp{};
     u64 fogSerial{};
-    u32 fogPass{}, cookieMask{};
+    u32 fogPass{}, cookieCount{};
     bool permitHistory{}, cameraCut{};
     u32 weatherFlags{};
     GpuBuffer parameters{d}, work{d};

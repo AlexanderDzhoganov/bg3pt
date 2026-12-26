@@ -1,9 +1,10 @@
 #ifndef BG3PT_SKY_LAYOUT
 #define BG3PT_SKY_LAYOUT
+#include "atlas_layout.hlsli"
 static const uint2 SKY_SIZE=uint2(128,64);
 // One reserved material tile. The clear map is written before the cloud
 // dispatch. The final environment and direct transmittance are disjoint.
-static const uint SKY_START=32*(256*256+64*64)+20*65536;
+static const uint SKY_START=MATERIAL_START+20*65536;
 static const uint CLOUD_SHADOW=8192;
 static const uint CLEAR_START=16384;
 static const uint SOLAR_INDEX=8192; // relative to CLEAR_START

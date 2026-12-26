@@ -159,8 +159,17 @@ struct Layout {
 // Shared between deferred, volume and forward lighting. The deferred
 // descriptor array (set 1, binding 45) carries the projector colour masks.
 struct ProjectorImages {
-    static constexpr u32 binding = 45, count = 32;
-    std::array<VkDescriptorImageInfo, count> images{};
+    // Logical indices also count cubemaps. Only live 2D views need tiles.
+    static constexpr u32 binding = 45, limit = 8192, tiles = 32;
+    std::vector<VkDescriptorImageInfo> images;
+    u32 reserveRange(u32 first, u32 count) {
+        if (first >= limit || !count)
+            return 0;
+        count = std::min(count, limit - first);
+        if (images.size() < first + count)
+            images.resize(first + count);
+        return count;
+    }
 };
 struct Set {
     VkDescriptorPool pool{};

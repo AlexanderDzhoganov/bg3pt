@@ -11,7 +11,7 @@ struct Push {
     u32 tilesX, tilesY, strideX, strideY;
     u32 cells, listSize, lightCount, projectorCount;
     u32 candidates, spatial, flags, alphaBase;
-    u32 cookieMask;
+    u32 cookieCount;
     float previousForward[3];
     float previousRight[4], previousUp[4];
 };
@@ -911,7 +911,7 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
                 VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
-    p.cookieMask = cookieMask = geo.textures.uploadCookies(c, linearClamp);
+    p.cookieCount = cookieCount = geo.textures.uploadCookies(c, linearClamp);
     // The forward command buffer can be recorded before this one on a
     // different thread. Submit the frame index and dimensions in GPU order.
     constexpr auto queueStages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
@@ -1179,7 +1179,7 @@ bool Restir::fog(Command& c, Geometry& geo) {
         reuse = 0;
     c.stats.volumeHistory += reuse;
     p.flags = weatherFlags | (interleave ? 1u << 31 : 0u) | (split ? 1u << 30 : 0u);
-    p.cookieMask = cookieMask;
+    p.cookieCount = cookieCount;
     p.alphaBase = geo.maxTriangles;
     // Volumetric candidates have their own 3D grid and no dependency on
     // surface reservoirs. Reuse the tile constants for the probe extent.
