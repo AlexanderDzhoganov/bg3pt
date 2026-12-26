@@ -269,7 +269,8 @@ struct Command {
         Layered,
         Cutout20,
         Procedural,
-        Scrolling
+        Scrolling,
+        CameraFade
     };
     static bool hasCoverageMap(AlphaSource source) {
         return source == AlphaSource::Procedural || source == AlphaSource::Scrolling;
@@ -281,6 +282,8 @@ struct Command {
         if ((vertex == 0xeff2f50caedd3dedull && fragment == 0x67004afd4389e1c0ull) ||
             (vertex == 0x1896d4c0271e8c51ull && fragment == 0xaae364e8f41422e6ull))
             return AlphaSource::Scrolling;
+        if (vertex == 0x059ed414fd3b35c7ull && fragment == 0xe76935edb1ee5412ull)
+            return AlphaSource::CameraFade;
         return AlphaSource::None;
     }
     struct CoverageFunction {
@@ -308,7 +311,7 @@ struct Command {
         // bind different UV and opacity controls. Do not carry a sheet's
         // alpha test into another effect, even when it reuses that mesh.
         static constexpr u64 materialKey(u64 key, bool sheet, bool dissolve) {
-            return key ^ (dissolve ? 0xf6725aa3a0b83aa3ull : sheet ? 0x3f98d7a38ad95ea1ull : 0ull);
+            return key ^ (dissolve ? 0x9785727385647b3dull : sheet ? 0x3f98d7a38ad95ea1ull : 0ull);
         }
         u64 frame{};
         struct Programs {
@@ -322,7 +325,7 @@ struct Command {
         PendingPass pending;
         bool prepass{}, alphaTest{}, masked{}, casterPass{}, aoPass{}, particles{}, dissolve{}, panel{},
             foliage{};
-        bool strands{}, leafAtZero{}, dyed{}, transparent{}, extraUV{};
+        bool strands{}, leafAtZero{}, dyed{}, transparent{}, cameraFade{}, extraUV{};
         u32 stone{}, attributeStart{};
         AlphaSource alphaSource{};
         const AlphaInput* alphaInput{};

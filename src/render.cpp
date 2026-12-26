@@ -451,7 +451,8 @@ bool Renderer::beginDraw(Command& c, u32 vertices, u32 instances, u32 first, int
         if (indexed)
             key ^= (id(c.indices) + c.indexOffset) * 0x94d049bb133111ebull;
         key ^= (u64(first) << 32) ^ u32(offset) ^ (u64(vertices) * 1099511628211ull);
-        r.drawKey = key = Command::Cutouts::materialKey(key, r.particles, r.dissolve);
+        key = Command::Cutouts::materialKey(key, r.particles, r.dissolve);
+        r.drawKey = key;
         if (r.prepass) {
             r.masks->meshes.insert(key);
             if (geo.textures.traceMasks) {

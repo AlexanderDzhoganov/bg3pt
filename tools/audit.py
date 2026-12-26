@@ -32,7 +32,13 @@ def audit(folder):
     submitted=collections.Counter()
     frames=set()
     missing_colours=collections.Counter()
-    for line in (folder/"trace.txt").read_text().splitlines():
+    lines=(folder/"trace.txt").read_text().splitlines()
+    # The same position-only colour shader can follow two depth materials.
+    # Require the matching draw in the depth stream for a camera-only fade.
+    fade_depth=re.compile(r" (DrawIndexed \d+ \d+ -?\d+) vs=059ed414fd3b35c7 fs=e76935edb1ee5412 (vb=\S+ ib=\S+)")
+    fade_colour=re.compile(r" (DrawIndexed \d+ \d+ -?\d+) vs=48c0323ce1a0241a fs=7778b9d0631350c9 (vb=\S+ ib=\S+)")
+    fades={match.groups() for row in lines if "fs=e76935edb1ee5412 " in row and (match:=fade_depth.search(row))}
+    for line in lines:
         if line.startswith("submit ") and " stock=" in line:
             frame=re.search(r" frame (\d+) ", line)
             if frame:
@@ -67,6 +73,8 @@ def audit(folder):
             ops["coverage-draws"]+=1
             if " geom=empty " in line or " empty_mask=1 " in line:
                 ops["empty-surfaces"]+=1
+            elif " camera_fade=1" in line and (draw:=fade_colour.search(line)) and draw.groups() in fades:
+                ops["camera-occluders"]+=1
             elif not re.search(r" mask=1 uv=1 tile=[1-9]\d*\b",line):
                 ops["missing-opacity"]+=1
         if " geom=" in line and " geom=empty " not in line and " empty_mask=1 " not in line:

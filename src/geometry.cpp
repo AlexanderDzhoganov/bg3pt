@@ -504,6 +504,10 @@ void Geometry::retryCoverage(Command& c) {
         ranges[job.range].tile = 0;
         if (r.transparent) {
             ranges[job.range].empty = true;
+        } else if (r.cameraFade) {
+            // The feedback range is already in the cutout stream. Tile 0
+            // keeps all triangles opaque, just as on an immediate match.
+            batch.masked -= job.vertices / 3 * job.copies;
         } else {
             r.tile = Command::hasCoverageMap(r.alphaSource)
                          ? textures.makeMap(draw, job.start, job.vertices / 3 * job.copies)
@@ -535,7 +539,9 @@ void Geometry::retryCoverage(Command& c) {
         ++c.stats.recoveredMasks;
         if (job.event && job.event <= c.events.size()) {
             auto& line = c.events[job.event - 1].detail;
-            auto detail = r.transparent ? "uv=0 tile=0 empty_mask=1" : "uv=1 tile=" + std::to_string(r.tile);
+            auto detail = r.transparent  ? "uv=0 tile=0 empty_mask=1"
+                          : r.cameraFade ? "uv=0 tile=0 camera_fade=1"
+                                         : "uv=1 tile=" + std::to_string(r.tile);
             line.replace(job.text, job.length, detail + " recovered=1");
         }
     }

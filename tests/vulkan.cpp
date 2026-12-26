@@ -129,8 +129,14 @@ void checkWindInputs() {
     attributes[4].location = 0;
     for (u32 j = 0; j < 3; ++j)
         attributes[j].location = j + 1;
-    for (auto hash : {0xd94e0511dec7a414ull, 0xac2a7657ea925ae7ull, 0xca9b042801992b90ull}) {
-        attributes[3].location = hash == 0xca9b042801992b90ull ? 4u : 5u;
+    for (auto hash : {0xbf0b6a66c1eb5996ull, 0xb9828e8c8eb37760ull}) {
+        auto model = rigidLayout(ci, hash);
+        require(model.kind == VertexLayout::Uniform && model.position == 0 && model.parameter == 96,
+                "park model pose offset");
+    }
+    for (auto hash : {0xd94e0511dec7a414ull, 0xac2a7657ea925ae7ull, 0xca9b042801992b90ull,
+                      0xc9e08d36ad4f47c7ull, 0xd88329a434535551ull}) {
+        attributes[3].location = hash == 0xca9b042801992b90ull || hash == 0xc9e08d36ad4f47c7ull ? 4u : 5u;
         auto willow = rigidLayout(ci, hash);
         require(willow.wind && willow.kind == VertexLayout::Instances && willow.position == 0 &&
                     willow.matrices == 1 && willow.uvFormat == 1,
@@ -149,6 +155,8 @@ void checkWindInputs() {
         attributes[j].location = j;
     for (const auto& [hash, loc] : std::initializer_list<std::pair<Hash, u32>>{{0x3e54034ae387c1beull, 1},
                                                                                {0x86b9c014b70c9933ull, 0},
+                                                                               {0xbecdc841cfd765b0ull, 0},
+                                                                               {0xe51face876745eb8ull, 0},
                                                                                {0x708b43b8c34a0052ull, 0},
                                                                                {0x6b4269b7cdfb7a97ull, 2}}) {
         attributes[loc].location = 3;
@@ -2324,6 +2332,20 @@ struct SceneTest {
         geo.textures.matchAlpha(c, 1, 1);
         require(!r.alphaInput, "albedo fallback after unbinding image");
         r.capture = false;
+        r.drawKey = 889;
+        r.alphaSource = Command::coverageMaterial(0x059ed414fd3b35c7ull, 0xe76935edb1ee5412ull);
+        require(r.alphaSource == Source::CameraFade, "camera occluder depth material");
+        geo.textures.rememberAlpha(c, r.drawKey, 1, 0);
+        r.visibleMasks = r.masks;
+        r.alphaSource = Source::SkinnedProduct;
+        r.masked = true;
+        geo.textures.matchAlpha(c);
+        require(r.cameraFade && !r.masked && !r.transparent && !r.alphaInput,
+                "camera fade changes secondary visibility");
+        r.drawKey = 890;
+        r.masked = true;
+        geo.textures.matchAlpha(c);
+        require(!r.cameraFade && r.masked && !r.alphaInput, "camera fade leaked to unrelated mesh");
         r.drawKey = 99;
         d.memories.erase(view.memory);
         d.buffers.erase(view.buffer);

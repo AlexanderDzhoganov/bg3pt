@@ -17,6 +17,8 @@ VertexLayout::Source source(Hash hash, u32& param) {
     switch (hash) {
     // These use a model matrix at set 1, binding 0, plus per-vertex
     // displacements. Only the origin is usable before deformation.
+    case 0xbecdc841cfd765b0ull:
+    case 0xe51face876745eb8ull:
     case 0x3e54034ae387c1beull:
     case 0x86b9c014b70c9933ull:
     case 0x708b43b8c34a0052ull:
@@ -64,6 +66,10 @@ VertexLayout::Source source(Hash hash, u32& param) {
     case 0xc6c210c02a9bc06eull:
         param = 64;
         return VertexLayout::Uniform;
+    // The park's rigid and skinned variants share the model matrix
+    // and two vec4s before the index into the posed vertex stream.
+    case 0xbf0b6a66c1eb5996ull:
+    case 0xb9828e8c8eb37760ull:
     case 0xcd724503d926c0bcull:
     case 0xf65d1285216ec899ull:
     case 0x89ba4cc775045f65ull:
@@ -100,9 +106,11 @@ WindInput windInput(Hash hash) {
     case 0xe7104c216b25cf7full:
     case 0x52594ba5b4d0dc8dull:
         return {3, 0, 4};
+    case 0xd88329a434535551ull:
     case 0xd94e0511dec7a414ull:
     case 0xac2a7657ea925ae7ull:
         return {0, 1, 5};
+    case 0xc9e08d36ad4f47c7ull:
     case 0xca9b042801992b90ull:
     case 0x84566665cfb73089ull:
     case 0x11b8a7e5d76e8320ull:

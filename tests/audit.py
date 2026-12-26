@@ -41,6 +41,14 @@ class TestAudit(unittest.TestCase):
         self.assertEqual(self.problems(FRAME.replace("pt-refit", "pt-build")), [])
         self.assertEqual(self.problems(FRAME.replace("mode=8\n8 pt-refine 0", "mode=14")), [])
 
+    def test_camera_fade_requires_paired_depth(self):
+        depth = "  DrawIndexed 9 1 0 vs=059ed414fd3b35c7 fs=e76935edb1ee5412 vb=12+0 ib=13+0\n"
+        draw = ("  DrawIndexed 9 1 0 vs=48c0323ce1a0241a fs=7778b9d0631350c9 vb=12+0 ib=13+0"
+                " geom=stream ends=9:0 mask=0 uv=0 tile=0 camera_fade=1\n")
+        self.assertEqual(self.problems(FRAME + depth + draw), [])
+        for other in ("", depth.replace("12+0", "12+4"), depth.replace("e76935edb1ee5412", "235b414c67412f63")):
+            self.assertIn("1 masked draws missing opacity", self.problems(FRAME + other + draw))
+
     def test_hdr_shaft_handoff(self):
         suppressed = FRAME + "10 pass 0 1920x1080 scene suppressed=9\n"
         draw = "  Draw 3 1 0 vs=3dd6920422176467 fs=63f153b41c683df4"

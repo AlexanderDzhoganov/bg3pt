@@ -515,8 +515,12 @@ void TextureCache::rememberAlpha(Command& c, u64 mesh, u32 copies, u32 first) {
             return;
         texture = in.source == Source::BlueRamp ? 3 : 2;
     }
-    for (u32 j = 0; j < (product || in.source == Source::Layered || in.source == Source::Scrolling ? 2u : 1u);
-         ++j) {
+    // The camera fade uses a noise lookup to soften the view-dependent
+    // cutaway. That noise is not a surface property for secondary rays.
+    const u32 inputs = in.source == Source::CameraFade                                             ? 0u
+                       : product || in.source == Source::Layered || in.source == Source::Scrolling ? 2u
+                                                                                                   : 1u;
+    for (u32 j = 0; j < inputs; ++j) {
         auto tex = c.gfxSets.read(d, 1, texture + j);
         if (tex.type != ReadImage || !(in.serial[j] = sampledImage(d, tex.image)))
             return;
@@ -584,6 +588,7 @@ void TextureCache::rememberAlpha(Command& c, u64 mesh, u32 copies, u32 first) {
 void TextureCache::matchAlpha(Command& c, u32 copies, u32 first) {
     auto& r = c.raster;
     r.transparent = false;
+    r.cameraFade = false;
     r.alphaInput = nullptr;
     if (!enabled || r.alphaSource == Command::AlphaSource::None)
         return;
@@ -645,6 +650,15 @@ void TextureCache::matchAlpha(Command& c, u32 copies, u32 first) {
     }
     if (!in || in->ambiguous)
         return;
+    // The position-only colour pass is shared by meshes with genuine
+    // two-texture coverage and by opaque camera occluders. Only the matching
+    // depth material can tell them apart. Never fade a shadow as the camera moves.
+    if (r.alphaSource == Command::AlphaSource::SkinnedProduct &&
+        in->source == Command::AlphaSource::CameraFade) {
+        r.cameraFade = true;
+        r.masked = false;
+        return;
+    }
     // The same instanced colour variant follows two depth shaders.
     if (in->source != r.alphaSource &&
         !(r.alphaSource == Command::AlphaSource::Product && in->source == Command::AlphaSource::Single))
