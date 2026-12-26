@@ -1892,6 +1892,23 @@ struct SceneTest {
         right = average(w / 2, w);
         std::cout << "contact alpha transparent=" << left << " opaque=" << right << "\n";
         require(fullyLit(left) && right < .003f, "transparent contact shadow");
+        // Exercise the visibility query, not just the atlas writer.
+        // On this contact plane a missing texel falls back to depth,
+        // which accepts the card. Transparent texels must still pass.
+        for (u32 rgba : {0x01ffffffu, 0x7fffffffu, 0x80000000u, 0xffffffffu}) {
+            f.begin();
+            auto cb = f.c.handle;
+            d.vk.CmdFillBuffer(cb, geo.textures.atlas.buffer, TextureCache::offset(1),
+                               TextureCache::offset(2) - TextureCache::offset(1), rgba);
+            barrier(d, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            f.submit();
+            render(6);
+            float light = average();
+            require(rgba >> 31 ? light < .003f : fullyLit(light), "alpha cutoff at a depth contact");
+        }
+        // The ordering and wind tests below use the original split card.
+        texturedPlane(3.994f);
         if (geo.ordered) {
             reorderedCutouts();
             visibilityRefit();

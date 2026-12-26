@@ -292,6 +292,20 @@ The [isolated lighting test](build.md#isolated-lighting-timing) ran at 2560 × 1
 
 In the striped two-light case with an opacity mask, the two runs averaged 1.128 ms before and 1.089 ms after. The test with no local lights and an open view was sensitive to the GPU's idle clock. The benchmark now issues 384 extra warmup frames before recording that first case.
 
+### Opacity queries
+
+The shader checks ordinary material tiles before decoding terrain, vertex paint, animation or a packed mask. It also uses the triangle-only layout of the ray scene to skip checking for procedural geometry at each candidate intersection. The GPU test places a card 6 mm above the receiver and checks both sides of the alpha cutoff, the transmitting glass value and the missing-texture fallback.
+
+These are [isolated lighting timings](build.md#isolated-lighting-timing) on an RTX 4090 at 2560 × 1440. Each run recorded 84 frames per case after warmup. We took the median of four run medians per version in alternating order, then averaged the six cases per row across three light counts and two surface layouts. The times include GI, resolve and refinement.
+
+| Pilot spacing | Local lights | Masked card before | After | Change |
+| --- | --- | ---: | ---: | ---: |
+| 3 × 3, sampled glossy | 0, 1, 2 | 0.770 ms | 0.758 ms | −1.47% |
+| 3 × 3, sampled glossy | 3, 4, 9 | 0.993 ms | 0.981 ms | −1.20% |
+| 2 × 2, full glossy | 0, 1, 2 | 0.944 ms | 0.931 ms | −1.36% |
+
+All 18 masked cases were faster. The corresponding averages for an open view or a solid half-plane changed by −0.52% to +0.60%. These differences are small in a complete frame. A separate experiment storing sky visibility at the original pilot slowed the resolve pass and was dropped.
+
 ### Ray Reconstruction on Linux
 
 The [standalone NGX test](build.md#isolating-ray-reconstruction) used the game's Linux client and synthetic guides on the RTX 4090. The output was 3840 × 2160. The table shows two GPU medians per preset, once in each test order. Each run discarded 40 warmup frames and measured 378 Quality frames or 248 DLAA frames. The preset numbers are the [NVIDIA SDK hints](https://github.com/NVIDIA/DLSS/blob/v310.9.16/include/nvsdk_ngx_defs_dlssd.h).

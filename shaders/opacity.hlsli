@@ -29,6 +29,13 @@ uint texelAt(uint tri,float2 bary,bool opacityOnly=false){
     }
     float2 uv=float2((header>>10)&1023,header&1023)/1024.0;
     uint dx=asuint(vertices[tri*3+1].w),dy=asuint(vertices[tri*3+2].w);
+    if(tile<=1280){
+        uv+=deltaUV(dx)*bary.x+deltaUV(dy)*bary.y;
+        uint size=tile<=256?256:128;
+        uint2 px=uint2(frac(uv)*size);
+        uint offset=tile<=256?(tile-1)*65536:(256*65536+(tile-257)*16384);
+        return materialAtlas[MATERIAL_START+offset+px.y*size+px.x];
+    }
     if(terrainHeaderValid(header)){
         tile=terrainTile(header);
         float2 p=groundUV(header)*(1-bary.x-bary.y)+groundUV(dx)*bary.x+groundUV(dy)*bary.y;
@@ -67,15 +74,9 @@ uint texelAt(uint tri,float2 bary,bool opacityOnly=false){
         uint alpha=col && materialAtlas[index]?254:0;
         return (t&0xffffff)|(alpha<<24);
     }
-    if(tile>1280) {
-        uint2 ij=uint2(frac(uv)*1024);
-        uint index=MATERIAL_START+(tile-1281)*65536+ij.y*32+(ij.x>>5);
-        return (materialAtlas[index]&(1u<<(ij.x&31))) ? 0xfe808080u : 0u;
-    }
-    uint size=tile<=256?256:128;
-    uint2 px=uint2(frac(uv)*size);
-    uint offset=tile<=256?(tile-1)*65536:(256*65536+(tile-257)*16384);
-    return materialAtlas[MATERIAL_START+offset+px.y*size+px.x];
+    uint2 ij=uint2(frac(uv)*1024);
+    uint index=MATERIAL_START+(tile-1281)*65536+ij.y*32+(ij.x>>5);
+    return (materialAtlas[index]&(1u<<(ij.x&31))) ? 0xfe808080u : 0u;
 }
 float3 texelColor(uint t){
     return float3(t&255,(t>>8)&255,(t>>16)&255)/255.0;
@@ -88,8 +89,9 @@ bool covered(float3 position,uint2 size,uint index,float2 bary){
     // Any-hit queries only need alpha and the unknown-coverage sentinel.
     // Delay colour unpacking and three-layer paint until the closest hit.
     uint t=texelAt(index,bary,true);
-    if(t==TRANSMITTING_TEXEL)return false;
-    if(t!=0xffffffffu)return (t>>24)>=128;
+    // The transmitting sentinel has alpha 1. Only white with alpha
+    // 255 means unknown coverage and needs a camera depth lookup.
+    if(t!=0xffffffffu)return t>=0x80000000u;
     float z=dot(position,world.row[5].xyz);
     if(z<=cam.row[12].x)return true;
     float2 xy=float2(dot(position,world.row[3].xyz),dot(position,world.row[4].xyz));
@@ -99,8 +101,10 @@ bool covered(float3 position,uint2 size,uint index,float2 bary){
     float first=depth[uint2(uv*size)]*cam.row[12].y;
     return z+max(0.007,0.0015*z)>=first;
 }
+// Every BLAS uses triangle geometry. In a triangle-only ray query
+// the only candidates returned by Proceed are non-opaque triangles.
 #define CHECK_CUTOUT_IF(q,ray,size,accept) while(q.Proceed()){ \
-    if(q.CandidateType()==CANDIDATE_NON_OPAQUE_TRIANGLE && (accept) && \
+    if((accept) && \
         covered(ray.Origin+ray.Direction*q.CandidateTriangleRayT(),size,triangleBase(q.CandidateInstanceID())+q.CandidatePrimitiveIndex()+q.CandidateGeometryIndex()*BG3PT_ALPHA_BASE,q.CandidateTriangleBarycentrics()))q.CommitNonOpaqueTriangleHit(); \
 }
 #define CHECK_CUTOUT(q,ray,size) CHECK_CUTOUT_IF(q,ray,size,true)
