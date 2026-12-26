@@ -150,7 +150,8 @@ def sections(folder, measured=None):
             sources = light.read(w*depth*16)
             coefficients = mist.read(w*depth*8)
             for x in range(w):
-                near, trans, weight, energy = start, 1., 0., 0.
+                near, trans, weight = start, 1., 0.
+                red_light = green_light = blue_light = 0.
                 layers = 0
                 for z in range(depth):
                     r, green, b, far = struct.unpack_from("<4f", sources, (x*depth+z)*16)
@@ -168,7 +169,9 @@ def sections(folder, measured=None):
                     segment = -math.expm1(-sigma*dt)/sigma if sigma else dt
                     amount = trans*segment/8192
                     weight += amount*(.2126*sr+.7152*sg+.0722*sb)
-                    energy += amount*(.2126*sr*r+.7152*sg*green+.0722*sb*b)
+                    red_light += amount*sr*r
+                    green_light += amount*sg*green
+                    blue_light += amount*sb*b
                     trans *= math.exp(-sigma*dt)
                     near = far
                     layers += 1
@@ -177,17 +180,30 @@ def sections(folder, measured=None):
                 elif weight <= 0:
                     empty += 1
                 else:
+                    energy = .2126*red_light+.7152*green_light+.0722*blue_light
                     transmitted.append(trans)
                     scattered.append(energy)
                     received.append(energy/weight)
                     dark += energy == 0
                     if measured is not None:
-                        measured[(row, x)] = (layers, weight, energy)
+                        measured[(row, x)] = layers, weight, energy, near, (red_light, green_light, blue_light)
     units = "path length" if props[20] == 2 else "legacy grid depth"
-    return dict(frame=frame, grid=[w, h, depth, rows], intervals=units, measured=len(received), clipped=clipped, empty=empty,
+    return dict(frame=frame, grid=[w, h, depth, rows], intervals=units, exposure=exposure,
+                measured=len(received), clipped=clipped, empty=empty,
                 dark=dark, transmission=percentiles(transmitted) if received else {},
                 incident=percentiles(received) if received else {},
                 scattered=percentiles(scattered) if received else {})
+
+
+def _scattered_rgb(pairs, exposure_ratio):
+    """Compare integrated RGB energy before and after the camera's pre-exposure."""
+    ratios = []
+    for channel in range(3):
+        reference = math.fsum(a[channel] for a, _ in pairs)
+        traced = math.fsum(b[channel] for _, b in pairs)
+        ratios.append(traced/reference if reference > 1e-7 else None)
+    return dict(columns=len(pairs), scene=ratios,
+                pre_exposed=[r*exposure_ratio if r is not None else None for r in ratios])
 
 
 def compare_sections(reference, candidate):
@@ -198,17 +214,28 @@ def compare_sections(reference, candidate):
     if stock["grid"] != replacement["grid"] or stock["intervals"] != replacement["intervals"]:
         raise ValueError("Mismatched fog grid or depth units")
     ratios = {"weight": [], "incident": [], "scattered": []}
+    bands = {"all": []}
     for key in columns[0].keys() & columns[1].keys():
-        depth, weight, energy = columns[0][key]
-        other_depth, other_weight, other_energy = columns[1][key]
+        depth, weight, energy, distance, rgb = columns[0][key]
+        other_depth, other_weight, other_energy, _, other_rgb = columns[1][key]
         if abs(depth-other_depth) > 1 or min(weight, other_weight, energy) <= 1e-7:
             continue
+        # A long view can acquire a colour cast that is nearly invisible
+        # in the median over the whole scene. Group by the reference
+        # column's end distance, keeping the complete integral in each.
+        bands["all"].append((rgb, other_rgb))
+        if stock["intervals"] == "path length":
+            band = ("under_15m" if distance < 15 else "15_to_40m" if distance < 40 else
+                    "40_to_90m" if distance < 90 else "90m_and_over")
+            bands.setdefault(band, []).append((rgb, other_rgb))
         ratios["weight"].append(other_weight/weight)
         ratios["scattered"].append(other_energy/energy)
         ratios["incident"].append((other_energy/other_weight)/(energy/weight))
     if not ratios["incident"]:
         raise ValueError("No lit reference columns matched the candidate")
+    exposure_ratio = replacement["exposure"]/stock["exposure"]
     return dict(reference=stock, candidate=replacement, matched=len(ratios["incident"]),
+                scattered_rgb={k: _scattered_rgb(v, exposure_ratio) for k, v in sorted(bands.items())},
                 dark=sum(v < .25 for v in ratios["incident"]),
                 ratios={k: percentiles(v, (1, 10, 50, 90, 99)) for k, v in ratios.items()})
 

@@ -62,6 +62,34 @@ class Benchmark(unittest.TestCase):
                 record(folder, 37)
             self.assertEqual(list(folder.iterdir()), [])
 
+    def test_fog_rgb_by_distance(self):
+        with TemporaryDirectory() as name:
+            folder = Path(name)
+            stock, pt = folder/"stock", folder/"pt"
+            dims = (4, 16, 1, 16, 381)
+            for root, exposure in ((stock, .01), (pt, .02)):
+                root.mkdir()
+                # No light in the reference red channel. Only the
+                # farthest columns change blue intensity.
+                cells = [struct.pack("<4f", 0, 1, 2 if root == pt and d >= 90 else 1, d)
+                         for d in (4, 15, 40, 90)]
+                (root/"volume.bin").write_bytes(struct.pack("<5I3f", *dims, exposure, 0, 0)
+                                                 + b"".join(cells)*16)
+                (root/"medium.bin").write_bytes(struct.pack("<8I", *dims, 2, 0, 0)
+                                                 + struct.pack("<4e", 8192, 8192, 8192, 0)*64)
+            colors = fog.compare_sections(stock, pt)["scattered_rgb"]
+            self.assertEqual(colors["all"]["columns"], 64)
+            self.assertAlmostEqual(colors["all"]["scene"][2], 1+90/149)
+            for band in ("under_15m", "15_to_40m", "40_to_90m"):
+                self.assertEqual(colors[band]["columns"], 16)
+                self.assertEqual(colors[band]["pre_exposed"], [None, 2, 2])
+            self.assertEqual(colors["90m_and_over"]["scene"], [None, 1, 2])
+            self.assertEqual(colors["90m_and_over"]["pre_exposed"], [None, 2, 4])
+            for root in (stock, pt):
+                path = root/"medium.bin"
+                path.write_bytes(struct.pack("<8I", *dims, 1, 0, 0)+path.read_bytes()[32:])
+            self.assertEqual(list(fog.compare_sections(stock, pt)["scattered_rgb"]), ["all"])
+
     def test_medium_sections(self):
         with TemporaryDirectory() as name:
             folder = Path(name)
