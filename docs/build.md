@@ -94,6 +94,8 @@ The final `0` chooses the most recent local save. You can substitute `--file "/p
 
 For early Act 1 tests, `nest` looks into the Owlbear Nest, `goblins` leads to the Goblin Camp courtyard and `emerald` takes the party to the stone steps in Emerald Grove. Choose `grove` for the Sacred Pool. The Owlbear Nest is useful for checking the shafts of light above the water.
 
+In Act 1, use `sussur` for the tree in the Underdark. In Act 2, compare the mist over the Moonrise Towers docks (`wharf`) with the archway at Reithwin Tollhouse (`tollhouse`). In the Lower City, try the courtyard at Jannath’s Estate (`estate`), the walkway outside Flymm Cargo (`cargo`) and the interior of the Devil’s Fee (`curios`). Starting from a save in the same act helps keep local NPCs and objects consistent.
+
 Use `--scene monastery` for the waypoint outside Rosymorn and `--scene cloister` for its courtyard. The other comparison positions include `sanctum`, `battlefield`, `lookout`, `crossing` and `fortress`. The coordinates come from saves loaded in the corresponding areas. A direct load at Wyrm's Lookout reproduces the night view at the end of Act 2. A jump to that coordinate from a different act can trigger story events.
 
 Use `--at-save` to take your test party to the first character's coordinates in another save. Only the destination comes from that file. Your starting save supplies the characters and story state. This is useful when comparing the same hair and armour across locations. `--file` alone loads the other party and story as well.
