@@ -144,6 +144,19 @@ There is a performance cost in the native 4K dialogue. Across three 433-frame ru
 
 ## Timing
 
+### GI visibility queries
+
+Sky connections and connections to finite surfaces now use the same ray query loop. Each keeps its own origin, direction and distance limits. This lets adjacent pixels that chose different kinds of paths traverse the scene together.
+
+The [isolated lighting test](build.md#isolated-lighting-timing) ran at 2560 × 1440 on an RTX 4090, with 72 timed frames per case after warmup and two runs per version in opposite orders. Each row averages the relative change in the median time across nine combinations of zero to two local lights and three blocker arrangements. The total covers GI, resolve and refinement. These timings exclude the game, geometry builds, reconstruction and display.
+
+| Test surface | Resolve time | Total time |
+| --- | ---: | ---: |
+| Uniform | −3.8% | −2.5% |
+| Material stripes | −4.7% | −2.9% |
+
+In the striped two-light case with an opacity mask, the two runs averaged 1.128 ms before and 1.089 ms after. The test with no local lights and an open view was sensitive to the GPU's idle clock. The benchmark now issues 384 extra warmup frames before recording that first case.
+
 ### Ray Reconstruction on Linux
 
 The [standalone NGX test](build.md#isolating-ray-reconstruction) used the game's Linux client and synthetic guides on the RTX 4090. The output was 3840 × 2160. The table shows two GPU medians per preset, once in each test order. Each run discarded 40 warmup frames and measured 378 Quality frames or 248 DLAA frames. The preset numbers are the [NVIDIA SDK hints](https://github.com/NVIDIA/DLSS/blob/v310.9.16/include/nvsdk_ngx_defs_dlssd.h).
@@ -340,7 +353,9 @@ An RTX 3090 running Windows passed the standalone renderer, DLL, buffer device a
 | 2560 × 1440 | 3840 × 2160 | Quality (2) | 0.001147 |
 | 3840 × 2160 | 3840 × 2160 | DLAA (5) | 0.001147 |
 
-The constant input checks that RR returns the expected signal. It cannot establish detail preservation, motion quality or frame rate in BG3. Feature release succeeded. NGX shutdown stalled while logging telemetry in the remote session, including in an independent SDK-only test. A watchdog stopped the test hosts. The actual Windows game has not been tested.
+A longer run of preset F discarded 40 warmup frames and measured 118 Quality frames and 78 DLAA frames. Both runs reproduced the error bound above and released the features successfully. A constant signal cannot establish detail preservation, motion quality or frame rate in BG3.
+
+NGX shutdown stalled in the remote session. The last log line indicated that the SDK was sending shutdown telemetry. A standalone initialization and shutdown test without the layer still had not returned after 247 seconds. The same issue occurred without the feature DLLs next to the executable. A watchdog stopped the test hosts. These checks do not establish the cause of the stall or how it affects the Windows game, which remains untested.
 
 ## Limits
 

@@ -175,18 +175,22 @@ float footprint(Surface s) {
     return max(size.x,size.y);
 }
 bool visibleConnection(Surface s,Path p,Connection c) {
-    if(p.environment)return unblocked(s,c.direction,c.distance);
+    // Environment and finite samples often share a wave. Traverse them
+    // together, with the same endpoints used by their separate tests.
     float eps=offsetFor(s.p);
-    float3 a=pathOrigin(s,c.direction);
-    float3 b=p.endpoint+p.normal*min(offsetFor(p.endpoint),c.distance*0.1);
-    float3 d=b-a;
-    float len=length(d);
-    if(len<eps)return true;
     RayDesc ray;
-    ray.Origin=a;
-    ray.TMin=eps*0.5;
-    ray.TMax=max(eps,len-0.5*eps);
-    ray.Direction=d/len;
+    ray.Origin=pathOrigin(s,c.direction);
+    ray.TMin=eps*.5;
+    ray.Direction=c.direction;
+    ray.TMax=max(eps,c.distance-2*eps);
+    if(!p.environment){
+        float3 b=p.endpoint+p.normal*min(offsetFor(p.endpoint),c.distance*.1);
+        float3 d=b-ray.Origin;
+        float len=length(d);
+        if(len<eps)return true;
+        ray.TMax=max(eps,len-.5*eps);
+        ray.Direction=d/len;
+    }
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
     q.TraceRayInline(scene,RAY_FLAG_NONE,params.mode==11?3:7,ray);
     CHECK_CUTOUT(q,ray,params.size)

@@ -241,6 +241,20 @@ The geometry summary separates full builds from refits, counts particle builds a
 
 For a short diagnostic run, `BG3PT_TRACE_MOTION=1` samples one vertex in every 128 triangles. Set `BG3PT_TRACE_MOTION=2` to sample triangle centroids at a stride of eight for narrow meshes. The dense setting increases readback cost. Both settings log the four draws with the most displaced samples after a refit. Each record includes a vertex shader identifier, mesh and instance references, and the previous owner of a sample at the same primitive offset. It also samples new mesh uploads every eight frames and records any batch of at least 16 jobs. For each category, the two counts give the number of acceleration structures and their total triangles. During timing it also reports unique mesh requests over 300 frames, including those that exceeded the cache. `distinctPositions` is the minimum storage in triangles if opaque surfaces could share geometry across material variants. The diagnostic adds GPU readback and logging. Leave it off during timing runs.
 
+## Isolated lighting timing
+
+Run these commands on a quiet GPU to time GI, resolve and refinement without launching BG3. The test runs at 2560 × 1440 and reports the median of each GPU timestamp interval in milliseconds. Use the same binary and vary only the shaders for comparisons. The full renderer tests still run with Vulkan validation enabled.
+
+```bash
+for edges in 0 1; do
+    BG3PT_BIN="$PWD/build" BG3PT_DATA="$PWD/build/testdata" \
+    BG3PT_TEST_VALIDATION=0 BG3PT_BENCHMARK=72 \
+    BG3PT_BENCHMARK_CUTOUTS=1 BG3PT_BENCHMARK_EDGES="$edges" build/test_renderer
+done
+```
+
+Blockers 0, 1 and 2 use an open view, a partial solid occluder and an opacity mask, respectively. Test the actual game separately before making frame rate claims.
+
 ## Isolated geometry timing
 
 After building the test targets, use the device you want to measure and leave the main geometry capacity at its default. The following command limits the unrelated rigid mesh cache, then times 20 full builds and 140 refits per setting. It compares separate and batched Vulkan commands in a single process.

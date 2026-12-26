@@ -5245,6 +5245,12 @@ struct SceneTest {
                     }
                     f.submit();
                 };
+                // One short warmup leaves an idle GPU at low clocks for
+                // much of the first measurement. Keep batches small so
+                // their descriptors are recycled before the next submit.
+                if (!n && !blocker)
+                    for (int warm = 0; warm < 8; ++warm)
+                        batch(48);
                 batch(6);
                 c.events.clear();
                 t.used = 0;
