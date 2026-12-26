@@ -78,6 +78,24 @@ The table shows mean brightness in the final 8-bit image, sampled at the hair ma
 
 In the first Steam test, Tav’s close view averaged 227 and 55% of the hair samples exceeded 235. No sampled hair in the revised close view exceeded 235. The rear view still has less contrast than stock. These comparison images use 4K DLAA on the Linux RTX 3090. The shader estimates strand escape at 41% and limits broad scattering by the remaining energy after transmission. The same escape estimate feeds the RR guide.
 
+### Foliage and fog in daylight
+
+The [leaf transmission model](design.md#light-through-leaves) reads a profile from the clustered material table. The Vulkan test selected the last of 256 profiles. Increasing the thickness from zero to three diffusion lengths reduced the red signal from 0.254 to 0.074, a ratio of 0.292 against the analytic 0.288. Updating the profile to black removed the transmitted signal. The tests also exercise colored GI, invalid entries and replay after a rejected cluster sequence.
+
+These Linux captures use stock and mode 8 at 3840 × 2160 with DLAA. Each sample is a matched surface in a pair of final screenshots. The last three columns use 8-bit display values. Exposure, vegetation and clouds can change between captures. These values flag visible differences. Ray tracing can produce different shadows and bounced light even when the input materials match.
+
+| Scene | Matches | Stock luma | ReSTIR luma | Mean absolute luma difference |
+| --- | ---: | ---: | ---: | ---: |
+| Forest | 1,525 | 84.00 | 84.21 | 10.96 |
+| Under the canopy | 1,380 | 80.41 | 78.99 | 12.83 |
+| Bloomridge Park | 1,715 | 92.44 | 100.77 | 18.81 |
+| Emerald Grove stairs | 2,188 | 66.00 | 74.98 | 15.47 |
+| Goblin Camp | 2,092 | 70.02 | 80.66 | 12.99 |
+
+The forest still has too much blue in the distance. In the canopy view, the integrated blue fog signal on paths of at least 90 m was 1.87 times stock before exposure. Separate direct and indirect runs gave 0.37 and 1.50 respectively. In the park, paths shorter than 15 m were dimmer than stock. Use `tools/fog.py --compare-sections` to check the linear channels before and after exposure.
+
+Two 41-second turns at a 24 FPS cap each covered 984 frames. Lighting, fog history and RR were present throughout both. Emerald Grove had no missing masks. The park had four frames with missing masks, up to 13 per frame. Two cloud recordings in the grove and three in the park arrived late. The frame cap lets us test continuity. See the uncapped runs below for throughput.
+
 ### Direct light from a partially sampled list
 
 A synthetic scene has two local emitters. One contributes to the surface and the other has zero intensity. With one candidate per frame, discarding the zero-weight histories favored the bright samples. The renderer now counts a dark estimate when its receiver and source list are still valid. Each cell records a compact identifier for all its emitters. Changes to a light slot or its on/off state invalidate the old estimates, including ones that selected a different light. As with other compact tags, collisions are possible.
