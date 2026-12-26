@@ -105,7 +105,7 @@ bool Inputs::resolve(Device& d, const BoundSets& bound, const BoundSets* next) {
                (x.type == UBO || x.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC);
     };
     // Optional sky masks are authored textures in the lighting set. A
-    // missing or placeholder-only pair keeps the traced volume column.
+    // missing or placeholder-only pair keeps the level-scaled volume shadow.
     solarMask[0] = solarMask[1] = {};
     if (uniform(lighting, 400)) {
         if (auto rows = d.mapped(lighting.buffer, 400)) {

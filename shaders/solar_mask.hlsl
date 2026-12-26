@@ -27,6 +27,9 @@ bool coordinates(float3 origin,uint layer,out float2 uv) {
     if(d<0)return false;
     float t=b>0?-c/max(1e-5,b+sqrt(d)):sqrt(d)-b;
     uv=0.5+shell.xy+(p.xz+t*dir.xz)*(0.5*shell.w);
+    // The projected sky textures run from east to west. Apply the
+    // horizontal reflection to the fully offset texture coordinates.
+    uv.x=1-uv.x;
     return all(isfinite(uv));
 }
 
@@ -54,5 +57,5 @@ void main(uint2 xy:SV_DispatchThreadID) {
     // authored layer alone determine its shadow on the ground.
     float direct=lerp(1,volume,saturate(world.row[15].z));
     float result=direct*(1-saturate(world.row[13].w*opacity));
-    field[CLOUD_SHADOW+i]=asuint(valid && isfinite(result)?result:volume);
+    field[CLOUD_SHADOW+i]=asuint(valid && isfinite(result)?result:direct);
 }

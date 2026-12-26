@@ -572,7 +572,7 @@ bool Restir::create(u32 w, u32 h, bool performance) {
         !clouds.create("cloud",
                        {UBO, UBO, SSBO, ReadImage, ReadImage, ReadImage, ReadImage, ReadImage,
                         VK_DESCRIPTOR_TYPE_SAMPLER, WriteImage, SSBO, SSBO, SSBO, UBO, SSBO},
-                       20))
+                       24))
         return false;
     if (!emitters.create("emitters", {UBO, UBO, UBO, UBO, SSBO, SSBO, SSBO, SSBO, SSBO}, sizeof(EmitterGrid)))
         return false;
@@ -709,7 +709,7 @@ bool Restir::cloud(Command& c, Geometry& geo, u32 mode) {
         serial ^= u64(hazePercent) << 48;
     }
     bool reuse = cloudPass && cloudFrame + 1 == frame && cloudSerial == serial && mode == cloudMode;
-    u32 push[] = {w, h, cloudPass, u32(reuse), mode};
+    u32 push[] = {w, h, cloudPass, u32(reuse), mode, u32(authoredClouds)};
     args[10] = cloudHistory[(cloudPass + 1) & 1];
     args[11] = cloudHistory[cloudPass & 1];
     const auto offset = TextureCache::offset(TextureCache::skyTile);

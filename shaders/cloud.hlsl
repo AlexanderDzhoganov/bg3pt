@@ -3,7 +3,7 @@
 
 struct TimeInfo { float x; };
 struct Weather {float4 row[16];};
-struct Frame {uint2 size; uint number,reuse,mode;};
+struct Frame {uint2 size; uint number,reuse,mode,authored;};
 [[vk::push_constant]] ConstantBuffer<Frame> frame;
 [[vk::binding(0)]] ConstantBuffer<Lighting> world;
 [[vk::binding(1)]] ConstantBuffer<Weather> weather;
@@ -296,9 +296,13 @@ void main(uint2 xy:SV_DispatchThreadID) {
         if(any(xy>=SKY_SIZE))return;
         if(all(xy<SHADOW_WIDTH)) {
             uint col=xy.y*SHADOW_WIDTH+xy.x;
-            uint transmission=asuint(shadowColumn(xy));
-            skyBuffer[RAW_CLOUD_SHADOW+col]=transmission;
-            skyBuffer[CLOUD_SHADOW+col]=transmission;
+            // A level can disable volume shadows even when it supplies
+            // no projected mask. Retain the unscaled column for diagnostics
+            // and for projection, which can run more than once per field.
+            float transmission=shadowColumn(xy);
+            float strength=frame.authored?saturate(world.row[15].z):1;
+            skyBuffer[RAW_CLOUD_SHADOW+col]=asuint(transmission);
+            skyBuffer[CLOUD_SHADOW+col]=asuint(lerp(1,transmission,strength));
         }
         float3 view=skyDirection((xy+0.5)/SKY_SIZE);
         float4 cloud=traceCloud(view,xy,SKY_SIZE,frame.size.x*frame.size.y);

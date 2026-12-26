@@ -140,7 +140,7 @@ The default `BG3PT_GI_REUSE=2` draws a previous receiver from the reprojected pi
 
 Use the same save and camera for each run. Allow several seconds for exposure to settle after switching lighting modes. Modes 6 through 8 keep the game's exposure adaptation and tone mapping. When the expected 64 × 64 exposure pass is present, BG3PT averages small groups of samples in linear light before measuring their brightness in stops. Otherwise a single black ray can make an entire scene appear brighter. A frame capture records this pass as `pt-meter`. Set `BG3PT_METER=0` for the original meter or choose a group size with `1` (2 × 2), `2` (4 × 4) or `3` (8 × 8). These are samples in the metering grid, so no filtering is applied to the displayed image.
 
-Directional cloud masks authored for a level are projected onto the lighting grid when available. `pt-solar-mask` marks this pass. It replaces the corresponding part of cloud attenuation to avoid a second shadow on the same rays. Set `BG3PT_AUTHORED_CLOUDS=0` to compare with the simulated clouds alone. With stage timestamps enabled, use the `meter` and `authored_clouds` files next to `mode` to change these controls during a test.
+Directional cloud masks authored for a level are projected onto the lighting grid when available. `pt-solar-mask` marks this pass. The game's cloud shadow strength applies even where no mask is supplied. A level can keep the clouds visible without dimming the ground. A valid projected mask then applies its own attenuation once. Set `BG3PT_AUTHORED_CLOUDS=0` to compare with the simulated clouds alone. With stage timestamps enabled, use the `meter` and `authored_clouds` files next to `mode` to change these controls during a test.
 
 ### Sampling at 4K
 

@@ -3352,14 +3352,23 @@ struct SceneTest {
                                 a == &shape ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D};
         }
         auto axis = world[0], sky = world[10];
-        GpuBuffer dome{d};
-        bool measureDome = false;
+        GpuBuffer dome{d}, pattern{d};
+        bool measureDome = false, asymmetric = false;
         world[0] = {0, 1, 0, 0};
         auto run = [&](float coverage, float farZ, u32 mode, bool consecutive = false) {
             if (!consecutive)
                 ++d.frame;
             f.begin();
-            clear(field, {coverage, 0, 1, 1});
+            if (asymmetric) {
+                field.transition(c.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+                VkBufferImageCopy copy{};
+                copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                copy.imageExtent = field.size;
+                d.vk.CmdCopyBufferToImage(c.handle, pattern.buffer, field.image, VK_IMAGE_LAYOUT_GENERAL, 1,
+                                          &copy);
+            } else {
+                clear(field, {coverage, 0, 1, 1});
+            }
             clear(shape, {1, 1, 1, 1});
             clear(depth, {farZ, 0, 0, 0});
             clear(cloud, {});
@@ -3413,6 +3422,20 @@ struct SceneTest {
             world[20] = world[22] = {};
             auto transmission = [&](float cover) { return std::bit_cast<float>(run(cover, 1, 8)[3]); };
             require(std::abs(transmission(0) - .8f) < .001f, "directional mask blend");
+            // Only the left column is opaque. The two offsets move
+            // the sample to opposite sides of the projected texture.
+            constexpr u32 columns[] = {255, 0, 255, 0};
+            require(pattern.create(sizeof(columns), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true), "mask pattern");
+            std::memcpy(pattern.ptr, columns, sizeof(columns));
+            world[13][2] = 0;
+            world[19][3] = .00001f;
+            asymmetric = true;
+            world[19][0] = .25f;
+            require(std::abs(transmission(0) - .2f) < .002f, "east mask offset");
+            world[19][0] = -.25f;
+            require(std::abs(transmission(0) - 1) < .002f, "west mask offset");
+            world[19][0] = 0;
+            asymmetric = false;
             world[13][2] = 1;
             require(std::abs(transmission(0) - .2f) < .001f, "second mask independent of cloud volume");
             world[21][2] = 0;
@@ -3421,8 +3444,18 @@ struct SceneTest {
             world[15][2] = .5f;
             auto projected = transmission(1);
             v.solarMask[0] = v.solarMask[1] = {};
+            auto withoutMask = transmission(1);
+            world[15][2] = 1;
             auto raw = transmission(1);
+            std::cout << "overcast factor=" << raw << " scaled=" << withoutMask << "\n";
+            require(raw > 0 && raw < .1f, "clouds at full shadow strength");
+            require(std::abs(withoutMask - (.5f + .5f * raw)) < .001f, "partial unprojected cloud shadow");
             require(std::abs(projected - (.1f + .1f * raw)) < .001f, "double-applied cloud shadow");
+            world[15][2] = 0;
+            require(transmission(1) == 1, "disabled shadows still dimmed unprojected sunlight");
+            restir.authoredClouds = false;
+            require(std::abs(transmission(1) - raw) < .001f, "unscaled cloud diagnostic");
+            restir.authoredClouds = true;
             std::copy(saved.begin(), saved.end(), world + 13);
         }
         auto empty = run(0, 1, 8);
@@ -3463,9 +3496,7 @@ struct SceneTest {
         require(!hidden[0] && !hidden[1] && hidden[2], "cloud behind geometry");
         auto unlit = run(1, 1, 14);
         require(!unlit[0] && unlit[1] && !unlit[2], "transport-off cloud radiance");
-        auto shadow = std::bit_cast<float>(lit[3]);
-        require(std::bit_cast<float>(empty[3]) == 1 && shadow < 0.1f && shadow > 0,
-                "clouds must attenuate direct sunlight at ground level");
+        require(std::bit_cast<float>(empty[3]) == 1, "clear sky dimmed direct sunlight");
         world[10] = {};
         // A zero-intensity second layer must completely mask the first
         // in the indirect lighting environment as well as the visible sky.
@@ -3513,8 +3544,7 @@ struct SceneTest {
             require(std::abs(measured - exact) < 0.004, "atmospheric extinction");
         }
         std::cout << "atmospheric transmittance=" << std::bit_cast<float>(clean[4]) << " "
-                  << std::bit_cast<float>(clean[5]) << " " << std::bit_cast<float>(clean[6])
-                  << " overcast factor=" << shadow << "\n";
+                  << std::bit_cast<float>(clean[5]) << " " << std::bit_cast<float>(clean[6]) << "\n";
         auto heights = params[14];
         auto distances = params[10];
         params[14] = {2500, 3500, 0, 1};
