@@ -150,6 +150,24 @@ The tollhouse mist still had 38% too much green light before exposure. In the vi
 
 A video memory warning interrupted the launcher during startup. The game continued in the isolated session. Gamescope crashed on shutdown after the captures. The journal for that exit identified Gamescope and recorded no game crash.
 
+### Tent shadows and additional interiors
+
+At the wilderness camp two instanced boxes crossed the lower half of a tent. Neither box left its material in the camera samples. Converting their bounds to solid triangles blocked paths to the sky and the sun. The capture now leaves that specific 36-index draw in the raster pass and skips its triangles for tracing. Other indexed draws, other shaders and the game's dedicated dark blockers still cast shadows.
+
+On the first tent, eight patches matched in all four captures in probe columns 16–19 and rows 7–9. Mean display luma rose from 14.0 to 50.5. Stock measured 85.0 and 86.8. The sharp black band disappeared, though the interior remains darker. Across 1,799 common patches in the whole view, mean absolute error against the second stock capture fell from 17.14 to 16.07. Two stock captures differed by 1.62 on average. Clothing, movement and exposure can affect individual patches.
+
+The table uses fresh pairs at native 3840 × 2160 with DLAA. Each measurement averages 15 × 15 pixels around a probe with a matching surface. Values are display luma on a 0–255 scale. Both camp pairs in this table used the box fix.
+
+| View | Matches | Stock | BG3PT | Mean absolute difference |
+| --- | ---: | ---: | ---: | ---: |
+| Wilderness camp | 1,971 | 124.30 | 120.48 | 16.54 |
+| Wyrm’s Crossing campsite | 1,828 | 112.60 | 108.14 | 6.96 |
+| The Risen Road | 1,575 | 111.09 | 109.60 | 12.48 |
+| Soft-Step Trial | 2,181 | 42.61 | 38.65 | 7.84 |
+| Moonrise throne room | 2,068 | 67.54 | 79.46 | 12.29 |
+
+For the throne room, one zoom step cleared a foreground beam in both views. The room remains too bright, particularly around the throne and pillars.
+
 ### Instance counts in diagnostic captures
 
 Of 47 frame traces with matching lighting probes, 24 had an instance count that differed from the recorded acceleration structure build. A draw worker could replace the CPU list before the probe read its size. In the village frame, for example, the trace showed 5,471 instances while the probe reported 5,722. This can assign blockers to the wrong group and affects earlier instance counts. The lighting rays themselves traversed the GPU scene.
@@ -302,6 +320,12 @@ In five alternating runs of seven 3840 × 2160 DLAA captures, the mean count of 
 There is a performance cost in the native 4K dialogue. Across three 433-frame runs at 24 FPS, median GPU time for GI plus reflection refinement was 17.76, 16.67 and 17.78 ms with the grid on, off and on. These were native DLAA captures. See the [4K Quality measurements](#timing) for the lower internal resolution.
 
 ## Timing
+
+### Tracking duplicate shadow casters
+
+A mesh can appear in the camera and several shadow cascades. The CPU now reuses the table of placements and rounds transforms consistently on both sides of zero. The table grows on demand. A developer capture reports the number of unique CPU entries as `hostPlacements` in the `rigid arena` line. The wilderness camp frame had 923 entries.
+
+An isolated Linux C++ test timed key calculation and insertion with thread CPU time, including table reset. It rotated the order of the implementations, discarded a warmup round and took the middle of 14 measurements. With 12,500 inputs and every fifth placement repeated, the original code took 630 µs and the new code took 137 µs. A regular grid of 12,500 distinct placements of one mesh took 623 and 135 µs respectively. Keys and unique counts agreed on both sets. These large synthetic workloads exclude game logic, transform readback, GPU processing and waiting for presentation. They cannot establish a frame rate gain.
 
 ### GI visibility queries
 

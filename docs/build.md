@@ -96,6 +96,8 @@ For early Act 1 tests, `nest` looks into the Owlbear Nest, `goblins` leads to th
 
 Use `village` for the Blighted Village near the ruined houses. Look for tree trunks cut away by the camera. Compare the light on the cut surface and the shadow from the full tree on the road.
 
+Use `camp` to check the light under tents in the wilderness camp or `plains` to compare tree shadows on the Risen Road. In Act 2, try `softstep` for the Soft-Step Trial or `hall` for the Moonrise throne room. If the camera is behind a beam, zoom in one step before capturing either view. In Act 3, use `wyrmcamp` for the campsite near Wyrm’s Crossing. A camp coordinate alone does not set up a rest or populate all the tents. Load a matching save for those checks.
+
 In Act 1, use `sussur` for the tree in the Underdark. In Act 2, compare the mist over the Moonrise Towers docks (`wharf`) with the archway at Reithwin Tollhouse (`tollhouse`). In the Lower City, try the courtyard at Jannath’s Estate (`estate`), the walkway outside Flymm Cargo (`cargo`) and the interior of the Devil’s Fee (`curios`). Starting from a save in the same act helps keep local NPCs and objects consistent.
 
 Use `--scene monastery` for the waypoint outside Rosymorn and `--scene cloister` for its courtyard. The other comparison positions include `sanctum`, `battlefield`, `lookout`, `crossing` and `fortress`. The coordinates come from saves loaded in the corresponding areas. A direct load at Wyrm's Lookout reproduces the night view at the end of Act 2. A jump to that coordinate from a different act can trigger story events.
