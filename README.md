@@ -75,6 +75,10 @@ Quit BG3 and restore your previous Steam launch options. If you’d like to keep
 
 The target is **60 FPS at 3840 × 2160 with DLSS Quality on an RTX 4090**, without frame generation. In [one-minute camera turns with the Linux package](docs/results.md#linux-package-at-4k-quality), BG3PT averaged **72.6 FPS at the wreck** and **72.2 FPS in the forest** with its limiter off. The slowest seconds delivered 64 and 61 frames respectively. Some frames took longer than 16.67 ms. Other runs dipped below 60 during heavy system load. Performance across the full game remains unverified.
 
+## Compare locations
+
+On Linux, use the [isolated test launcher](docs/build.md#finding-repeatable-scenes) to load a copy of a save or [jump to a waypoint or coordinates](docs/build.md#visiting-a-different-area). These jumps can trigger quests and dialogue. Keep them in the test profile.
+
 ## How it works
 
 The game supplies the camera, visible surfaces, materials, lights and motion vectors. BG3PT builds a scene for Vulkan ray queries and uses **ReSTIR DI** for direct light and **ReSTIR GI** for bounced light. These techniques reuse light samples across nearby pixels and frames. **DLSS Ray Reconstruction** denoises and reconstructs the image. BG3 retains its post-processing and interface.

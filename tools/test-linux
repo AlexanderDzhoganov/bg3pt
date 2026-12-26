@@ -5,6 +5,9 @@ ulimit -c 0
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 common=${STEAM_COMMON:-"$HOME/.steam/steam/steamapps/common"}
 game=${BG3_DIR:-"$common/Baldurs Gate 3"}
+if [[ ${1:-} == --list-waypoints ]]; then
+    exec python3 -B "$root/tools/waypoint.py" "$game"
+fi
 scratch="$root/.local/test"
 p="Larian Studios/Baldur's Gate 3"
 orig="${XDG_DATA_HOME:-$HOME/.local/share}/$p"
@@ -21,12 +24,32 @@ done
 for file in graphicSettings.lsx PlayerProfiles/playerprofiles8.lsf "$pub"/{config,profile8}.lsf; do
     if [[ -f "$orig/$file" && ! -e "$target/$file" ]]; then cp "$orig/$file" "$target/$file"; fi
 done
+# --file accepts one unarchived, trusted save. Do not copy downloaded
+# profiles, mods, thumbnails, or configuration into either profile.
+while (( $# )); do
+    case "$1" in
+        --file) export BG3PT_TEST_FILE=${2:?Expected a .lsv file}; shift 2 ;;
+        --waypoint) export BG3PT_TEST_WAYPOINT=${2:?Expected a waypoint key}; shift 2 ;;
+        --position)
+            [[ $# -ge 5 ]] || { echo "Expected --position LEVEL X Y Z" >&2; exit 2; }
+            export BG3PT_TEST_WAYPOINT="$2:$3:$4:$5"
+            shift 5 ;;
+        --*) echo "Unknown option $1" >&2; exit 2 ;;
+        *) break ;;
+    esac
+done
+[[ $# -le 1 ]] || { echo "Expected one save name or index after any options" >&2; exit 2; }
+if [[ -n ${BG3PT_TEST_WAYPOINT:-} ]]; then
+    python3 -B "$root/tools/waypoint.py" "$game" "$BG3PT_TEST_WAYPOINT" --out "$scratch/locator"
+    export BG3PT_TEST_MODS="$target/Mods" BG3PT_TEST_MODSETTINGS="$target/$pub/modsettings.lsx"
+fi
 # Adjust only the sandbox's settings. Native version 4.1.1.7854485.
-python3 - "$target/graphicSettings.lsx" "${1:-}" "$orig/$pub/Savegames/Story" "$target/$pub/Savegames/Story" <<'PY'
-import os, sys, shutil
+python3 -B - "$target/graphicSettings.lsx" "${1:-}" "$orig/$pub/Savegames/Story" "$target/$pub/Savegames/Story" "$root/tools" <<'PY'
+import os, sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
-config, save, source, story = sys.argv[1:]
+config, save, source, story, tools = sys.argv[1:]
+sys.path.insert(0, tools)
 xml = ET.parse(config)
 children = xml.find(".//children")
 # BG3 enables DLAA through the anti-aliasing setting with upscaling disabled.
@@ -43,19 +66,18 @@ for key, value in {"DLSS2Mode":2, "ResolutionUpscaleType":0 if dlaa else 3, "Ant
         ET.SubElement(node,"attribute",id="Value",type="int32")
     node.find("attribute[@id='Value']").set("value",str(value))
 xml.write(config,encoding='utf-8',xml_declaration=True)
-if save:
-    saves = sorted(Path(source).glob("*/*.lsv"),key=lambda x:x.stat().st_mtime,reverse=True)
-    file=saves[int(save)] if save.isdigit() else next(p for p in saves if p.stem==save)
-    out=Path(story)/file.parent.name
-    for old in Path(story).glob("*"):
-        if old.is_dir() and old!=out:
-            reserve=old.parent.parent/"stashed"
-            reserve.mkdir(exist_ok=True)
-            old.rename(reserve/old.name)
-    if not out.exists() and (out.parent.parent/"stashed"/out.name).exists():
-        (out.parent.parent/"stashed"/out.name).rename(out)
-    out.mkdir(parents=True,exist_ok=True)
-    shutil.copyfile(file,out/file.name)
+external = os.environ.get("BG3PT_TEST_FILE")
+if external or save:
+    from areas import stage_name, stage_save
+    if external:
+        file = Path(external)
+        name = stage_name(file)
+        folder, filename = "BG3PT__" + name, name + ".lsv"
+    else:
+        saves = sorted(Path(source).glob("*/*.lsv"), key=lambda x: x.stat().st_mtime, reverse=True)
+        file = saves[int(save)] if save.isdigit() else next(p for p in saves if p.stem == save)
+        folder, filename = file.parent.name, file.name
+    stage_save(Path(story), file, folder, filename)
 PY
 export BG3PT_DATA="$scratch/run" BG3PT_TEST_ROOT="$root" BG3PT_TEST_SCRATCH="$scratch"
 export BG3PT_CAPTURE_SHADERS=${BG3PT_CAPTURE_SHADERS:-1}
@@ -97,7 +119,12 @@ timeout --kill-after=10s "${BG3PT_TEST_SECONDS:-420}s" gamescope --backend headl
     if [[ ${BG3PT_TEST_DEBUG:-0} == 1 ]]; then
         wrapper=("$BG3PT_TEST_ROOT/tools/debug-linux" "${wrapper[@]}")
     fi
-    exec bwrap --die-with-parent --unshare-net --ro-bind / / --bind "$s" "$s" --dev-bind /dev /dev --proc /proc -- \
+    mounts=()
+    if [[ -n ${BG3PT_TEST_WAYPOINT:-} ]]; then
+        mounts+=(--ro-bind "$s/locator/packages" "$BG3PT_TEST_MODS")
+        mounts+=(--ro-bind "$s/locator/modsettings.lsx" "$BG3PT_TEST_MODSETTINGS")
+    fi
+    exec bwrap --die-with-parent --unshare-net --ro-bind / / --bind "$s" "$s" "${mounts[@]}" --dev-bind /dev /dev --proc /proc -- \
       /usr/bin/env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET HOME="$s/home" XDG_DATA_HOME="$s/home/.local/share" \
       XDG_CONFIG_HOME="$s/home/.config" XDG_CACHE_HOME="$s/home/.cache" XDG_STATE_HOME="$s/state" \
       TMPDIR="$s/tmp" SDL_VIDEODRIVER=x11 LD_LIBRARY_PATH="$s/lib" SteamAppId=1086940 SteamGameId=1086940 \

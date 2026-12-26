@@ -30,6 +30,38 @@ The Windows package includes a native file picker and a PowerShell launcher. CMa
 
 To compare builds, run `sha256sum out/bg3pt-*.zip` in each checkout. Use the same toolchain, runtime notices and `SOURCE_DATE_EPOCH` setting. Packaging fixes the ZIP entry dates and honors `SOURCE_DATE_EPOCH` for the Windows executable headers. The MinGW linker zeros the separate DLL export timestamp. Two builds in different directories on the same Linux machine produced identical archives for each platform.
 
+## Finding repeatable scenes
+
+`tools/areas.py` reads the level, subregion, first party member's world position and game version from the save metadata. It does not open the game or change saves. Install Python `lz4` for the inventory and locator. On Python before 3.14 install `zstandard` as well for saves compressed with Zstandard.
+
+```bash
+python3 tools/areas.py
+python3 tools/areas.py --match UND_
+python3 tools/areas.py /path/to/selected-saves --match LOW_
+TEST_DLAA=1 tools/test-linux --file "/path/to/selected-saves/City.lsv"
+```
+
+With no path, the first column is the current save index for `tools/test-linux`. Writing a new save can change those indices. With a path, the inventory lists files directly inside the directory or one level below it. Use `--json` for one record per line.
+
+Use a trusted, compatible save. Extract only the desired `.lsv` file from any archive. The harness copies it to a directory named by its contents inside the offline test profile, where it becomes the **Continue** target. It imports no mods or external profile data. Wait for save conversion and dismiss any in-game notices before recording. Use **F8** to reload the staged save and recover the original camera.
+
+### Visiting a different area
+
+Use a **disposable single-player save**. Story triggers, progression, dialogue and autosaves can all fire after a jump. Choose a starting save from the same act when you can. The test harness works offline and never writes these changes back to your campaign. Do not move a test save into your normal profile.
+
+```bash
+tools/test-linux --list-waypoints
+TEST_DLAA=1 tools/test-linux --waypoint WAYP_UND_Myconid 0
+TEST_DLAA=1 tools/test-linux --waypoint WAYP_CRE_Monastery 0
+TEST_DLAA=1 tools/test-linux --position WLD_Main_A 100.75 45.125 -101.25 0
+```
+
+The final `0` chooses the most recent local save. You can substitute `--file "/path/to/scene.lsv"` for that index. The test launcher generates a small Osiris add-on in `.local/test/locator` and mounts it only inside that session. Select **Continue**, check that **BG3PT Locator** is enabled on the verification screen and choose **Start Game**. Wait for the second loading screen and the final move. The next plain `tools/test-linux 0` uses your original save again without the add-on.
+
+For `--position`, supply the internal level ID and the three world coordinates from `tools/areas.py` in order. **Y is elevation**. The map shows only two coordinates. A location can be inaccessible or unsafe without the right quest state, and a scripted transition can redirect the party. Use a scene save for exact lighting, time of day, party and camera.
+
+The locator uses [level start events](https://docs.baldursgate3.game/index.php?title=LevelGameplayStarted), [party transfer](https://docs.baldursgate3.game/index.php?title=TeleportPartiesToLevelWithMovie), [waypoint targets](https://docs.baldursgate3.game/index.php?title=TeleportTo) and [world positions](https://docs.baldursgate3.game/index.php?title=TeleportToPosition). The waypoint list comes from the local game installation.
+
 ## In-game measurements
 
 Use a separate run directory and an offline save for reproducible tests. On this workstation the optional `tools/test-linux 1` developer harness copies the second most recently modified save to a private home under `.local/test`. It expects a native installation, an existing local profile and graphics settings, Gamescope with a headless backend, Bubblewrap, and Steam Linux Runtime. The harness runs for a bounded time. It takes a snapshot of the layer and prevents writes to the original profile. It sets DLSS Quality on the copy by default. Launch with `TEST_DLAA=1 tools/test-linux 1` for native 3840 × 2160 with DLAA. The timing check deliberately excludes these captures. It does not automate menu input. The default 420-second timeout includes shader compilation. Allow extra time on a machine with an empty shader cache, for example `BG3PT_TEST_SECONDS=3600 TEST_DLAA=1 tools/test-linux 1`.
