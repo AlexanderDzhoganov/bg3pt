@@ -761,6 +761,29 @@ void checkPassSelection() {
     shader->forward = true;
     r.bind(c, VK_PIPELINE_BIND_POINT_GRAPHICS, c.graphics);
     require(r.beginDraw(c, 3, 1) && c.stats.stock == 2, "unlinked forward draw went unreported");
+
+    // A bounds draw must still reach rasterization. No feedback buffer is
+    // available here, so any other geometry must report a missed capture.
+    auto vertex = d.pipelines[c.graphics].vs = std::make_shared<Shader>();
+    vertex->hash = 0xacab8b5db1936802ull;
+    shader->hash = 0x4b5c3f94454ab097ull;
+    shader->forward = false;
+    c.raster = {};
+    c.raster.capture = true;
+    c.raster.draws = 1;
+    auto bounds = [&](u32 vertices, bool indexed) {
+        auto before = c.raster.missed;
+        require(r.beginDraw(c, vertices, 2, 0, 0, 0, indexed), "bounds draw lost from raster pass");
+        require(!c.raster.recording && c.raster.triangles == 0, "unexpected transform feedback");
+        return c.raster.transparent && c.raster.missed == before;
+    };
+    require(bounds(36, true), "visibility box cast a ray-traced shadow");
+    require(!bounds(6, true) && !bounds(36, false), "other geometry classified as bounds");
+    require(bounds(36, true), "second instance batch not recognized");
+    ++shader->hash;
+    r.bind(c, VK_PIPELINE_BIND_POINT_GRAPHICS, c.graphics);
+    require(!bounds(36, true) && c.raster.missed == 3,
+            "bounds classification leaked to a different material");
 }
 VkBool32 VKAPI_CALL report(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT,
                            const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {

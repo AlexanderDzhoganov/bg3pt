@@ -725,6 +725,11 @@ void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int o
     r.windBase = 0;
     const auto remaining = maxCutouts - r.cutoutTriangles - (r.rigid ? r.rigid->wind.queued : 0u);
     textures.matchAlpha(c, instances, firstInstance);
+    // Keep the raster draw. Turning its instanced bounds into solid
+    // triangles puts a closed box in front of visible tent fabric.
+    // The separate black shadow blockers still belong in the scene.
+    if (r.boundsOnly && indexed && vertices == 36)
+        r.transparent = true;
     if (r.transparent) {
         r.tile = 0;
         ++r.draws;

@@ -385,6 +385,7 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
                                                                                                  : 0;
         c.raster.albedoShader = pair(0x4cc5556fb7b129eaull, 0x89af35e5269a0b91ull) ? p->fs : nullptr;
         c.raster.dyed = pair(0x9382fd324ef459c8ull, 0x5a560242e2b39426ull);
+        c.raster.boundsOnly = pair(0xacab8b5db1936802ull, 0x4b5c3f94454ab097ull);
         c.raster.strands = pair(0x71c4d545fbe9ec0aull, 0x135d3f20f9a1f030ull) ||
                            pair(0x3e54034ae387c1beull, 0x3401af28f1664322ull);
         c.raster.leafAtZero = pair(0x82cda852352a6416ull, 0x1595e7f7c27b5b49ull);
