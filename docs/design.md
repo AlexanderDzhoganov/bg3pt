@@ -77,6 +77,8 @@ The surface pass treats class 5 as hair. RGB in the auxiliary material attachmen
 
 The shader uses the diffuse color as an approximation of single-pass transmittance. A transmitted ray (TT) crosses the pigment once. A ray that reflects inside the strand (TRT) crosses it twice. The Ray Reconstruction specular guide uses the same attenuation as the lighting estimator. The Vulkan test differences two transmission masks at fixed incidence to isolate TT and checks that halving the pigment multiplier halves its contribution.
 
+For dark hair with a weak scatter value, the original broad lobe loses most of the light on the outside of the bundle. A second estimate models a shorter path through the dye. It uses the brighter of the two responses in each channel. Both stay within the energy left after reserving the transmitted share. This is an empirical fit. It fades out for black, pale and strongly scattering hair, and contributes nothing when scatter is zero.
+
 On classes 6 and 7 the same RGB channels can instead carry a colored fabric sheen. The layer evaluates a sine-power microfacet lobe with a simplified visibility term, following the distribution in [Estevez and Kulla, Production Friendly Microfacet Sheen BRDF](https://fpsunflower.github.io/ckulla/data/s2017_pbs_imageworks_sheen.pdf). The underlying response returns as the sheen fades toward metal trim. Tests swap the red and green channels of this attachment while holding the other material inputs fixed.
 
 ## Transport and reconstruction

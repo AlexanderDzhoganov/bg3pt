@@ -78,6 +78,22 @@ The table shows mean brightness in the final 8-bit image, sampled at the hair ma
 
 In the first Steam test, Tav’s close view averaged 227 and 55% of the hair samples exceeded 235. No sampled hair in the revised close view exceeded 235. The rear view still has less contrast than stock. These comparison images use 4K DLAA on the Linux RTX 3090. The shader estimates strand escape at 41% and limits broad scattering by the remaining energy after transmission. The same escape estimate feeds the RR guide.
 
+### Dark hair and daylight exposure
+
+The [strand model](design.md#hair-and-fabric) now restores light on dark outer strands when the material has weak scattering. At the Lodge, a red-haired character in profile averaged 75 versus 77 in stock in a fixed 70 × 84 pixel patch. From the front, samples of that material averaged 79 versus 91 in stock. The other character’s brown hair averaged 145 versus 147. The red hairline still looks too dark from the front.
+
+Pale hair exposed a separate problem with [cloud brightness](#directional-tint-and-the-cloud-layer). The table shows medians of frame means on an 8-bit scale from native 4K DLAA on the RTX 4090. Each measurement used six captures per mode, or five for the earlier cloud limit. The material mask was sampled at half resolution and eroded three times to avoid the background. The image and mask come from nearby frames. Poses, coverage and flame brightness change, especially in the front view.
+
+| View | Stock | Earlier cloud limit | Revised lighting |
+| --- | ---: | ---: | ---: |
+| Tav from behind | 141 | 168 | 150 |
+| Tav from the front | 151 | 156 | 150 |
+| Blue-black hair at Emerald Grove | 45 | — | 46 |
+
+At the rear camera the ratio of traced to stock pre-exposure fell from 1.24 to 1.00. The average is closer, but the left side of the hair remains too bright and the right side lacks highlights. At the Grove the 99th percentile was still higher than stock (116 versus 99).
+
+The 4K comparison at the wreck sampled 2,253 matched locations with a mean absolute brightness difference of 6.73. Looking up the shafts, the difference was 7.13 over 2,030 locations. Two 64-frame turns at 24 FPS gave 99th-percentile changes of 2.37% and 2.14% for traced fog with at least 80% overlap. None of those 167,257 pairs fell below 40% of the previous signal or rose above 250%. With under 5% overlap the 99th percentiles were 4.30% and 6.76%. This measures incident light in sampled segments, so a good result can still miss a visible defect in the final image. The shafts look warmer and the surrounding smoke looks darker than stock.
+
 ### Foliage and fog in daylight
 
 The [leaf transmission model](design.md#light-through-leaves) reads a profile from the clustered material table. The Vulkan test selected the last of 256 profiles. Increasing the thickness from zero to three diffusion lengths reduced the red signal from 0.254 to 0.074, a ratio of 0.292 against the analytic 0.288. Updating the profile to black removed the transmitted signal. The tests also exercise colored GI, invalid entries and replay after a rejected cluster sequence.
@@ -133,6 +149,12 @@ At the docks, the ratio of traced to stock pre-exposure changed from 0.58 to 0.7
 At the tollhouse the exposure ratio reached 1.00, leaving a visible excess. In two separate captures direct fog lighting accounted for 78% of the stock green signal and indirect lighting for 54%. The combined capture was taken at a different instant in the animated fog.
 
 The figures use a development build with a switch between the two light levels. The current shader uses the second setting. Further testing at the tollhouse stopped when free video memory fell to 2.24 GiB. During forced compositor shutdown, the system recorded segmentation faults in both the game and Gamescope. No core was available to attribute the failure.
+
+### Directional tint and the cloud layer
+
+A single limit on the strength of the sun also dimmed clouds at the wreck. The game raised the exposure in response, which made pale hair much brighter. Some skies supply an extra directional color close to unit luminance. For that group the mod compares the weather limit with the light falling on a horizontal layer at cloud height, accounting for solar elevation, tint and atmospheric extinction. It does this in scene units before pre-exposure. A zero color keeps the previous calibration, and intermediate values blend the two estimates. This distinction comes from the sampled weather states. It may need revisiting for other skies.
+
+Irradiance and scalar limits were tested alternately in the same 4K session. Mean absolute brightness error on an 8-bit scale fell from 11.61 to 11.32 in the forest, 14.91 to 14.24 in Blighted Village and 11.76 to 11.16 at Rosymorn. Using the projected value everywhere would have made several zero-color skies worse. At Emerald Grove the error rose from 14.24 to 15.33 and at the Lower City docks it rose from 15.18 to 15.93. Those skies retain the scalar limit. Changes below a level can be hard to distinguish from moving weather.
 
 ### Follow-up with the weather limit enabled
 
