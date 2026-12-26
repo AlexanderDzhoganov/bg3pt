@@ -166,6 +166,11 @@ class Locator(unittest.TestCase):
                          ("pier", "-90.300000, -31.100000, 1160.500000")):
             story = waypoint.route(waypoint.scene_destination(key), ids)
             self.assertIn(f"TeleportToPosition(_Avatar, {xyz}", story)
+        for key, level in (("sanctum", "WLD"), ("battlefield", "SCL"), ("cloister", "CRE"),
+                           ("lookout", "INT"), ("crossing", "BGO"), ("fortress", "BGO")):
+            story = waypoint.route(waypoint.scene_destination(key), ids)
+            self.assertIn(f'LevelGameplayStarted("{level}_Main_A", 0)', story)
+            self.assertIn("TeleportToPosition(_Avatar,", story)
         for key in ("", "park:", "../park", "CTY_Main_A:0:1:0"):
             with self.assertRaisesRegex(ValueError, "--list-scenes"):
                 waypoint.scene_destination(key)

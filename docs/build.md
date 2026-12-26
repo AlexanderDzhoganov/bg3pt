@@ -91,6 +91,8 @@ TEST_DLAA=1 tools/test-linux --at-save "/path/to/other-scene.lsv" 0
 
 The final `0` chooses the most recent local save. You can substitute `--file "/path/to/scene.lsv"` for that index. The test launcher generates a small Osiris add-on in `.local/test/locator` and mounts it only inside that session. Select **Continue**, check that **BG3PT Locator** is enabled on the verification screen and choose **Start Game**. Wait for the second loading screen and the final move. The next plain `tools/test-linux 0` uses your original save again without the add-on.
 
+Use `--scene monastery` for the waypoint outside Rosymorn and `--scene cloister` for its courtyard. The other comparison positions include `sanctum`, `battlefield`, `lookout`, `crossing` and `fortress`. The coordinates come from saves loaded in the corresponding areas. A direct load at Wyrm's Lookout reproduces the night view at the end of Act 2. A jump to that coordinate from a different act can trigger story events.
+
 Use `--at-save` to take your test party to the first character's coordinates in another save. Only the destination comes from that file. Your starting save supplies the characters and story state. This is useful when comparing the same hair and armour across locations. `--file` alone loads the other party and story as well.
 
 For `--position`, supply the internal level ID and the three world coordinates from `tools/areas.py` in order. **Y is elevation**. The map shows only two coordinates. A location can be inaccessible or unsafe without the right quest state, and a scripted transition can redirect the party. Use a scene save for exact lighting, time of day, party and camera.
