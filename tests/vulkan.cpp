@@ -3879,6 +3879,33 @@ struct SceneTest {
         world[10] = {.0625f, .0625f, .0625f, 1};
         auto old7 = world[7], old8 = world[8], old9 = world[9];
         world[7] = world[8] = world[9] = {0, 100, 0, 0};
+        {
+            // At the centre of a sphere the full solid angle cancels
+            // the isotropic phase and every ray crosses half a diameter.
+            auto old0 = world[0], old6 = world[6], old15 = world[15], old23 = world[23];
+            auto oldCamera = camera;
+            auto oldRig = restir.menuLights;
+            world[0] = {-.072416f, .6455f, -.76032f, 0};
+            world[15] = {350, 600, 0, 0};
+            world[23] = {1.f / 390, 1.f / 490, 1.f / 750, 1};
+            auto atCentre = [&](Vec source, u32 index, double power) {
+                std::copy_n(source.data(), 3, camera.position);
+                world[6] = source;
+                restir.menuLights = 8u << (5 * index);
+                double signal = run(fieldA, fieldB, 1, true, -1);
+                return signal / (32 * 0.5 * power * *exposure);
+            };
+            auto cool = atCentre({998, -136, -1081, 1}, 0, 1);
+            auto warm = atCentre({970, -133, -1076, 1}, 3, 420);
+            std::cout << "cave fog gain cool=" << cool << " warm=" << warm << "\n";
+            require(std::abs(cool - .25) < .01 && std::abs(warm - .75) < .015, "cave fog gain");
+            world[0] = old0;
+            world[6] = old6;
+            world[15] = old15;
+            world[23] = old23;
+            camera = oldCamera;
+            restir.menuLights = oldRig;
+        }
         for (float g : {0.f, .65f, -.5f}) {
             q[20][2] = g;
             double reference = 0, measured = 0;

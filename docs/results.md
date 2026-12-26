@@ -16,7 +16,15 @@ One launch of the portable Linux build stopped at the title screen before loadin
 
 ### Native 4K DLAA and lighting comparisons
 
-In the title cave, four spherical emitters restore local light. They are enabled only near the title camera with matching scene lighting parameters. On 2,114 matched shaded receivers the median ratio of combined diffuse and specular light to stock was 0.758. With the extra lights disabled, that ratio fell to 0.174 on 2,113 receivers. These are ratios of individual samples after pre-exposure correction. Tone mapping and automatic exposure can still make parts of the final image brighter than stock. Animation and camera jitter continue between captures.
+Four spherical emitters restore light to the title cave when the camera and lighting parameters match the menu. The cool sources illuminate the fog at a quarter of their surface intensity. The warm source uses three quarters. At full strength the blue fog obscured the rock above the arch.
+
+| Native 4K DLAA | Stock | ReSTIR |
+| --- | ---: | ---: |
+| Mean incoming fog light, 64 × 36 probes | 79.5 | 81.0 |
+| Upper arch, mean incoming blue | 67 | 84 |
+| Mean final brightness, 8-bit image | 32.5 | 38.2 |
+
+The upper arch covers columns 16–27 and rows 0–11. On 6,814 columns with similar visible depths in the [density capture](build.md), the median ratio of incoming light weighted by the scattering material was 1.048. On 2,106 matched shaded surfaces, the ratio of summed diffuse light was 1.033. With all four sources off, it fell to 0.416 on 2,110 surfaces. These measurements used the RTX 3090 on Linux. Surface and fog values account for pre-exposure. The final image still looks brighter than stock in parts of the cave, especially around the arch. Fire and smoke move between captures.
 
 Outdoor levels can redirect part of the solar beam into the upper hemisphere. The default 12% share is a visual tuning choice. A test integrates the new sky radiance and the attenuated beam on a horizontal surface with no occluders. Their sum agrees with the original irradiance to within 0.5%. The sky is sampled through visibility rays. This adjustment is inactive in the title cave.
 

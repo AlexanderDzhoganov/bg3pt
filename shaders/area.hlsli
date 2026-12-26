@@ -136,6 +136,10 @@ Lobes areaLighting(Surface s,bool medium,float3 forward,float g,inout uint rng,b
         if(colony && j==3 && (medium || s.channel!=3 || s.kind!=5))continue;
         float gain=((params.flags>>(10+5*j))&31)*0.125;
         if(!gain)continue;
+        // The blue spheres replace diffuse fill on the cave walls. A
+        // full-strength contribution in the air washes out the arch.
+        // Match the separate volume gain used by the local emitters.
+        if(medium && !forge && !colony)gain*=j==3?0.75:0.25;
         float4 sphere=forge?forgeSphere(j):(colony?colonySphere(j):menuSphere(j));
         float3 delta=sphere.xyz-world.row[6].xyz-s.p;
         float3 L=forge?forgeEmission(j)*zone:colony?colonyEmission(j)*zone:
