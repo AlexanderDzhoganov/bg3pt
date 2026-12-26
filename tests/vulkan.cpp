@@ -4033,6 +4033,45 @@ struct SceneTest {
                         "stationary shaft drifted on a partial grid");
             }
             repro[8][0] = 1.f / x;
+
+            // Reproject a quarter texel right and down. Three columns
+            // are visible, with weights 9, 3 and 3. Only one of the
+            // latter two contains the stripe. The hidden column would
+            // incorrectly increase its contribution from 1/5 to 1/4.
+            GpuImage previousLimit{d};
+            GpuBuffer limits{d};
+            require(previousLimit.create(x, y, VK_FORMAT_R8_UNORM) &&
+                        limits.create(x * y, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true),
+                    "history edge inputs");
+            auto endData = static_cast<unsigned char*>(limits.ptr);
+            std::fill_n(endData, x * y, 255);
+            endData[(y / 2 + 1) * x + x - 2] = 0;
+            f.begin();
+            previousLimit.transition(c.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+            copy.imageExtent = previousLimit.size;
+            vkCmdCopyBufferToImage(c.handle, limits.buffer, previousLimit.image, VK_IMAGE_LAYOUT_GENERAL, 1,
+                                   &copy);
+            barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            f.submit();
+            desc[13] = {ReadImage, previousLimit.descriptor()};
+            repro[11][2] = .25f / x;
+            repro[11][3] = .25f / y;
+            run(fieldA, fieldB, 1, false, -1);
+            // Restore the red stripe after advancing the history image.
+            f.begin();
+            copy.imageExtent = fieldA.size;
+            vkCmdCopyBufferToImage(c.handle, stripe.buffer, fieldA.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+            barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            f.submit();
+            run(fieldB, fieldA, 1, false, -1);
+            auto center = ((z / 2) * y + y / 2) * x + x - 3;
+            require(std::abs(red(pixels[center]) - .89f * .2f) < .01f &&
+                        std::abs(red(pixels[center - x]) - .89f * .25f) < .01f,
+                    "partially occluded shaft reprojection");
+            repro[11][2] = repro[11][3] = 0;
+            desc[13] = end;
             restir.volumeMode = 7;
             run(fieldA, fieldB, 1, true, -1, 8);
             restir.volumeMode = 6;
