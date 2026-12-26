@@ -57,14 +57,21 @@ Lobes fiberResponse(Surface s,float3 l) {
     float TRT=longitudinal(y-0.098*cosO,2*width)*sq(h2)*(4*INV_PI/3);
     Lobes f;
     f.specular=fiberEscape*F*R+fiberInternal(s,F,TT,TRT);
-    // Broad multiple scattering. The integral of cosI over the sphere
-    // is pi squared. The card includes a small population of paths
-    // that travel only half the pigment thickness.
-    float3 multi=lerp(pigment,sqrt(pigment),0.20);
-    // The TT path can use at most two traversals' worth of escape
-    // probability. Spend only the remaining albedo on broad scattering.
-    float broad=min(s.scatter,1-sq(fiberEscape));
-    f.diffuse=multi*through*(cosI*INV_PI*INV_PI*broad);
+    // Reserve the TT share before estimating the broad lobe. Light that
+    // crosses only half the pigment is attenuated by sqrt(pigment).
+    float available=1-sq(fiberEscape);
+    float3 halfPath=sqrt(pigment);
+    float3 multi=lerp(pigment,halfPath,0.20)*min(s.scatter,available);
+    // A weak scatter channel on dyed cards can suppress even the outer
+    // strands. Approximate their shorter paths, keeping part of the dye
+    // chroma. Taper this fit away on black, pale or high-scatter fibers.
+    float peak=max(pigment.r,max(pigment.g,pigment.b));
+    float3 shallow=lerp(halfPath,pigment*rsqrt(max(.001,peak)),.4);
+    float weight=min(available,13*peak)*saturate(1.5-3*peak);
+    weight*=saturate(20*s.scatter)*(1-smoothstep(.28,.48,s.scatter));
+    // Both estimates cover the same paths. Use their envelope, with
+    // cosI / pi^2 integrating to one over the sphere.
+    f.diffuse=max(multi,shallow*weight)*through*(cosI*INV_PI*INV_PI);
     return f;
 }
 // The same attachment carries the authored sheen RGB on woven

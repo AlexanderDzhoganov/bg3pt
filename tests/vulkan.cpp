@@ -6287,9 +6287,11 @@ struct SceneTest {
     // descriptors, reservoir selection and output conversion. The card
     // itself stays fixed, so an isotropic response cannot pass.
     void fiberScene() {
-        auto setup = [&](bool vertical, float scatter, float transmit, float pigment = 128.f / 255) {
+        auto setup = [&](bool vertical, float scatter, float transmit, float pigment = 128.f / 255,
+                         bool redTint = false) {
             f.begin();
-            clear(*primaryBase, {pigment, pigment, pigment, 0});
+            float other = redTint ? 3.f / 255 : pigment;
+            clear(*primaryBase, {pigment, other, other, 0});
             clear(*primaryMaterial, {108.f / 255, .5f, scatter, 5.f / 255});
             // Two 12-bit octahedral axes: (2048,4095) and (4095,2048).
             clear(*primaryFiber,
@@ -6317,6 +6319,25 @@ struct SceneTest {
         require(perpendicular > 0.02f && std::abs(parallel / perpendicular - 0.6f) < 0.04f,
                 "hair did not follow projected cylinder area");
         require(across > along + 0.01f, "hair highlight ignored fiber direction");
+        // Compare a weakly scattering dye with the reference above.
+        // Gray and dyed fibers should keep the same response in their
+        // strongest channel. Black fibers have no diffuse return.
+        auto broad = [&](float red, float scatter, bool dyed = false) {
+            setup(true, scatter / 255, 1, red / 255, dyed);
+            render(6);
+            return average() / perpendicular;
+        };
+        float dyed = broad(15, 13, true);
+        float gray = broad(15, 13);
+        float dense = broad(15, 128, true);
+        float pale = broad(185, 13);
+        std::cout << "strand dye=" << dyed << " gray=" << gray << " dense=" << dense << " pale=" << pale
+                  << "\n";
+        require(dyed > .38f && dyed < .44f && std::abs(dyed - gray) < .01f,
+                "dark dye lost its outer strand response");
+        require(std::abs(dense - .106f) < .008f && std::abs(pale - .085f) < .008f,
+                "extra scattering on dense or pale fibers");
+        require(broad(0, 13) == 0 && broad(15, 0, true) == 0, "fiber scattering without pigment or weight");
         world[0] = {.6f, 0, .8f, 0};
         setup(true, 1, 0);
         render(6, 1, true, true);
