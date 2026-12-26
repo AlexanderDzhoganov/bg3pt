@@ -796,10 +796,11 @@ bool Restir::meter(Command& c) {
 }
 void Restir::projectSun(VkCommandBuffer cb, Geometry& geo, const Inputs& v) {
     auto offset = TextureCache::offset(TextureCache::skyTile);
-    VkDescriptorBufferInfo field{geo.textures.atlas.buffer, offset, 16384 * 4};
+    VkDescriptorBufferInfo field{geo.textures.atlas.buffer, offset, 65536 * 4};
     VkDescriptorImageInfo wrap{linearRepeat, {}, {}};
     computeBarrier(d, cb);
-    solarMask.run(cb, 8, 8, {v.lighting, v.solarMask[0], v.solarMask[1], wrap, field}, nullptr);
+    const Arg inputs[]{v.lighting, v.solarMask[0], v.solarMask[1], wrap, field};
+    solarMask.run(cb, 8, 8, 2, inputs, nullptr);
     computeBarrier(d, cb);
 }
 bool Restir::assign(Command& c) {
@@ -955,6 +956,9 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
     const bool lateCloud = cloudFrame && cloudFrame + 1 == frame && p.history;
     if (aerialLighting && cloudMode == p.mode && (cloudFrame == frame || lateCloud))
         p.flags |= 8u;
+    if ((p.flags & 8u) && authoredClouds && v.solarMask[0].image.imageView &&
+        v.solarMask[1].image.imageView && mode != 14)
+        p.flags |= 64u;
     if (d.trace.detail && aerialLighting &&
         (c.trace || (cloudFrame && cloudFrame + 1 == frame && p.frame % 60 == 0)))
         log("aerial active=%u frame=%llu cloud=%llu mode=%d/%u", u32((p.flags & 8u) != 0), id(frame - 1),
@@ -962,7 +966,7 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
     // A fog path often meets a surface that receives no direct light.
     // Continue it to the sky or another emitter with the same survival
     // policy as surface GI. Never import screen-space emission into fog.
-    weatherFlags = (p.flags & (4u | 8u | 16u | 512u)) | rig;
+    weatherFlags = (p.flags & (4u | 8u | 16u | 64u | 512u)) | rig;
     previous = camera;
     lastMode = p.mode;
     if (c.trace || p.frame % 600 == 0)
@@ -997,10 +1001,9 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
         c.stats.lateCloud += lateCloud;
         if (timing)
             d.trace.stamp(d, c, GpuPass::Aerial, true);
-        if (authoredClouds && v.solarMask[0].image.imageView && v.solarMask[1].image.imageView &&
-            mode != 14) {
+        if (p.flags & 64u) {
             if (c.trace)
-                d.trace.begin(d, c, "pt-solar-mask", "64x64");
+                d.trace.begin(d, c, "pt-solar-mask", "64x64x2");
             projectSun(cb, geo, v);
             if (c.trace)
                 d.trace.end(d, c);

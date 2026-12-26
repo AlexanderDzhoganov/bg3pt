@@ -79,17 +79,26 @@ float3 skyRadiance(float3 direction) {
 float cloudTransmission(uint2 p,uint start) {
     return asfloat(materialAtlas[SKY_START+start+p.y*SHADOW_WIDTH+p.x]);
 }
-float cloudShadow(float3 position,uint start=CLOUD_SHADOW){
-    float3 d=world.row[0].xyz;
-    const float cell=SHADOW_SPAN/SHADOW_WIDTH;
-    float2 residual=world.row[6].xz-round(world.row[6].xz/cell)*cell;
-    float2 ground=residual+position.xz-position.y*d.xz/max(0.03,d.y);
-    float2 xy=clamp((ground/SHADOW_SPAN+0.5)*SHADOW_WIDTH-0.5,0,SHADOW_WIDTH-1);
+float sampleShadow(float2 offset,uint start,float span){
+    float2 residual=world.row[6].xz-shadowAnchor(world.row[6].xz,span);
+    float2 xy=clamp(((residual+offset)/span+0.5)*SHADOW_WIDTH-0.5,0,SHADOW_WIDTH-1);
     uint2 lo=uint2(xy),hi=min(lo+1,SHADOW_WIDTH-1);
     float2 f=frac(xy);
     float top=lerp(cloudTransmission(lo,start),cloudTransmission(uint2(hi.x,lo.y),start),f.x);
     float bottom=lerp(cloudTransmission(uint2(lo.x,hi.y),start),cloudTransmission(hi,start),f.x);
     return lerp(top,bottom,f.y);
+}
+float cloudShadow(float3 position,uint start=CLOUD_SHADOW){
+    float3 d=world.row[0].xyz;
+    float2 offset=position.xz-position.y*d.xz/max(0.03,d.y);
+    // Fade before the last fine texel. Both grids are snapped to the
+    // world so motion alone cannot slide a mask over the ground.
+    float r=max(abs(offset.x),abs(offset.y));
+    bool nearGrid=start==CLOUD_SHADOW && (params.flags&64) && r<124;
+    float first=sampleShadow(offset,nearGrid?NEAR_CLOUD_SHADOW:start,nearGrid?NEAR_SHADOW_SPAN:SHADOW_SPAN);
+    [branch]if(nearGrid && r>108)
+        return lerp(first,sampleShadow(offset,start,SHADOW_SPAN),(r-108)/16);
+    return first;
 }
 float3 clearSolarPower(){
     if((params.flags&8)==0)return defaultSun();

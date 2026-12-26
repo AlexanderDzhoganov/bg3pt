@@ -33,13 +33,29 @@ bool coordinates(float3 origin,uint layer,out float2 uv) {
     return all(isfinite(uv));
 }
 
+float rawShadow(uint2 p){
+    return asfloat(field[RAW_CLOUD_SHADOW+p.y*SHADOW_WIDTH+p.x]);
+}
+float nearVolume(float2 p){
+    // Local cells are always well inside the coarse field. Read its
+    // immutable copy so grid writes may proceed in parallel.
+    float2 delta=p-shadowAnchor(world.row[6].xz,SHADOW_SPAN);
+    float2 xy=(delta/SHADOW_SPAN+0.5)*SHADOW_WIDTH-0.5;
+    uint2 lo=uint2(xy);
+    float2 f=frac(xy);
+    return lerp(lerp(rawShadow(lo),rawShadow(lo+uint2(1,0)),f.x),
+                lerp(rawShadow(lo+uint2(0,1)),rawShadow(lo+1),f.x),f.y);
+}
 [numthreads(8,8,1)]
-void main(uint2 xy:SV_DispatchThreadID) {
-    uint i=xy.y*SHADOW_WIDTH+xy.x;
-    float volume=asfloat(field[RAW_CLOUD_SHADOW+i]);
+void main(uint3 id:SV_DispatchThreadID) {
+    uint i=id.y*SHADOW_WIDTH+id.x;
+    bool localGrid=id.z!=0;
+    float span=localGrid?NEAR_SHADOW_SPAN:SHADOW_SPAN;
     float3 origin=world.row[6].xyz;
-    const float cell=SHADOW_SPAN/SHADOW_WIDTH;
-    origin.xz=(round(origin.xz/cell)+float2(xy)+0.5-SHADOW_WIDTH*0.5)*cell;
+    origin.xz=shadowAnchor(origin.xz,span)+(float2(id.xy)+0.5-SHADOW_WIDTH*0.5)*(span/SHADOW_WIDTH);
+    float volume=1;
+    if(world.row[15].z>0)
+        volume=localGrid?nearVolume(origin.xz):rawShadow(id.xy);
     float blend=saturate(world.row[13].z);
     float opacity=0;
     float2 uv;
@@ -57,5 +73,6 @@ void main(uint2 xy:SV_DispatchThreadID) {
     // authored layer alone determine its shadow on the ground.
     float direct=lerp(1,volume,saturate(world.row[15].z));
     float result=direct*(1-saturate(world.row[13].w*opacity));
-    field[CLOUD_SHADOW+i]=asuint(valid && isfinite(result)?result:direct);
+    uint start=localGrid?NEAR_CLOUD_SHADOW:CLOUD_SHADOW;
+    field[start+i]=asuint(valid && isfinite(result)?result:direct);
 }

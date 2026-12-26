@@ -141,6 +141,21 @@ The shadow pass for three-layer stone has different texture bindings from the ca
 
 The camera can see a newly loaded mesh before the shadow pass finishes preparing it. In this case the camera makes a temporary copy. Once both are available, the renderer counts each placement only once. A turn on the Lower City stairs recorded missing opacity masks on 90 of 869 frames before this change and zero of 983 afterwards. The camera jumped by 4.6 to 5.4 metres on 18 frames in the second run. Each jump reset temporal history. The tests in this section used an RTX 4090 at 4K DLAA with a 24 FPS capture limit.
 
+### Sunlight on the Lower City pavement
+
+The old cloud grid used 64 m cells. It could shade a whole street from samples on opposite sides of a gap in the clouds. For authored masks, BG3PT now takes samples every 4 m around the camera. The two grids use fixed world positions and blend over the last 16 m of the inner region. The volume and surface shaders read the same shadow values.
+
+The table compares the combined diffuse and specular light on matched, sunlit receivers before denoising. A value of 1 means the sum equals the stock sum. Each comparison uses separate 4K DLAA captures. Different characters, exposure changes and stochastic reflections can affect the totals.
+
+| Location | Coarse grid | Local detail | Second sample with local detail |
+| --- | ---: | ---: | ---: |
+| Lower City docks | 1.93 | 1.26 | 1.45 |
+| Lower City stairs | 1.00 | 1.16 | 1.16 |
+| Wyrm’s Crossing | 0.97 | 1.06 | 1.08 |
+| Monastery courtyard, projected shadow strength zero | 0.97 | 0.98 | 0.98 |
+
+At the docks, the median individual ratio improved from 1.61 to 0.94 and a third capture gave a sum ratio of 1.15. Some sections of pavement are still too bright and shaded stone looks bluer than stock. The stairs show why one exposure change for the entire act would be unreliable. The final images at the docks averaged 86.4 in stock and 90.5 with BG3PT on a 0–255 display luma scale.
+
 ### Gauntlet of Shar
 
 Two bright projectors referenced a texture beyond slot 31 in the shared array of cubemaps and 2D textures. The light fell across the entire projection because the old cache never saw that texture. A 32 KiB table now maps sparse game indices onto the existing 32 tiles. The Vulkan test shifts an unchanged texture between slots 250 and 46, checks stale and empty entries and tests surface and fog sampling.

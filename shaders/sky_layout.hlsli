@@ -17,6 +17,14 @@ static const uint CLOUD_TRANSMISSION=CLOUD_FRONT+8192;
 static const uint CLOUD_SKY=CLOUD_TRANSMISSION+8192;
 static const uint SHADOW_WIDTH=64;
 static const float SHADOW_SPAN=4096;
+// The last 8K words of the sky tile are unused by the environment.
+// Reserve one grid for local detail in authored sunlight masks.
+static const uint NEAR_CLOUD_SHADOW=CLEAR_START+CLOUD_SKY+8192;
+static const float NEAR_SHADOW_SPAN=256;
+float2 shadowAnchor(float2 eye,float span){
+    const float cell=span/SHADOW_WIDTH;
+    return round(eye/cell)*cell;
+}
 // The unmodified field is retained when a late cloud dispatch makes
 // shading use the previous frame. Never apply the mask twice.
 static const uint RAW_CLOUD_SHADOW=CLOUD_SHADOW+SHADOW_WIDTH*SHADOW_WIDTH;

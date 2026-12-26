@@ -3430,7 +3430,8 @@ struct SceneTest {
                                    {base + 4 * (16384 + 8192), 16, 12},
                                    {base + 4 * (32768 + 128 * 63), 28, 4},
                                    {base + 4 * (40960 + 128 * 63), 32, 4},
-                                   {base + 4 * (49152 + 128 * 63), 36, 4}};
+                                   {base + 4 * (49152 + 128 * 63), 36, 4},
+                                   {base + 4 * (57344 + 32 * 64 + 32), 44, 4}};
             vkCmdCopyBuffer(cb, geo.textures.atlas.buffer, readback.buffer, std::size(regions), regions);
             VkBufferCopy tags{16 * (y / 2 * x + x / 2) + 8, 40, 4};
             auto& history = restir.cloudHistory[(restir.cloudPass - 1) & 1];
@@ -3440,8 +3441,8 @@ struct SceneTest {
             f.submit();
             auto pix = static_cast<uint16_t*>(readback.ptr);
             auto bits = static_cast<u32*>(readback.ptr);
-            return std::array<u32, 11>{pix[0],  pix[3],  bits[2], bits[3], bits[4],       bits[5],
-                                       bits[6], bits[7], bits[8], bits[9], bits[10] >> 24};
+            return std::array<u32, 12>{pix[0],  pix[3],  bits[2], bits[3], bits[4],        bits[5],
+                                       bits[6], bits[7], bits[8], bits[9], bits[10] >> 24, bits[11]};
         };
         {
             std::array<Vec, 10> saved;
@@ -3468,6 +3469,17 @@ struct SceneTest {
             world[19][0] = -.25f;
             require(std::abs(transmission(0) - 1) < .002f, "west mask offset");
             world[19][0] = 0;
+            // Put a 64 m half-repeat across two cells. The coarse
+            // sample is 32 m east. The local sample is only 2 m east.
+            auto eye = world[6];
+            world[6] = {};
+            world[19][3] = 1.f / 64;
+            auto grids = run(0, 1, 8);
+            require(std::abs(std::bit_cast<float>(grids[3]) - .2f) < .002f &&
+                        std::abs(std::bit_cast<float>(grids[11]) - .575f) < .003f,
+                    "near and far solar grids");
+            world[6] = eye;
+            world[19][3] = .00001f;
             asymmetric = false;
             world[13][2] = 1;
             require(std::abs(transmission(0) - .2f) < .001f, "second mask independent of cloud volume");
