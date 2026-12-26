@@ -76,6 +76,7 @@ For a quick comparison, list the named scenes and choose one. The list includes 
 ```bash
 tools/test-linux --list-scenes
 TEST_DLAA=1 tools/test-linux --scene wreck 0
+TEST_DLAA=1 tools/test-linux --scene nest 0
 TEST_DLAA=1 tools/test-linux --scene park 0
 ```
 
@@ -90,6 +91,8 @@ TEST_DLAA=1 tools/test-linux --at-save "/path/to/other-scene.lsv" 0
 ```
 
 The final `0` chooses the most recent local save. You can substitute `--file "/path/to/scene.lsv"` for that index. The test launcher generates a small Osiris add-on in `.local/test/locator` and mounts it only inside that session. Select **Continue**, check that **BG3PT Locator** is enabled on the verification screen and choose **Start Game**. Wait for the second loading screen and the final move. The next plain `tools/test-linux 0` uses your original save again without the add-on.
+
+For early Act 1 tests, `nest` looks into the Owlbear Nest, `goblins` leads to the Goblin Camp courtyard and `emerald` takes the party to the stone steps in Emerald Grove. Choose `grove` for the Sacred Pool. The Owlbear Nest is useful for checking the shafts of light above the water.
 
 Use `--scene monastery` for the waypoint outside Rosymorn and `--scene cloister` for its courtyard. The other comparison positions include `sanctum`, `battlefield`, `lookout`, `crossing` and `fortress`. The coordinates come from saves loaded in the corresponding areas. A direct load at Wyrm's Lookout reproduces the night view at the end of Act 2. A jump to that coordinate from a different act can trigger story events.
 

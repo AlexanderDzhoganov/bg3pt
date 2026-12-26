@@ -132,6 +132,7 @@ The following camera turns used 3840 × 2160 DLAA with a 24 FPS capture limit. E
 | Gauntlet of Shar | 816 | Repeating opacity on the temple materials is now tracked during the turn. |
 | House of Hope | 841 | Recreating the vertices each frame no longer loses the scrolling material when the colour worker arrives first. |
 | Grymforge | 1,104 | A second animated material with a shorter list of controls passed the same coverage checks. |
+| Owlbear Nest | 984 | All frames ran surface and fog lighting with Ray Reconstruction. The shafts above the water were brighter than stock. |
 | Arcane Tower | 622 | The magic cylinder lights the platform. Some upper corners are darker than stock. |
 | Lower City docks | 931 | The painted cutouts kept their masks through the turn. The traced pavement is brighter in sunlight. |
 | Lower City stairs | 247 | The larger material buffer held the entire view. The latest cutout test removed the black borders around fallen leaves. |
