@@ -5247,7 +5247,24 @@ struct SceneTest {
         std::cout << "synthetic pass timings in ms at " << w << "x" << h
                   << ", no game, reconstruction, or display cost. Material stripes=" << edges
                   << " temporal edges=" << restir.edgeReuse << "\n";
-        for (u32 n : {0u, 1u, 2u}) {
+        std::array<u32, 3> counts{0, 1, 2};
+        if (envInt("BG3PT_BENCHMARK_CLUSTER")) {
+            // Exercise full enumeration and capped sampling with history.
+            // Include lamps outside the receiver hemisphere or its channels.
+            counts = {3, 4, 9};
+            auto indices = static_cast<u32*>(buffer(v.indices, sizeof(u32) * counts.back()));
+            auto block = static_cast<Vec*>(buffer(v.lights, sizeof(Vec) * 5 * counts.back()));
+            for (u32 j = 0; j < counts.back(); ++j) {
+                indices[j] = j;
+                auto light = block + 5 * j;
+                std::copy_n(lights + 5 * (j & 1), 5, light);
+                light[0] = {3.f * (float(j % 3) - 1), 3.f * (float(j / 3) - 1), j % 3 == 2 ? 5.f : 2.f,
+                            j == 1 ? .35f : .1f};
+                if (j % 4 == 3)
+                    light[3][3] = std::bit_cast<float>(2u);
+            }
+        }
+        for (u32 n : counts) {
             cell[1] = n;
             for (u32 blocker = 0; blocker < (foliage ? 3u : 2u); ++blocker) {
                 if (blocker == 2)
@@ -5266,7 +5283,7 @@ struct SceneTest {
                 // One short warmup leaves an idle GPU at low clocks for
                 // much of the first measurement. Keep batches small so
                 // their descriptors are recycled before the next submit.
-                if (!n && !blocker)
+                if (n == counts.front() && !blocker)
                     for (int warm = 0; warm < 8; ++warm)
                         batch(48);
                 batch(6);
