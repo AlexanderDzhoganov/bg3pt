@@ -148,9 +148,28 @@ void checkWindInputs() {
         require(model.kind == VertexLayout::Uniform && model.position == 0 && model.parameter == 96,
                 "park model pose offset");
     }
-    for (auto hash : {0xd94e0511dec7a414ull, 0xac2a7657ea925ae7ull, 0xca9b042801992b90ull,
-                      0xc9e08d36ad4f47c7ull, 0xd88329a434535551ull, 0x458232c0d48f6238ull}) {
-        attributes[3].location = hash == 0xca9b042801992b90ull || hash == 0xc9e08d36ad4f47c7ull ? 4u : 5u;
+    {
+        auto shifted = std::to_array(attributes);
+        inputs.pVertexAttributeDescriptions = shifted.data();
+        shifted[0] = {1, 0, VK_FORMAT_R16G16_SFLOAT, 12};
+        auto pose = rigidLayout(ci, 0xb6ebea9480b60052ull);
+        require(pose.kind == VertexLayout::Uniform && pose.parameter == 76 && pose.uvFormat == 1 &&
+                    pose.uvOffset == 12,
+                "model with one vec3 before the pose index");
+        std::swap(shifted[0].location, shifted[1].location);
+        pose = rigidLayout(ci, 0xd58f7ae6d35ec673ull);
+        require(pose.kind == VertexLayout::Uniform && pose.parameter == 96 && pose.uvFormat == 1 &&
+                    pose.uvOffset == 12,
+                "model UV after the first control");
+        inputs.pVertexAttributeDescriptions = attributes;
+    }
+    for (auto hash :
+         {0x197944778e748b70ull, 0xd94e0511dec7a414ull, 0xac2a7657ea925ae7ull, 0xca9b042801992b90ull,
+          0xc9e08d36ad4f47c7ull, 0xd88329a434535551ull, 0x458232c0d48f6238ull}) {
+        attributes[3].location =
+            hash == 0x197944778e748b70ull || hash == 0xca9b042801992b90ull || hash == 0xc9e08d36ad4f47c7ull
+                ? 4u
+                : 5u;
         auto willow = rigidLayout(ci, hash);
         require(willow.wind && willow.kind == VertexLayout::Instances && willow.position == 0 &&
                     willow.matrices == 1 && willow.uvFormat == 1,

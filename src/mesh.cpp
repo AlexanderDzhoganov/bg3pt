@@ -67,11 +67,18 @@ VertexLayout::Source source(Hash hash, u32& param) {
     case 0xc6c210c02a9bc06eull:
         param = 64;
         return VertexLayout::Uniform;
+    // The two Rivington models can share vertex and index buffers across
+    // different placements. This variant stores the posed stream index
+    // immediately after the first vec3 following its model matrix.
+    case 0xb6ebea9480b60052ull:
+        param = 76;
+        return VertexLayout::Uniform;
     // The park's rigid and skinned variants share the model matrix
     // and two vec4s before the index into the posed vertex stream.
     case 0xbf0b6a66c1eb5996ull:
     case 0xb9828e8c8eb37760ull:
     case 0xcd724503d926c0bcull:
+    case 0xd58f7ae6d35ec673ull:
     case 0xf65d1285216ec899ull:
     case 0x89ba4cc775045f65ull:
     case 0xec6cbdb9ee198a7bull:
@@ -117,6 +124,7 @@ WindInput windInput(Hash hash) {
     case 0xac2a7657ea925ae7ull:
         return {0, 1, 5};
     case 0xc9e08d36ad4f47c7ull:
+    case 0x197944778e748b70ull:
     case 0xca9b042801992b90ull:
     case 0x84566665cfb73089ull:
     case 0x11b8a7e5d76e8320ull:
@@ -246,9 +254,10 @@ VertexLayout rigidLayout(const VkGraphicsPipelineCreateInfo& ci, Hash hash) {
         return {};
     if (r.kind == VertexLayout::Deformed)
         return r;
+    const auto modelUV = hash == 0xd58f7ae6d35ec673ull ? 2u : 1u;
     if (auto uv = input[r.wind                            ? wind.uv
-                        : r.kind == VertexLayout::Uniform ? 1
-                                                          : 4];
+                        : r.kind == VertexLayout::Uniform ? modelUV
+                                                          : 4u];
         uv && uv->binding < 16 && !(uv->offset % 4)) {
         r.uv = uv->binding;
         r.uvOffset = uv->offset;
