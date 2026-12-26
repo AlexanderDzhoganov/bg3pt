@@ -5,6 +5,8 @@ import bisect
 import csv
 import json
 import math
+import os
+import tempfile
 from pathlib import Path
 import statistics
 import time
@@ -24,16 +26,23 @@ def record(directory, seconds):
     dest = directory / "timings.tsv"
     prior = dest.stat().st_mtime_ns if dest.is_file() else 0
     flag = directory / "benchmark"
-    with flag.open("x", encoding="ascii") as f:
-        f.write(f"{seconds}\n")
-    start = time.monotonic()
-    while time.monotonic() - start < seconds + 20:
-        if not flag.exists() and dest.is_file() and dest.stat().st_mtime_ns != prior:
-            time.sleep(0.25)
-            return dest
-        time.sleep(0.2)
-    if flag.is_file() and flag.read_text(encoding="ascii").strip() == str(seconds):
-        flag.unlink()
+    # The game polls this file and interprets an empty one as 60 seconds.
+    # Publish a closed file atomically, retaining exclusive creation semantics.
+    with tempfile.TemporaryDirectory(dir=directory, prefix=".benchmark-") as name:
+        request = Path(name) / "seconds"
+        request.write_text(f"{seconds}\n", encoding="ascii")
+        os.link(request, flag)
+        start = time.monotonic()
+        while time.monotonic() - start < seconds + 20:
+            if not flag.exists() and dest.is_file() and dest.stat().st_mtime_ns != prior:
+                time.sleep(0.25)
+                return dest
+            time.sleep(0.2)
+        try:
+            if request.samefile(flag):
+                flag.unlink()
+        except FileNotFoundError:
+            pass
     raise TimeoutError("No completed run. Check the game, BG3PT_DATA and bg3pt.log")
 
 

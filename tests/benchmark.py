@@ -2,14 +2,16 @@
 import contextlib
 import io
 import math
+import os
 import struct
 import sys
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark import analyze, EXPECTED
+from benchmark import analyze, EXPECTED, record
 import probes
 import fog
 from probes import BOUNCES, EXTRA, OFFSET, OWNERS, draw_ranges, matched_diffuse, matched_lighting, missing_streams
@@ -21,6 +23,45 @@ def frames(fps, duration):
 
 
 class Benchmark(unittest.TestCase):
+    def test_duration_available_on_first_poll(self):
+        with TemporaryDirectory() as name:
+            folder = Path(name)
+            flag, timings = folder / "benchmark", folder / "timings.tsv"
+            link = os.link
+
+            def render(request, target):
+                link(request, target)
+                self.assertEqual(flag.read_bytes().strip(), b"37")
+                flag.unlink()
+                timings.touch()
+
+            with patch("benchmark.os.link", render), patch("benchmark.time.sleep"):
+                self.assertEqual(record(folder, 37), timings)
+            self.assertEqual(list(folder.iterdir()), [timings])
+
+    def test_busy_or_replaced_request_survives(self):
+        with TemporaryDirectory() as name:
+            folder = Path(name)
+            flag = folder / "benchmark"
+            flag.write_bytes(b"9\n")
+            with self.assertRaises(FileExistsError):
+                record(folder, 37)
+            self.assertEqual(flag.read_bytes(), b"9\n")
+            flag.unlink()
+
+            def replace(_):
+                flag.unlink()
+                flag.write_bytes(b"37\n")
+
+            with patch("benchmark.time.monotonic", side_effect=[0, 1, 100]), patch("benchmark.time.sleep", replace):
+                with self.assertRaises(TimeoutError):
+                    record(folder, 37)
+            self.assertEqual(list(folder.iterdir()), [flag])
+            flag.unlink()
+            with patch("benchmark.time.monotonic", side_effect=[0, 100]), self.assertRaises(TimeoutError):
+                record(folder, 37)
+            self.assertEqual(list(folder.iterdir()), [])
+
     def test_medium_sections(self):
         with TemporaryDirectory() as name:
             folder = Path(name)
