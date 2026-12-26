@@ -116,6 +116,9 @@ if [[ -n ${BG3PT_TEST_MODE:-} ]]; then
     printf '%s\n' "$BG3PT_TEST_MODE" > "$scratch/run/mode"
 fi
 cd "$game/bin"
+# Gamescope can exit with its own status after the game is already gone.
+# Keep the child status separately, even if the console hit the size limit.
+printf "pending\n" > "$scratch/child.status"
 # The local Gamescope shim isolates the audio server in headless mode.
 timeout --kill-after=10s "${BG3PT_TEST_SECONDS:-420}s" gamescope --backend headless \
     -w "${TEST_WIDTH:-3840}" -h "${TEST_HEIGHT:-2160}" -W "${TEST_WIDTH:-3840}" -H "${TEST_HEIGHT:-2160}" -r "${TEST_FPS:-120}" -o "${TEST_FPS:-120}" -- bash -c '
@@ -134,9 +137,19 @@ timeout --kill-after=10s "${BG3PT_TEST_SECONDS:-420}s" gamescope --backend headl
         mounts+=(--ro-bind "$s/locator/packages" "$BG3PT_TEST_MODS")
         mounts+=(--ro-bind "$s/locator/modsettings.lsx" "$BG3PT_TEST_MODSETTINGS")
     fi
-    exec bwrap --die-with-parent --unshare-net --ro-bind / / --bind "$s" "$s" "${mounts[@]}" --dev-bind /dev /dev --proc /proc -- \
+    rc=0
+    bwrap --die-with-parent --unshare-net --ro-bind / / --bind "$s" "$s" "${mounts[@]}" --dev-bind /dev /dev --proc /proc -- \
       /usr/bin/env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET HOME="$s/home" XDG_DATA_HOME="$s/home/.local/share" \
       XDG_CONFIG_HOME="$s/home/.config" XDG_CACHE_HOME="$s/home/.cache" XDG_STATE_HOME="$s/state" \
       TMPDIR="$s/tmp" SDL_VIDEODRIVER=x11 LD_LIBRARY_PATH="$s/lib" SteamAppId=1086940 SteamGameId=1086940 \
-      "${wrapper[@]}" ./bg3
+      "${wrapper[@]}" ./bg3 || rc=$?
+    printf "%s\n" "$rc" > "$s/child.status"
+    exit "$rc"
 ' 2>&1 | awk 'bytes<4000000 {bytes+=length($0)+1; print; fflush()}' > "$scratch/console.log"
+# Some compositors return success regardless of the launched program.
+read -r status < "$scratch/child.status"
+if [[ ! $status =~ ^[0-9]+$ ]]; then
+    echo "No exit status from the game launcher" >&2
+    exit 1
+fi
+exit "$status"

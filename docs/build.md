@@ -99,6 +99,8 @@ The locator uses [level start events](https://docs.baldursgate3.game/index.php?t
 
 ## In-game measurements
 
+The Linux harness writes the exit code of the sandboxed game command to `.local/test/child.status`. A value of `pending` means the command has yet to report an exit. Check this file alongside `.local/test/console.log` if Gamescope fails during shutdown. The harness returns a failure if either process fails.
+
 Use a separate run directory and an offline save for reproducible tests. On this workstation the optional `tools/test-linux 1` developer harness copies the second most recently modified save to a private home under `.local/test`. It expects a native installation, an existing local profile and graphics settings, Gamescope with a headless backend, Bubblewrap, and Steam Linux Runtime. The harness runs for a bounded time. It takes a snapshot of the layer and prevents writes to the original profile. It sets DLSS Quality on the copy by default. Launch with `TEST_DLAA=1 tools/test-linux 1` for native 3840 × 2160 with DLAA. The timing check deliberately excludes these captures. It does not automate menu input. The default 420-second timeout includes shader compilation. Allow extra time on a machine with an empty shader cache, for example `BG3PT_TEST_SECONDS=3600 TEST_DLAA=1 tools/test-linux 1`.
 
 For normal launches, set `BG3PT_PROBE=1` before launch to enable the optional lighting readback during single-frame captures. Let the level settle. Set `run` to the directory containing the active log. With the developer harness, use `run=.local/test/run`.
