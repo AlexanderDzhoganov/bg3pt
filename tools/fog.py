@@ -133,6 +133,63 @@ def reprojected(file, floor=0, minimum_motion=0):
         return dict(first=first, last=first+count-1, mode=mode, **report)
 
 
+def settling(file, floor=0):
+    """Measure residual changes after a camera turn in a 64-frame capture."""
+    if not math.isfinite(floor) or floor < 0:
+        raise ValueError("Invalid light threshold")
+    frames = series(file)
+    first, (mode, w, h), _ = frames[0]
+    count, lanes = len(frames), w*h
+    size = lanes * 16
+    header = struct.calcsize("<IIIIQ")
+    if file.stat().st_size != header + count*size*3:
+        raise ValueError(f"Missing reprojected samples in {file}")
+
+    # Ignore the first delta. A brief gap in coverage must not count
+    # as a stationary frame, even when the remaining matches are still.
+    moving = 0
+    start = 1
+    lost = [0]*lanes
+    with file.open("rb") as stream:
+        stream.seek(header + (2*count+1)*size)
+        for i in range(1, count):
+            motion = []
+            for j, (_, _, overlap, shift) in enumerate(struct.iter_unpack("<4f", stream.read(size))):
+                if not 0 <= overlap <= 1.0001 or not math.isfinite(shift) or shift < 0:
+                    raise ValueError("Invalid fog displacement")
+                if overlap < .8:
+                    lost[j] = i
+                else:
+                    motion.append(shift)
+            if motion and statistics.median(motion) > .5:
+                moving += 1
+                start = i+1
+            elif len(motion) < .95*lanes:
+                start = i+1
+    if moving < 3 or count-start < 40:
+        raise ValueError("Need a turn followed by at least 40 stationary frames")
+
+    # Use the final half-second at 24 FPS as a reference. Exclude columns
+    # that lost coverage or crossed a depth edge after the camera stopped.
+    changes = {i: [] for i in (0, 4, 8, 16, 24)}
+    steps = []
+    for j, ray in enumerate(zip(*(row for _, _, row in frames[start:]))):
+        light, end = zip(*ray)
+        reference = statistics.fmean(light[-12:])
+        if lost[j] >= start or max(end)-min(end) > 1 or reference <= floor:
+            continue
+        for offset, values in changes.items():
+            value = statistics.fmean(light[offset:offset+4])
+            values.append(2*abs(value-reference)/(value+reference))
+        steps.extend(2*abs(a-b)/(a+b) for a, b in zip(light[:16], light[1:17]) if max(a, b) > floor)
+    if not steps:
+        raise ValueError("No lit columns with stable depth after the turn")
+    return dict(first=first, last=first+count-1, mode=mode, first_still=first+start,
+                moving_frames=moving, matched=len(changes[0]), minimum_light=floor,
+                change_from_final={i: percentiles(v) for i, v in changes.items()},
+                consecutive_change=percentiles(steps))
+
+
 def columns(data, source):
     if not all(math.isfinite(x) and x >= 0 for row in data for x in row):
         raise ValueError(f"Invalid volume data in {source}")
@@ -301,11 +358,21 @@ if __name__ == "__main__":
     cli.add_argument("captures", nargs="+", type=Path, help="A fog.bin or capture directories in frame order")
     cli.add_argument("--floor", type=float, default=0, help="Minimum mean scene-linear luminance")
     cli.add_argument("--motion", action="store_true", help="Compare overlapping ray segments in fog.bin")
+    cli.add_argument("--settling", action="store_true", help="Measure the stationary frames after a turn")
     cli.add_argument("--min-motion", type=float, default=0, help="Minimum displacement in fog cells")
     cli.add_argument("--sections", action="store_true", help="Compare light and fog density in matching volume.bin and medium.bin files")
     cli.add_argument("--compare-sections", action="store_true",
                      help="Compare column ratios at a fixed camera, reference directory first")
     args = cli.parse_args()
+    if args.settling:
+        if (len(args.captures) != 1 or not args.captures[0].is_file() or args.motion or
+                args.min_motion or args.sections or args.compare_sections):
+            cli.error("--settling needs one fog.bin and accepts only --floor")
+        try:
+            print(json.dumps(settling(args.captures[0], args.floor), indent=2))
+        except (OSError, ValueError, struct.error) as error:
+            cli.error(str(error))
+        raise SystemExit
     if args.compare_sections and (args.sections or len(args.captures) != 2):
         cli.error("--compare-sections needs exactly two capture directories")
     if args.sections or args.compare_sections:

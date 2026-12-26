@@ -215,6 +215,55 @@ class Benchmark(unittest.TestCase):
         with self.assertRaises(ValueError):
             fog.motion(samples, minimum_motion=5)
 
+    def test_turn_settling(self):
+        with TemporaryDirectory() as name:
+            path = Path(name) / "fog.bin"
+            w, h, count, first = 64, 36, 64, 700
+            def record(turn):
+                with path.open("wb") as file:
+                    file.write(struct.pack("<IIIIQ", w, h, count, 8, first))
+                    for i in range(count):
+                        v = 12 if i < 12 else 4
+                        file.write(struct.pack("<4f", v, v, v, 5))
+                        # One moving edge, one column with a hole, the rest dark.
+                        file.write(struct.pack("<4f", 8, 8, 8, 2 if i == 22 else 6))
+                        file.write(struct.pack("<4f", 8, 8, 8, 6))
+                        file.write(struct.pack("<4f", 0, 0, 0, 1)*(w*h-3))
+                        file.write(bytes(w*h*16))
+                    for i in range(count):
+                        # A stale delta at the start has no predecessor.
+                        if not i:
+                            file.write(bytes([255])*(w*h*16))
+                            continue
+                        delta = struct.pack("<4f", 1, 1, 1, 4 if i < turn else .08)
+                        file.write(delta*2)
+                        file.write(delta if i != 20 else bytes(16))
+                        file.write(delta*(w*h-3))
+
+            record(8)
+            report = fog.settling(path, 1)
+            self.assertEqual((report["first_still"], report["matched"]), (708, 1))
+            self.assertAlmostEqual(report["change_from_final"][0]["p99"], 1.)
+            self.assertAlmostEqual(report["change_from_final"][4]["p99"], 0.)
+            self.assertAlmostEqual(report["consecutive_change"]["p99"], .85)
+            for floor in (6, -1, float("nan")):
+                with self.assertRaises(ValueError):
+                    fog.settling(path, floor)
+            start = struct.calcsize("<IIIIQ") + w*h*16*(2*count+1)
+            with path.open("r+b") as output:
+                output.seek(start)
+                output.write(struct.pack("<4f", 0, 0, 1, float("nan")))
+            with self.assertRaises(ValueError):
+                fog.settling(path)
+            with path.open("r+b") as output:
+                output.truncate(start-w*h*16)
+            with self.assertRaises(ValueError):
+                fog.settling(path)
+            for turn in (1, 26):
+                record(turn)
+                with self.assertRaises(ValueError):
+                    fog.settling(path)
+
     def test_partial_coordinates(self):
         with TemporaryDirectory() as name:
             path = Path(name) / "fog.bin"

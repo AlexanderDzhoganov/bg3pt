@@ -203,6 +203,16 @@ The report drops the first frame and measures displacement in 3D grid cells. For
 - `partial_overlap` groups shorter matches by shared length. Each group locates the largest relative change by frame and 64 × 36 probe coordinate.
 - `column_fraction` shows how much that shared segment matters to the whole ray. It divides the absolute change integrated over the segment by the total incident light in the current column. A value of 0.01 means the change amounts to 1% of the current total. The report counts columns at or below `--floor` separately. The estimate excludes density, extinction and the unseen part of the previous ray. It cannot predict final pixel brightness.
 
+To check how quickly the lighting settles, start recording **during** a turn at 24 FPS and release the camera control about half a second later. Leave the camera still until the recording finishes.
+
+```bash
+python3 tools/fog.py "$run/fog.bin" --settling --floor 100
+```
+
+The report needs at least three moving frames followed by 40 stationary frames. It treats a median shift above half a fog cell as motion. Each stationary frame needs at least 95% of its columns to retain 80% of their visible length. The comparison excludes columns that lost coverage, varied by more than one depth slice or ended too dim to measure.
+
+`change_from_final` compares four-frame averages starting 0, 4, 8, 16 and 24 frames after the stop with the average over the last 12 frames. `consecutive_change` measures the first 16 steps between frames. Both use the same relative difference as `--motion`. A faster response can increase the size of individual steps. The final frames provide a local reference and can still contain motion from particles or changing lights.
+
 The daylight fog pass uses [Beer’s law](https://pbr-book.org/4ed/Volume_Scattering/Transmittance) to estimate how much light reaches a fog sample from the sun and sky. It takes extinction and scattering coefficients from the current view. With transmittance `T` and scattering albedo `a`, the original direction receives weight `T` and the broader, twice-scattered lobe receives `a × (1 − T)`. This leaves the direct shafts separate from the broader contribution. Direct-only mode includes attenuation and indirect-only mode includes the broader lobe. Unlit mode skips both.
 
 The path length grows with distance from the camera and stops at 12 metres by default. This assumes a locally uniform medium and reuses the incoming visibility, so it can still miss light around a corner.
