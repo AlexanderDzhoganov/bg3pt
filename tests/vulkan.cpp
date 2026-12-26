@@ -1678,7 +1678,7 @@ struct SceneTest {
         c.csSets = {};
         std::cout << "light culling, media, off-camera sampling and overflow passed\n";
     }
-    void texturedPlane() {
+    void texturedPlane(float cardDepth = 3.f) {
         // A two-texel virtual texture, transparent on its left half. The
         // physical image is offset one page to the right in a 2-page pool.
         GpuImage page{d}, pool{d};
@@ -1730,7 +1730,7 @@ struct SceneTest {
         batch->track(0, 2, false, 0);
         batch->track(geo.maxTriangles, 2, true, 1);
         batch->mapped = 2;
-        plane(4, 100, true);
+        plane(4, 100, true, 0, cardDepth);
         batch.reset();
     }
     void textureScene() {
@@ -1739,6 +1739,14 @@ struct SceneTest {
         float left = average(0, w / 2), right = average(w / 2, w);
         std::cout << "texture alpha transparent=" << left << " opaque=" << right << "\n";
         require(fullyLit(left) && right < 0.003f, "virtual texture alpha and UV interpolation");
+        // A fallen leaf sits a few millimetres above the paving. Treating
+        // a depth near the card as proof of coverage casts a solid outline.
+        texturedPlane(3.994f);
+        render(6);
+        left = average(0, w / 2);
+        right = average(w / 2, w);
+        std::cout << "contact alpha transparent=" << left << " opaque=" << right << "\n";
+        require(fullyLit(left) && right < .003f, "transparent contact shadow");
         if (geo.ordered) {
             reorderedCutouts();
             visibilityRefit();

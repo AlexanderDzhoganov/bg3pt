@@ -80,28 +80,24 @@ uint texelAt(uint tri,float2 bary,bool opacityOnly=false){
 float3 texelColor(uint t){
     return float3(t&255,(t>>8)&255,(t>>16)&255)/255.0;
 }
-// BG3 has already applied the alpha threshold of the current material in
-// its depth prepass. For a cutout in front of that first surface there
-// cannot be a visible texel at the candidate. Keep unknown coverage opaque.
+// Use the captured material wherever it has a coverage value. A nearby
+// depth can be the ground under a transparent texel, not the card itself.
+// Only unresolved masks need the camera test. A surface in front of the
+// first visible depth failed the game's own alpha test.
 bool covered(float3 position,uint2 size,uint index,float2 bary){
     // Any-hit queries only need alpha and the unknown-coverage sentinel.
     // Delay colour unpacking and three-layer paint until the closest hit.
     uint t=texelAt(index,bary,true);
     if(t==TRANSMITTING_TEXEL)return false;
-    bool known=t!=0xffffffffu;
-    if(known && (t>>24)>=128)return true;
-
+    if(t!=0xffffffffu)return (t>>24)>=128;
     float z=dot(position,world.row[5].xyz);
-    if(z<=cam.row[12].x)return !known;
+    if(z<=cam.row[12].x)return true;
     float2 xy=float2(dot(position,world.row[3].xyz),dot(position,world.row[4].xyz));
     float2 ndc=xy*float2(cam.row[4].x,cam.row[5].y)/z+cam.row[6].xy;
     float2 uv=(0.5+ndc*float2(0.5,-0.5))*viewport.row[0].xy+viewport.row[0].zw;
-    if(any(uv<0)||any(uv>=1))return !known;
+    if(any(uv<0)||any(uv>=1))return true;
     float first=depth[uint2(uv*size)]*cam.row[12].y;
-    float tolerance=max(0.007,0.0015*z);
-    // Primary depth retains sub-texel silhouettes even when the coarser
-    // independent opacity cache loses a thin leaf.
-    return known ? abs(z-first)<=tolerance : z+tolerance>=first;
+    return z+max(0.007,0.0015*z)>=first;
 }
 #define CHECK_CUTOUT_IF(q,ray,size,accept) while(q.Proceed()){ \
     if(q.CandidateType()==CANDIDATE_NON_OPAQUE_TRIANGLE && (accept) && \
