@@ -124,7 +124,7 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice device, const VkShaderModuleCr
         // albedo kernels when developer capture is turned off.
         const bool procedural =
             d.renderer && (s->hash == 0x2f9e25dcba1fa6b3ull || s->hash == 0x67004afd4389e1c0ull ||
-                           s->hash == 0x89af35e5269a0b91ull);
+                           s->hash == 0xaf0954630eaeefb0ull || s->hash == 0x89af35e5269a0b91ull);
         if (s->forward || procedural || envInt("BG3PT_CAPTURE_SHADERS") ||
             (d.renderer && isVertexShader({pCreateInfo->pCode, pCreateInfo->codeSize / 4})))
             s->code.assign(pCreateInfo->pCode, pCreateInfo->pCode + pCreateInfo->codeSize / 4);

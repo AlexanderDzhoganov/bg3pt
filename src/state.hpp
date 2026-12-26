@@ -271,6 +271,7 @@ struct Command {
         Procedural,
         Scrolling,
         Transmission,
+        ScaledAlpha,
         CameraFade
     };
     static bool hasCoverageMap(AlphaSource source) {
@@ -281,9 +282,15 @@ struct Command {
             (vertex == 0x659fd4a55ca25708ull && fragment == 0xbc644c22b29ba7eeull))
             return AlphaSource::Procedural;
         if ((vertex == 0xeff2f50caedd3dedull && fragment == 0x67004afd4389e1c0ull) ||
-            (vertex == 0x1896d4c0271e8c51ull && fragment == 0xaae364e8f41422e6ull))
+            (vertex == 0x1896d4c0271e8c51ull && fragment == 0xaae364e8f41422e6ull) ||
+            (vertex == 0xeff2f50caedd3dedull && fragment == 0xaf0954630eaeefb0ull) ||
+            (vertex == 0x6797c0550b731a4full && fragment == 0xe2db78e20f31be3bull))
             return AlphaSource::Scrolling;
-        if (vertex == 0x059ed414fd3b35c7ull && fragment == 0xe76935edb1ee5412ull)
+        if ((vertex == 0x99ec1fc85d14e593ull && fragment == 0xefd228905e9b588cull) ||
+            (vertex == 0x78e96a7fd7d168eaull && fragment == 0xf6e37448b199d5deull))
+            return AlphaSource::ScaledAlpha;
+        if ((vertex == 0x059ed414fd3b35c7ull || vertex == 0x1946f2a9dc1d3eebull) &&
+            fragment == 0xe76935edb1ee5412ull)
             return AlphaSource::CameraFade;
         return AlphaSource::None;
     }
@@ -320,6 +327,13 @@ struct Command {
         };
         Map<u64, Programs> programs;
         std::unordered_set<u64> meshes;
+        // A depth-only camera fade cuts a view through solid geometry.
+        // Keep its pairing for shared material variants, but never request
+        // physical opacity from an otherwise opaque colour draw.
+        void record(u64 key, AlphaSource source) {
+            if (source != AlphaSource::CameraFade)
+                meshes.insert(key);
+        }
         Map<u64, AlphaInput> alpha, placedAlpha;
     };
     struct Raster {

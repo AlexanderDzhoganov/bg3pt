@@ -176,7 +176,7 @@ struct TextureCache {
     static constexpr VkDeviceSize parameterStride = 256;
     GpuBuffer attributes{d}, controls{d};
     std::mutex mapMutex;
-    std::unique_ptr<Kernel> mapKernels[2];
+    Map<Hash, std::unique_ptr<Kernel>> mapKernels;
     struct AlbedoPipeline {
         std::unique_ptr<Kernel> kernel;
         u32 active{};

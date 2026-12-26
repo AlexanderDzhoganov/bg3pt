@@ -56,6 +56,10 @@ void main(uint2 t:SV_DispatchThreadID) {
             alpha=1;
             a.rgb=float3(0.33,0.30,0.27);
         }
+        if(cfg.kind==10){
+            a=blades.SampleLevel(linearRepeat,uv*cfg.scale,0);
+            alpha=a.a;
+        }
         if(cfg.kind==8){
             float3 dye=distortion.SampleLevel(linearRepeat,uv,0).rgb;
             float3 tint=dye.r*cfg.tints[0].rgb+dye.g*cfg.tints[1].rgb+dye.b*cfg.tints[2].rgb;

@@ -491,7 +491,7 @@ bool Renderer::beginDraw(Command& c, u32 vertices, u32 instances, u32 first, int
         const u64 key = Command::Cutouts::materialKey(meshKey(), r.particles, r.dissolve);
         r.drawKey = key;
         if (r.prepass) {
-            r.masks->meshes.insert(key);
+            r.masks->record(key, r.alphaSource);
             if (geo.textures.traceMasks) {
                 std::shared_lock tracker(d.mutex);
                 if (auto pipe = lookup(d.pipelines, c.graphics))

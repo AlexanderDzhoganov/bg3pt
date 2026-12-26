@@ -2289,12 +2289,26 @@ struct SceneTest {
         r.transmission = false;
         c.vertices[0] = oldVertex;
         c.indices = oldIndex;
+        r.masks = std::make_shared<Command::Cutouts>();
+        r.drawKey = 485;
+        r.alphaSource = Command::coverageMaterial(0x99ec1fc85d14e593ull, 0xefd228905e9b588cull);
+        d.sets[set].bindings = {{0, {UBO, {}, material.descriptor()}}, {1, {ReadImage, mask.descriptor()}}};
+        values[0] = 2.f;
+        geo.textures.rememberAlpha(c, r.drawKey);
+        r.visibleMasks = r.masks;
+        r.alphaSource = Command::coverageMaterial(0x78e96a7fd7d168eaull, 0xf6e37448b199d5deull);
+        geo.textures.matchAlpha(c);
+        require(r.alphaSource == Source::ScaledAlpha && r.alphaInput && r.alphaInput->ramp[0] == 2,
+                "scaled coverage pairing");
+        auto scaled = geo.textures.find(c);
+        require(scaled != 0, "scaled coverage slot");
+        r.drawKey = oldKey;
         geo.textures.upload(c);
         barrier(d, c.handle, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
         i = 0;
-        for (auto slot : {clearGlass, frame})
-            for (u32 x : {64u, 192u}) {
+        for (auto slot : {clearGlass, frame, scaled})
+            for (u32 x : {32u, 96u}) {
                 VkBufferCopy range{TextureCache::offset(slot) + x * 4, i++ * 4, 4};
                 vkCmdCopyBuffer(c.handle, geo.textures.atlas.buffer, readback.buffer, 1, &range);
             }
@@ -2304,6 +2318,7 @@ struct SceneTest {
         require(pixel[0] == 0x01ffffff && pixel[1] == 0x01ffffff && (pixel[2] >> 24) == 254 &&
                     (pixel[3] >> 24) == 254,
                 "inverse red transmission");
+        require((pixel[4] >> 24) == 0 && (pixel[5] >> 24) == 254, "scaled opacity coordinates");
         std::cout << "single alpha, channel selection, glass transmission and opacity ramps passed\n";
         // Two copies of one mesh have distinct depth materials. Record
         // their transforms in a different order than the colour draws.
@@ -2429,6 +2444,12 @@ struct SceneTest {
         r.drawKey = 889;
         r.alphaSource = Command::coverageMaterial(0x059ed414fd3b35c7ull, 0xe76935edb1ee5412ull);
         require(r.alphaSource == Source::CameraFade, "camera occluder depth material");
+        Command::Cutouts coverage{};
+        coverage.record(r.drawKey, r.alphaSource);
+        require(!coverage.meshes.contains(r.drawKey), "camera fade classified as a physical mask");
+        coverage.record(r.drawKey, Source::Product);
+        coverage.record(r.drawKey, Source::CameraFade);
+        require(coverage.meshes.contains(r.drawKey), "camera fade erased a physical mask");
         geo.textures.rememberAlpha(c, r.drawKey, 1, 0);
         r.visibleMasks = r.masks;
         r.alphaSource = Source::SkinnedProduct;

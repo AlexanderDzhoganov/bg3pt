@@ -288,7 +288,9 @@ u32 TextureCache::makeMap(Command& c, u32 first, u32 count) {
     }
     {
         std::lock_guard lock(mapMutex);
-        auto& kernel = mapKernels[scrolling];
+        // Two moving effects have the same inputs and different discard
+        // functions. Reusing the first linked kernel changes the silhouette.
+        auto& kernel = mapKernels[job.function->shader->hash];
         if (!kernel) {
             kernel = std::make_unique<Kernel>(d);
             std::string why;
@@ -480,7 +482,7 @@ void TextureCache::rememberAlpha(Command& c, u64 mesh, u32 copies, u32 first) {
         const bool scrolling = in.source == Source::Scrolling;
         auto p = lookup(d.pipelines, c.graphics);
         const auto controls = c.gfxSets.read(d, 1, scrolling ? 1 : 0).buffer;
-        const u32 bytes = scrolling ? 32u : 64u;
+        const u32 bytes = p && p->fs && p->fs->hash == 0xaf0954630eaeefb0ull ? 16u : scrolling ? 32u : 64u;
         auto raw = d.mapped(controls, bytes);
         if (!p || !p->fs || p->fs->code.empty() || !raw)
             return;
@@ -488,6 +490,13 @@ void TextureCache::rememberAlpha(Command& c, u64 mesh, u32 copies, u32 first) {
         in.function->shader = p->fs;
         std::memcpy(in.function->params.data(), raw, bytes);
         texture = scrolling ? 2u : 1u;
+    } else if (in.source == Source::ScaledAlpha) {
+        auto params = d.mapped(c.gfxSets.read(d, 1, 0).buffer, 4);
+        if (!params)
+            return;
+        std::memcpy(in.ramp, params, 4);
+        if (!std::isfinite(in.ramp[0]))
+            return;
     } else if (in.source == Source::Layered) {
         auto params = d.mapped(c.gfxSets.read(d, 1, 0).buffer, sizeof(in.layers));
         if (!params)
@@ -1247,6 +1256,7 @@ u32 TextureCache::find(Command& c) {
                                : in->source == Source::BlueRamp     ? 5u
                                : in->source == Source::Cutout20     ? 7u
                                : in->source == Source::Transmission ? 9u
+                               : in->source == Source::ScaledAlpha  ? 10u
                                                                     : 1u;
             if (in->source == Source::Layered) {
                 auto& f = item.leaves;
