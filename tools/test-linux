@@ -27,11 +27,11 @@ done
 for file in graphicSettings.lsx PlayerProfiles/playerprofiles8.lsf "$pub"/{config,profile8}.lsf; do
     if [[ -f "$orig/$file" && ! -e "$target/$file" ]]; then cp "$orig/$file" "$target/$file"; fi
 done
-# --file accepts one unarchived, trusted save. Do not copy downloaded
-# profiles, mods, thumbnails, or configuration into either profile.
+# Only unarchived .lsv files may be staged from another profile.
+files=()
 while (( $# )); do
     case "$1" in
-        --file) export BG3PT_TEST_FILE=${2:?Expected a .lsv file}; shift 2 ;;
+        --file) files+=("${2:?Expected a .lsv file}"); shift 2 ;;
         --at-save)
             BG3PT_TEST_WAYPOINT=$(python3 -B "$root/tools/areas.py" --destination "${2:?Expected a target .lsv file}")
             export BG3PT_TEST_WAYPOINT
@@ -52,11 +52,11 @@ if [[ -n ${BG3PT_TEST_WAYPOINT:-} ]]; then
     export BG3PT_TEST_MODS="$target/Mods" BG3PT_TEST_MODSETTINGS="$target/$pub/modsettings.lsx"
 fi
 # Adjust only the sandbox's settings. Native version 4.1.1.7854485.
-python3 -B - "$target/graphicSettings.lsx" "${1:-}" "$orig/$pub/Savegames/Story" "$target/$pub/Savegames/Story" "$root/tools" <<'PY'
+python3 -B - "$target/graphicSettings.lsx" "${1:-}" "$orig/$pub/Savegames/Story" "$target/$pub/Savegames/Story" "$root/tools" "${files[@]}" <<'PY'
 import os, sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
-config, save, source, story, tools = sys.argv[1:]
+config, save, source, story, tools, *external = sys.argv[1:]
 sys.path.insert(0, tools)
 xml = ET.parse(config)
 children = xml.find(".//children")
@@ -74,18 +74,20 @@ for key, value in {"DLSS2Mode":2, "ResolutionUpscaleType":0 if dlaa else 3, "Ant
         ET.SubElement(node,"attribute",id="Value",type="int32")
     node.find("attribute[@id='Value']").set("value",str(value))
 xml.write(config,encoding='utf-8',xml_declaration=True)
-external = os.environ.get("BG3PT_TEST_FILE")
-if external or save:
-    from areas import stage_name, stage_save
-    if external:
-        file = Path(external)
-        name = stage_name(file)
-        folder, filename = "BG3PT__" + name, name + ".lsv"
-    else:
-        saves = sorted(Path(source).glob("*/*.lsv"), key=lambda x: x.stat().st_mtime, reverse=True)
-        file = saves[int(save)] if save.isdigit() else next(p for p in saves if p.stem == save)
-        folder, filename = file.parent.name, file.name
-    stage_save(Path(story), file, folder, filename)
+if not external and os.environ.get("BG3PT_TEST_FILE"):
+    external = [os.environ["BG3PT_TEST_FILE"]]
+if external:
+    from areas import stage_files
+    staged = stage_files(Path(story), map(Path, external))
+    if len(staged) > 1:
+        print("Choose a test slot in Load Game. Slots in argument order, excluding duplicates:")
+        for slot in staged:
+            print("  " + slot.stem)
+elif save:
+    from areas import stage_save
+    saves = sorted(Path(source).glob("*/*.lsv"), key=lambda x: x.stat().st_mtime, reverse=True)
+    file = saves[int(save)] if save.isdigit() else next(p for p in saves if p.stem == save)
+    stage_save(Path(story), file, file.parent.name, file.name)
 PY
 export BG3PT_DATA="$scratch/run" BG3PT_TEST_ROOT="$root" BG3PT_TEST_SCRATCH="$scratch"
 export BG3PT_CAPTURE_SHADERS=${BG3PT_CAPTURE_SHADERS:-1}

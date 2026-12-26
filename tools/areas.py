@@ -39,31 +39,54 @@ def stage_name(file):
 
 def stage_save(story, file, folder, filename):
     """Make Continue load one clean copy. Never copy a test slot back."""
-    out, reserve = story / folder, story.parent / "stashed"
-    if (out.parent != story or out == story or out.name in ("", "..") or
-            filename != Path(filename).name or not filename.lower().endswith(".lsv") or
-            any(p.is_symlink() for p in (story, reserve, out, out / filename, reserve / folder)) or
-            file.resolve().is_relative_to(story.parent.resolve())):
-        raise ValueError("expected a save outside the sandbox destination")
+    return _stage_slots(story, {folder: (file, filename)})[0]
+
+
+def stage_files(story, files):
+    """Expose compatible saves together in Load Game. Deduplicate by contents."""
+    slots = {}
+    for file in files:
+        name = stage_name(file)
+        slots.setdefault("BG3PT__" + name, (file, name + ".lsv"))
+    if not slots:
+        raise ValueError("no test saves requested")
+    return _stage_slots(story, slots)
+
+
+def _stage_slots(story, slots):
+    reserve = story.parent / "stashed"
+    # Check every source and destination before hiding the current slots.
+    for folder, (file, filename) in slots.items():
+        out = story / folder
+        if (folder != out.name or out.parent != story or out == story or out.name in ("", "..") or
+                filename != Path(filename).name or not filename.lower().endswith(".lsv") or
+                any(p.is_symlink() for p in (story, reserve, out, out / filename,
+                                              reserve / folder, reserve / folder / filename)) or
+                file.resolve().is_relative_to(story.parent.resolve())):
+            raise ValueError("expected a save outside the sandbox destination")
     story.mkdir(parents=True, exist_ok=True)
     # A test can create two quicksaves with the same name on consecutive
     # runs. Keep both out of Continue's search path, without overwriting one.
     for old in story.iterdir():
-        if old.is_dir() and old != out:
+        if old.is_dir() and old.name not in slots:
             reserve.mkdir(exist_ok=True)
             dest = reserve
             if os.path.lexists(reserve / old.name):
                 dest = Path(tempfile.mkdtemp(prefix="run-", dir=reserve))
             old.rename(dest / old.name)
-    if not out.exists() and (reserve / folder).exists():
-        (reserve / folder).rename(out)
-    out.mkdir(exist_ok=True)
-    # Replace the directory entry, even if a stale test file is hardlinked.
-    with tempfile.TemporaryDirectory(dir=out) as tmp:
-        staged = Path(tmp) / filename
-        shutil.copyfile(file, staged)
-        staged.replace(out / filename)
-    return out / filename
+    result = []
+    for folder, (file, filename) in slots.items():
+        out = story / folder
+        if not out.exists() and (reserve / folder).exists():
+            (reserve / folder).rename(out)
+        out.mkdir(exist_ok=True)
+        # Replace the directory entry, even if a stale test file is hardlinked.
+        with tempfile.TemporaryDirectory(dir=out) as tmp:
+            staged = Path(tmp) / filename
+            shutil.copyfile(file, staged)
+            staged.replace(out / filename)
+        result.append(out / filename)
+    return result
 
 
 def lz4_block(data, length):

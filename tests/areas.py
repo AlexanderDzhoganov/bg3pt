@@ -68,6 +68,33 @@ class Inventory(unittest.TestCase):
         self.assertEqual(sorted(x.read_text() for x in previous.rglob("slot.lsv")), ["one", "two"])
         self.assertEqual(self.file.read_bytes(), example())
 
+    def test_stage_multiple_saves(self):
+        story = self.file.parent / "test" / "Story"
+        second = self.file.with_name("another area.lsv")
+        second.write_bytes(example(method=0))
+        duplicate = self.file.with_name("copy.lsv")
+        duplicate.write_bytes(self.file.read_bytes())
+        one, two = areas.stage_files(story, [self.file, second, duplicate])
+        self.assertEqual(list(map(Path.read_bytes, [one, two])), [example(), example(method=0)])
+        self.assertEqual(set(story.iterdir()), {one.parent, two.parent})
+        one.write_bytes(b"edited")
+        self.assertEqual(areas.stage_files(story, [second]), [two])
+        self.assertFalse(one.exists())
+        self.assertEqual(areas.stage_files(story, [second, self.file]), [two, one])
+        self.assertEqual(one.read_bytes(), example())
+        self.assertEqual(self.file.read_bytes(), example())
+
+    def test_bad_batch_leaves_selection_untouched(self):
+        story = self.file.parent / "test" / "Story"
+        copy, = areas.stage_files(story, [self.file])
+        bad = self.file.with_name("bad.lsv")
+        bad.write_bytes(b"not a package")
+        for group in ([], [self.file, bad], [copy]):
+            with self.assertRaises(ValueError):
+                areas.stage_files(story, group)
+        self.assertEqual(list(story.iterdir()), [copy.parent])
+        self.assertEqual(copy.read_bytes(), example())
+
     def test_invalid_staging(self):
         story = self.file.parent / "test" / "Story"
         story.mkdir(parents=True)

@@ -61,6 +61,12 @@ With no path, the first column is the current save index for `tools/test-linux`.
 
 Use a trusted, compatible save. Extract only the desired `.lsv` file from any archive. The harness copies it to a directory named by its contents inside the offline test profile, where it becomes the **Continue** target. It imports no mods or external profile data. Wait for save conversion and dismiss any in-game notices before recording. Use **F8** to reload the staged save and recover the original camera.
 
+To switch between areas without restarting the game, pass `--file` once for each save and open **Load Game**. The launcher checks every package header before changing the selection and keeps one slot per distinct file. It prints the slot identifiers in argument order. Match the `Area-…` names against the printed list. The in-game order can differ. Use a single file when you need a predictable **Continue** target.
+
+```bash
+TEST_DLAA=1 tools/test-linux --file "Tower.lsv" --file "Docks.lsv" --file "Ruins.lsv"
+```
+
 ### Visiting a different area
 
 Use a **disposable single-player save**. Story triggers, progression, dialogue and autosaves can all fire after a jump. Choose a starting save from the same act when you can. The test harness works offline and never writes these changes back to your campaign. Do not move a test save into your normal profile.
