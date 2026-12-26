@@ -146,6 +146,39 @@ class Benchmark(unittest.TestCase):
         with self.assertRaises(ValueError):
             fog.motion(samples, minimum_motion=5)
 
+    def test_partial_coordinates(self):
+        with TemporaryDirectory() as name:
+            path = Path(name) / "fog.bin"
+            w, h, count, first = 64, 36, 64, 700
+            with path.open("wb") as file:
+                file.write(struct.pack("<IIIIQ", w, h, count, 8, first))
+                start = file.tell() + 2 * count * w * h * 16
+                file.truncate(start + count * w * h * 16)
+                # The first block has no predecessor. Skip it even if stale.
+                file.seek(start)
+                file.write(struct.pack("<4f", 0, 100, .1, 1))
+                file.seek(start + w * h * 16)
+                file.write(struct.pack("<4f", 10, 10, 1, 1))
+                file.seek(start + ((6*h + 11)*w + 17)*16)
+                file.write(struct.pack("<4f", 6, 8, .15, 1))
+            report = fog.reprojected(path)
+            worst = report["partial_overlap"]["5_to_20_percent"]["worst"]
+            self.assertEqual((worst["frame"], worst["x"], worst["y"]), (first+6, 17, 11))
+
+    def test_partial_overlap(self):
+        # The origin and end of the grid can become visible in a turn.
+        # Only the segment common to both frames has a prior value.
+        samples = [(20, 20, .8, 1), (10, 0, 0, 4), (0, 10, .05, .5),
+                   (20, 2, .04, 1), (5, 5, .2, .5), (2, 0, .03, 1), (0, 4, .25, .1)]
+        report = fog.motion(samples, 2, .5)
+        self.assertEqual((report["matched"], report["low_overlap"], report["no_overlap"]), (1, 6, 1))
+        self.assertEqual(report["symmetric_relative_change"]["p99"], 0)
+        edges = report["partial_overlap"]
+        self.assertEqual(edges["under_5_percent"]["above_250_percent_of_prior"], 1)
+        self.assertEqual(edges["under_5_percent"]["worst"]["index"], 3)
+        self.assertEqual(edges["5_to_20_percent"]["below_40_percent_of_prior"], 1)
+        self.assertEqual(edges["20_to_80_percent"]["matched"], 1)
+
     def test_stochastic_energy_without_sun_mask(self):
         ray = [(0.,) * 4] * EXTRA
         stock = ray.copy()

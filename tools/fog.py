@@ -43,24 +43,42 @@ def motion(columns, floor=0, minimum_motion=0):
     if not all(math.isfinite(v) and v >= 0 for v in (floor, minimum_motion)):
         raise ValueError("Invalid light or motion threshold")
     differences, displacements = [], []
-    dark = bright = low_overlap = total = 0
-    for new, old, fraction, displacement in columns:
+    # Only the shared segment is measurable. Keep weak matches separate
+    # so a sliver of history cannot dominate the main stability metric.
+    partial = {"under_5_percent": [], "5_to_20_percent": [], "20_to_80_percent": []}
+    dark = bright = low_overlap = no_overlap = total = 0
+    for index, (new, old, fraction, displacement) in enumerate(columns):
         if not (all(math.isfinite(v) and v >= 0 for v in (new, old, fraction, displacement))
                 and fraction <= 1.0001):
             raise ValueError("Invalid reprojected fog sample")
         total += 1
-        if fraction < .8:
-            low_overlap += 1
+        low_overlap += fraction < .8
+        no_overlap += fraction == 0
+        if fraction == 0 or displacement < minimum_motion or max(old, new) <= floor:
             continue
-        if displacement < minimum_motion or max(old, new) <= floor:
+        difference = abs(new-old) / (.5*(old+new))
+        if fraction < .8:
+            key = ("under_5_percent" if fraction < .05 else
+                   "5_to_20_percent" if fraction < .2 else "20_to_80_percent")
+            partial[key].append((difference, index, fraction, new, old))
             continue
         displacements.append(displacement)
-        differences.append(abs(new-old) / (.5*(old+new)))
+        differences.append(difference)
         dark += new < .4*old
         bright += old < .4*new
     if not differences:
         raise ValueError("No lit columns with sufficient overlap and motion")
-    return dict(column_pairs=total, low_overlap=low_overlap, matched=len(differences),
+    edges = {}
+    for key, values in partial.items():
+        if not values:
+            continue
+        change, index, fraction, new, old = max(values)
+        edges[key] = dict(matched=len(values), symmetric_relative_change=percentiles(v[0] for v in values),
+                          below_40_percent_of_prior=sum(a < .4*b for _, _, _, a, b in values),
+                          above_250_percent_of_prior=sum(b < .4*a for _, _, _, a, b in values),
+                          worst=dict(index=index, overlap=fraction, current=new, previous=old, change=change))
+    return dict(column_pairs=total, low_overlap=low_overlap, no_overlap=no_overlap, partial_overlap=edges,
+                matched=len(differences),
                 minimum_light=floor, minimum_motion=minimum_motion,
                 displacement_in_grid_cells=percentiles(displacements),
                 symmetric_relative_change=percentiles(differences),
@@ -79,6 +97,10 @@ def reprojected(file, floor=0, minimum_motion=0):
             raise ValueError(f"Missing reprojected samples in {file}")
         stream.seek(header.size + (2*count+1)*size)
         report = motion(struct.iter_unpack("<4f", stream.read()), floor, minimum_motion)
+        for group in report["partial_overlap"].values():
+            worst = group["worst"]
+            offset, pixel = divmod(worst.pop("index"), w*h)
+            worst.update(frame=first + 1 + offset, x=pixel % w, y=pixel // w)
         return dict(first=first, last=first+count-1, mode=mode, **report)
 
 
