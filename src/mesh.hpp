@@ -25,6 +25,22 @@ struct ShapeHash {
     size_t operator()(const Shape& s) const { return size_t(s.key()); }
 };
 
+u64 placementKey(const Shape&, const VkTransformMatrixKHR&);
+
+// Camera and shadow passes can submit the same object many times.
+// Keep only the keys from this frame, reusing storage across frames.
+class PlacementSet {
+    std::vector<u64> buckets;
+    size_t count{};
+    bool zero{};
+    void grow();
+
+  public:
+    void clear();
+    bool insert(u64 key);
+    size_t size() const { return count + zero; }
+};
+
 struct TerrainSource {
     struct Params {
         float invSize[2], scale, bias;
@@ -161,6 +177,7 @@ struct RigidPool {
     Buckets idle, standby;
     u64 idleFrame = ~0ull;
     std::vector<VkAccelerationStructureInstanceKHR> instances;
+    PlacementSet seen;
     u32 offscreen{}, offscreenTris{}, added{}, firstMiss{}, recycled{}, casterMiss{};
     bool useCasters = envInt("BG3PT_CASTERS", 1);
     bool useTerrain = envInt("BG3PT_TERRAIN", 1);

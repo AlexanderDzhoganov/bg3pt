@@ -1,5 +1,6 @@
 #include "render.hpp"
 #include <cmath>
+#include <utility>
 
 namespace pt {
 namespace {
@@ -138,16 +139,6 @@ WindInput windInput(Hash hash) {
     default:
         return {};
     }
-}
-u64 placementKey(const Shape& shape, const VkTransformMatrixKHR& transform) {
-    u64 key = (shape.vertex * 1099511628211ull + shape.index) ^ shape.terrain;
-    for (auto& row : transform.matrix) {
-        for (int k = 0; k < 4; ++k) {
-            auto q = std::llround(row[k] * (k == 3 ? 256.0 : 1024.0));
-            key = (key ^ u64(q)) * 1099511628211ull;
-        }
-    }
-    return key ^ (shape.first + u64(shape.count) * 37 + u64(shape.start) * 19 + u64(u32(shape.base)) * 149);
 }
 u32 instanceMesh(const Shape& s) {
     // Material descriptors and UV maps can differ between draw variants.
@@ -302,6 +293,54 @@ VertexLayout rigidLayout(const VkGraphicsPipelineCreateInfo& ci, Hash hash) {
     }
     return r;
 }
+u64 placementKey(const Shape& shape, const VkTransformMatrixKHR& transform) {
+    u64 key = (shape.vertex * 1099511628211ull + shape.index) ^ shape.terrain;
+    for (auto& row : transform.matrix) {
+        for (int k = 0; k < 4; ++k) {
+            // Avoid twelve llround calls per placement. Scaling these floats
+            // by powers of two in double keeps ties exact. Round half steps
+            // away from zero, including negative translations.
+            const double x = row[k] * (k == 3 ? 256.0 : 1024.0);
+            auto q =
+                std::abs(x) < 0x1p52 ? static_cast<long long>(x + std::copysign(.5, x)) : std::llround(x);
+            key = (key ^ u64(q)) * 1099511628211ull;
+        }
+    }
+    return key ^ (shape.first + u64(shape.count) * 37 + u64(shape.start) * 19 + u64(u32(shape.base)) * 149);
+}
+
+void PlacementSet::grow() {
+    auto old = std::move(buckets);
+    buckets.assign(std::max<size_t>(64, 2 * old.size()), 0);
+    count = 0;
+    for (auto key : old)
+        if (key)
+            insert(key);
+}
+void PlacementSet::clear() {
+    std::fill(buckets.begin(), buckets.end(), 0);
+    count = 0;
+    zero = false;
+}
+bool PlacementSet::insert(u64 key) {
+    // Zero is the empty bucket marker and is itself a valid key.
+    if (!key)
+        return !std::exchange(zero, true);
+    if (count * 2 >= buckets.size())
+        grow();
+    // The upper bits distinguish translations on a regular grid.
+    size_t mask = buckets.size() - 1;
+    size_t i = size_t(key ^ (key >> 32)) & mask;
+    while (buckets[i]) {
+        if (buckets[i] == key)
+            return false;
+        i = (i + 1) & mask;
+    }
+    buckets[i] = key;
+    ++count;
+    return true;
+}
+
 u64 Shape::key() const {
     // Independent resource generations often advance by the same small
     // steps. Fold them in separately to preserve their order.
@@ -1297,8 +1336,9 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, std::option
         upload(g, c, false);
         auto& current = *r.rigid;
         u32 terrainVisible{}, terrainHidden{}, panels{}, bent{}, windHidden{}, windTris{};
-        std::unordered_set<u64> seen(current.animated.begin(), current.animated.end());
-        seen.reserve(current.entries.size() + current.animated.size() + 1024);
+        seen.clear();
+        for (auto key : current.animated)
+            seen.insert(key);
         std::unordered_set<u64> deviceCasters;
         for (auto& pass : casters) {
             if (pass.frame >= frame || frame - pass.frame > 2 || !pass.batch->stream.acquired)
@@ -1360,7 +1400,7 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, std::option
                     return;
                 matrices.jobs.push_back(instanceJob(item, snapshot->base, u32(instances.size()), transform));
             } else {
-                if (!seen.insert(placementKey(shape, transform)).second && caster)
+                if (!seen.insert(placementKey(shape, transform)) && caster)
                     return;
                 if (caster && (item.panelBend || current.deviceVertices.contains(shape.vertex) ||
                                (hasMarkers && deviceCasters.contains(shape.vertex)))) {
@@ -1423,8 +1463,9 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, std::option
                     }
                 }
                 log("rigid arena slots=%u padding=%u idle=%u largest=%u usedMiB=%llu recycled=%u "
-                    "casterMiss=%u",
-                    u32(slots.size()), padding, cold, largest, id(tail >> 20), recycled, casterMiss);
+                    "casterMiss=%u hostPlacements=%zu",
+                    u32(slots.size()), padding, cold, largest, id(tail >> 20), recycled, casterMiss,
+                    seen.size());
             }
             added = recycled = casterMiss = 0;
         }

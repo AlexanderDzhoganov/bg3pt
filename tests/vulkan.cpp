@@ -342,6 +342,51 @@ void checkVisibilityBudget() {
         check(8192, 2048);
     }
 }
+void checkPlacements() {
+    // Repeated grid translations collide in the low bits. Include zero,
+    // a wrapping cluster and duplicates across multiple table growths.
+    PlacementSet seen;
+    std::unordered_set<u64> reference;
+    for (u32 frame = 0; frame < 3; ++frame) {
+        seen.clear();
+        reference.clear();
+        auto check = [&](u64 key) {
+            require(seen.insert(key) == reference.insert(key).second, "duplicate shadow placement");
+        };
+        check(0);
+        check(~0ull);
+        check(0);
+        for (u64 i = 1; i < 260; ++i)
+            check((i << 32) | (i ^ 63));
+        for (u64 i = 0; i < 14000; ++i) {
+            check((i % 3899) << 19);
+            check(i * 123456789);
+        }
+        check(0);
+        check(~0ull);
+        require(seen.size() == reference.size(), "shadow placement count");
+    }
+
+    // Camera transforms and world-relative casters use the same key.
+    // Check translations, scale and orientation at both sides of ties.
+    Shape shape{};
+    for (auto v : {0.f, .5f, 1.5f, 10.5f, 65535.5f, 1048575.5f, 1.e9f}) {
+        for (float f : {std::nextafter(v, -1.f), v, std::nextafter(v, 2.e9f)}) {
+            VkTransformMatrixKHR t{};
+            u64 key = 0;
+            for (int j = 0; j < 3; ++j) {
+                for (int k = 0; k < 4; ++k) {
+                    float scale = k == 3 ? 256.f : 1024.f;
+                    auto value = (j + k) % 2 ? -f : f;
+                    t.matrix[j][k] = value / scale;
+                    key = (key ^ u64(std::llround(value))) * 1099511628211ull;
+                }
+            }
+            require(placementKey(shape, t) == key, "shadow placement rounding");
+        }
+    }
+}
+
 void checkMeshEviction() {
     Device device{};
     Geometry geo{device};
@@ -6534,6 +6579,7 @@ int main() try {
     checkWindInputs();
     checkWindOrder();
     checkVisibilityBudget();
+    checkPlacements();
     checkMeshEviction();
     checkMaterialReuse();
     checkDepthCoverage();
