@@ -1,4 +1,4 @@
-// Only built into the opt-in NGX test DLL. Supply known guide values to the
+// Only built into the opt-in NGX test layer. Supply known guide values to the
 // production adapter without reading any game buffers or requiring a window.
 #include "render.hpp"
 

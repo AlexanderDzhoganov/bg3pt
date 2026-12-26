@@ -136,6 +136,18 @@ There is a performance cost in the native 4K dialogue. Across three 433-frame ru
 
 ## Timing
 
+### Ray Reconstruction on Linux
+
+The [standalone NGX test](build.md#isolating-ray-reconstruction) used the game's Linux client and synthetic guides on the RTX 4090. The output was 3840 × 2160. The table shows two GPU medians per preset, once in each test order. Each run discarded 40 warmup frames and measured 378 Quality frames or 248 DLAA frames. The preset numbers are the [NVIDIA SDK hints](https://github.com/NVIDIA/DLSS/blob/v310.9.16/include/nvsdk_ngx_defs_dlssd.h).
+
+| Preset | Quality, 2560 × 1440 input | DLAA, 3840 × 2160 input |
+| --- | ---: | ---: |
+| F (6, default) | 3.79 / 3.81 ms | 8.45 / 8.43 ms |
+| E (5) | 3.91 / 3.92 ms | 9.10 / 9.16 ms |
+| D (4) | 3.95 / 3.96 ms | 9.20 / 9.18 ms |
+
+The default had the lowest median at both input resolutions. All runs returned the expected constant color to within 0.00115 per channel and completed NGX shutdown. These numbers measure the cost of the adapter and reconstruction in isolation. Real game frames include other work and can have different GPU clock speeds. The flat input cannot measure fine detail, ghosting or flicker.
+
 ### Rivington at 4K Quality
 
 In a 60-second turn, the camera stream exceeded 524,288 opaque triangles in 97% of frames. Reusing the same acceleration structure for foliage and moving models sometimes made the next ray queries much more expensive. A larger separate opaque stream avoids that interaction. These three tests used the same loaded game and camera movement on the RTX 4090, with no mod frame cap. The middle test temporarily restored the old limits for comparison.

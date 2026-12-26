@@ -1,5 +1,6 @@
 {
     global:
+        @TEST_EXPORT@
         vkNegotiateLoaderLayerInterfaceVersion;
         NVSDK_NGX_VULKAN_Init;
         NVSDK_NGX_VULKAN_GetCapabilityParameters;

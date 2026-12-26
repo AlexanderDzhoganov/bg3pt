@@ -14,6 +14,22 @@ The two setup scripts verify NVIDIA DLSS headers and a Linux DXC distribution. T
 
 The terrain tests exercise both RGBA and indexed paint weights. On devices exposing nonuniform indexing and a sufficient descriptor limit, the layer tests bind 4,096 sampled images with a dynamic offset, then simulate loss of a streamed texture. The sparse lighting probe also checks terrain ray hits against the visible material at matching depths. It reports mean luminance and mean absolute error in linear units.
 
+## Isolating Ray Reconstruction
+
+The optional Linux NGX test loads the installed game's client library and calls the BG3PT adapter without launching the game. It uses synthetic color, depth, motion and material buffers. Each frame is read back at nine locations. Use a separate build directory so the test entry point stays out of playable packages.
+
+```bash
+export BG3_DIR="$HOME/.steam/steam/steamapps/common/Baldurs Gate 3"
+cmake -S . -B build/rr -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DNGX_INCLUDE_DIR="$PWD/build/ngx" -DDXC="$PWD/build/dxc/bin/dxc" \
+  -DBG3PT_SYSTEM_SPIRV=ON -DBG3PT_NGX_TEST_HELPER=ON
+cmake --build build/rr --target test_ngx --parallel 3
+ctest --test-dir build/rr -R '^ngx$' --output-on-failure
+BG3PT_RR_PRESET=6 BG3PT_TEST_RR_FRAMES=300 ctest --test-dir build/rr -R '^ngx$' -V
+```
+
+The example requires local SPIRV-Tools development files. Omit `-DBG3PT_SYSTEM_SPIRV=ON` to build the pinned dependency instead. The quick check runs four 4K Quality frames after an initial SR frame. Set `BG3PT_TEST_DLAA=1` for native 4K. The optional timing run warms up for 40 frames, then measures 16 to 2,000 evaluations. GPU timestamp queries surround the adapter and NGX commands. Input clears, output readback, presentation and all game rendering are excluded. Compare [the isolated timings](results.md#ray-reconstruction-on-linux) with real game runs.
+
 ## Portable builds
 
 For Linux use Zig 0.15 targeting glibc 2.28. For Windows use x86-64 MinGW-w64 with POSIX threads, Clang for the MSVC ABI bridge, and the same Linux shader compiler. The Windows configuration also fetches MinHook. The scripts use the headers and compiler under `build/` by default.

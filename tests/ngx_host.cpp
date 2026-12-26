@@ -1,15 +1,20 @@
-// Separate MSVC host with the official NVIDIA NGX client. The tested DLL can
-// be built on a different platform. No BG3 executable or Steam profile needed.
+// Exercise the layer with the official NVIDIA NGX client. On Windows
+// this is a standalone MSVC host. Linux can use the installed game's
+// client library. No game process, assets or Steam profile are needed.
 #include "layer.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <nvsdk_ngx_defs_dlssd.h>
 #include <nvsdk_ngx_helpers_vk.h>
 #include <nvsdk_ngx_vk.h>
+#include <string>
+#include <vector>
 
 namespace pt {
 int envInt(const char* name, int fallback) {
@@ -160,26 +165,29 @@ struct Pixel {
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b, 0,
                              nullptr, 0, nullptr);
     }
-    void checkOutput() {
+    float checkOutput(bool verbose) {
         void* ptr = nullptr;
         require(vkMapMemory(owner, memory, 0, samples * 8, 0, &ptr) == VK_SUCCESS, "map output");
         unsigned short rgba[samples][4];
         std::memcpy(rgba, ptr, sizeof(rgba));
         vkUnmapMemory(owner, memory);
-        std::printf("RR centre RGB");
+        if (verbose)
+            std::printf("RR centre RGB");
         float maxError = 0;
         for (unsigned j = 0; j < samples; ++j) {
             for (unsigned k = 0; k < 3; ++k) {
                 unsigned c = rgba[j][k], e = (c >> 10) & 31;
                 require(!(c & 0x8000) && e != 31, "negative or nonfinite reconstruction");
                 float v = std::ldexp(float(c & 1023) / 1024.f + float(e != 0), e ? int(e) - 15 : -14);
-                if (j == samples / 2)
+                if (verbose && j == samples / 2)
                     std::printf(" %.5f", v);
                 maxError = std::max(maxError, std::abs(v - .2f));
             }
         }
-        std::printf(" max error across %u pixels %.6f\n", samples, maxError);
+        if (verbose)
+            std::printf(" max error across %u pixels %.6f\n", samples, maxError);
         require(maxError <= 0.01f, "invalid reconstructed scene colour");
+        return maxError;
     }
 };
 
@@ -188,11 +196,26 @@ struct Host {
     pt::Device d;
     VkQueue queue{};
     VkCommandPool pool{};
+    VkQueryPool timestamps{};
+    double period{};
+    unsigned validBits{};
     VkCommandBuffer cmd{};
     NVSDK_NGX_Parameter* params{};
     NVSDK_NGX_Handle* sr{};
     bool initialized{};
-    const pt::fs::path scratch = pt::fs::current_path();
+    static std::wstring wide(const pt::fs::path& path) {
+#ifdef _WIN32
+        return path.wstring();
+#else
+        auto value = path.u32string();
+        return {value.begin(), value.end()};
+#endif
+    }
+    const std::wstring scratch = wide(pt::fs::current_path());
+#ifndef _WIN32
+    std::wstring featureDir;
+    const wchar_t* featurePath{};
+#endif
     NVSDK_NGX_FeatureCommonInfo common{};
     static void NVSDK_CONV record(const char* line, NVSDK_NGX_Logging_Level, NVSDK_NGX_Feature) {
         static std::atomic<int> count{};
@@ -202,6 +225,8 @@ struct Host {
     ~Host() {
         if (d.handle)
             vkDeviceWaitIdle(d.handle);
+        if (timestamps)
+            vkDestroyQueryPool(d.handle, timestamps, nullptr);
         if (pool)
             d.vk.DestroyCommandPool(d.handle, pool, nullptr);
         if (sr)
@@ -245,6 +270,7 @@ struct Host {
                 continue;
             std::cout << props.deviceName << '\n';
             d.physical = device;
+            period = props.limits.timestampPeriod;
             break;
         }
         require(d.physical != nullptr, "no NVIDIA GPU");
@@ -255,6 +281,7 @@ struct Host {
         while (family < count && !(families[family].queueFlags & VK_QUEUE_GRAPHICS_BIT))
             ++family;
         require(family < count, "no graphics queue");
+        validBits = families[family].timestampValidBits;
         float priority = 0.25f;
         VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
         q.queueFamilyIndex = family;
@@ -281,6 +308,13 @@ struct Host {
         d.vk.load(d.handle);
         d.vk.GetDeviceQueue(d.handle, family, 0, &queue);
         common.LoggingInfo = {record, NVSDK_NGX_LOGGING_LEVEL_VERBOSE, true};
+#ifndef _WIN32
+        if (auto path = std::getenv("BG3PT_NGX_TEST_LIBS"); path && *path) {
+            featureDir = wide(pt::fs::absolute(path));
+            featurePath = featureDir.c_str();
+            common.PathListInfo = {&featurePath, 1};
+        }
+#endif
         // This ID identifies the test itself. It is independent of the game.
         check(NVSDK_NGX_VULKAN_Init_with_ProjectID("6a808b66-9532-4fc0-bdfc-759c28bcba55",
                                                    NVSDK_NGX_ENGINE_TYPE_CUSTOM, "0.1.0", scratch.c_str(),
@@ -316,8 +350,12 @@ struct Host {
         params->Set(NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags, 0x6b);
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         require(d.vk.BeginCommandBuffer(cmd, &begin) == VK_SUCCESS, "begin");
+#ifdef _WIN32
         check(NVSDK_NGX_VULKAN_CreateFeature1(d.handle, cmd, NVSDK_NGX_Feature_SuperSampling, params, &sr),
               "SR create");
+#else
+        check(NVSDK_NGX_VULKAN_CreateFeature(cmd, NVSDK_NGX_Feature_SuperSampling, params, &sr), "SR create");
+#endif
         // A frame without the game G-buffer must use the original SR handle.
         Surface color, depth, motion, output;
         color.create(d, cmd, VK_FORMAT_R16G16B16A16_SFLOAT, 0.2f);
@@ -346,12 +384,30 @@ struct Host {
         submitFrame();
         if (layer.active && pt::envInt("BG3PT_TEST_RR")) {
             using Input = int (*)(VkCommandBuffer, int);
+#ifdef _WIN32
             auto input = std::bit_cast<Input>(GetProcAddress(layer.library, "bg3ptNgxTestFrame"));
-            require(input, "Set BG3PT_NGX_TEST_HELPER=ON for the test DLL");
+#else
+            auto input = std::bit_cast<Input>(dlsym(layer.library, "bg3ptNgxTestFrame"));
+#endif
+            require(input, "Set BG3PT_NGX_TEST_HELPER=ON for the test layer");
+            int requested = pt::envInt("BG3PT_TEST_RR_FRAMES");
+            require(!requested || (requested >= 16 && requested <= 2000),
+                    "BG3PT_TEST_RR_FRAMES must be in [16, 2000]");
+            const unsigned warmup = requested ? 40 : 0;
+            const unsigned total = requested ? requested + warmup : 4;
+            std::vector<double> timings;
+            float maxError = 0;
+            if (requested) {
+                require(validBits > 0 && validBits <= 64 && period > 0, "missing timestamp support");
+                VkQueryPoolCreateInfo qc{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                qc.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                qc.queryCount = 2;
+                require(vkCreateQueryPool(d.handle, &qc, nullptr, &timestamps) == VK_SUCCESS, "timestamps");
+            }
             Pixel pixel;
             pixel.create(d);
             eval.InReset = 0;
-            for (unsigned frame = 0; frame < 4; ++frame) {
+            for (unsigned frame = 0; frame < total; ++frame) {
                 require(vkResetCommandPool(d.handle, pool, 0) == VK_SUCCESS, "reset");
                 require(d.vk.BeginCommandBuffer(cmd, &begin) == VK_SUCCESS, "begin RR");
                 VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
@@ -364,12 +420,41 @@ struct Host {
                                      0, 1, &b, 0, nullptr, 0, nullptr);
                 require(input(cmd, 0), "test guide setup");
                 params->Reset();
-                check(NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, sr, params, &eval), "RR evaluate");
+                // Time only the production adapter and NGX commands. The
+                // guide clears and CPU-visible sample readback are outside
+                // this range. The host still checks every output.
+                if (timestamps) {
+                    vkCmdResetQueryPool(cmd, timestamps, 0, 2);
+                    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, timestamps, 0);
+                }
+                auto result = NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, sr, params, &eval);
+                if (timestamps)
+                    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, timestamps, 1);
+                if (!timestamps || !frame || NVSDK_NGX_FAILED(result))
+                    check(result, "RR evaluate");
                 bool rr = input(cmd, 1);
                 pixel.record(cmd, output.image);
                 submitFrame();
                 require(rr, "adapter fell back to SR");
-                pixel.checkOutput();
+                maxError = std::max(maxError, pixel.checkOutput(!timestamps || !frame));
+                if (timestamps && frame >= warmup) {
+                    uint64_t ticks[2]{};
+                    require(vkGetQueryPoolResults(
+                                d.handle, timestamps, 0, 2, sizeof(ticks), ticks, sizeof(uint64_t),
+                                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS,
+                            "GPU timing");
+                    const auto elapsed = (ticks[1] - ticks[0]) & (UINT64_MAX >> (64 - validBits));
+                    require(elapsed != 0, "empty RR timing");
+                    timings.push_back(double(elapsed) * period * 1e-6);
+                }
+            }
+            if (!timings.empty()) {
+                std::sort(timings.begin(), timings.end());
+                auto pct = [&](size_t p) { return timings[(timings.size() * p + 99) / 100 - 1]; };
+                std::printf("RR requested preset=%d frames=%zu warmup=%u p50=%.4f p95=%.4f p99=%.4f ms "
+                            "max_error=%.6f\n",
+                            pt::envInt("BG3PT_RR_PRESET", 6), timings.size(), warmup, pct(50), pct(95),
+                            pct(99), maxError);
             }
         }
         check(NVSDK_NGX_VULKAN_ReleaseFeature(sr), "release");
