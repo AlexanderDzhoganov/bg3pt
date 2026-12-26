@@ -26,7 +26,7 @@ struct SkyTest {
             vk.DestroyDescriptorSetLayout(d.handle, set, nullptr);
     }
     void setup(const Descriptor& world, const Descriptor& air, const Descriptor& exposure,
-               const GpuImage& texture, VkSampler sampler) {
+               const GpuImage& texture, VkSampler sampler, const GpuImage* scene = nullptr) {
         auto& vk = d.vk;
         // The probe vertex shader lives in the test executable so this
         // test can also load the production archive without extra files.
@@ -50,11 +50,12 @@ struct SkyTest {
             Arg arg;
         };
         VkDescriptorImageInfo s{sampler, {}, {}};
-        Resource resources[] = {
-            {0, 1, UBO, world},         {5, 0, UBO, air},           {2, 0, SSBO, exposure},
-            {2, 1, ReadImage, texture}, {2, 2, ReadImage, texture}, {2, 3, samplerType, s},
-            {1, 0, samplerType, s},     {1, 1, UBO, body},          {1, 2, ReadImage, texture},
-            {1, 3, ReadImage, texture}, {1, 4, ReadImage, texture}, {1, 5, ReadImage, texture}};
+        Resource resources[] = {{0, 1, UBO, world},         {5, 0, UBO, air},
+                                {2, 0, SSBO, exposure},     {2, 1, ReadImage, texture},
+                                {2, 2, ReadImage, texture}, {2, 3, samplerType, s},
+                                {1, 0, samplerType, s},     {1, 1, UBO, body},
+                                {1, 2, ReadImage, texture}, {1, 3, ReadImage, scene ? *scene : texture},
+                                {1, 4, ReadImage, texture}, {1, 5, ReadImage, texture}};
         for (auto& item : resources)
             spec[item.set].push_back({item.binding, item.type, 1, VK_SHADER_STAGE_FRAGMENT_BIT});
         for (size_t i = 0; i < layouts.size(); ++i) {
@@ -155,8 +156,12 @@ struct SkyTest {
         ci.renderPass = pass;
         ci.layout = layout;
         Forward forward(d);
-        auto pair = forward.createSky(ci, nullptr, 1, id);
-        require(pair && pair->emissionOnly && pair->pipeline, "sky graphics pipeline");
+        auto pair = forward.createReplacement(ci, nullptr, 1, id);
+        if (identify(id) == Program::GodRaysCombine)
+            require(pair && !pair->emissionOnly && pair->pipeline && forward.canCopyScene.load(),
+                    "HDR scene copy pipeline");
+        else
+            require(pair && pair->emissionOnly && pair->pipeline, "sky graphics pipeline");
         return pair;
     }
     void render(VkCommandBuffer cb, VkPipeline pipeline, VkBuffer dst) {

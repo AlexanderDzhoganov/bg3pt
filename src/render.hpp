@@ -206,12 +206,13 @@ struct Forward {
     std::vector<u32> library, particle;
     bool enabled = envInt("BG3PT_FORWARD", 1);
     std::atomic<u32> draws{}, missed{};
+    std::atomic<bool> canCopyScene{};
     explicit Forward(Device& d) : d(d) {}
     ~Forward();
     std::shared_ptr<ForwardLayout> extend(const VkPipelineLayoutCreateInfo&);
     std::shared_ptr<ForwardVariant> create(const VkGraphicsPipelineCreateInfo&, VkPipelineCache);
-    std::shared_ptr<ForwardVariant> createSky(const VkGraphicsPipelineCreateInfo&, VkPipelineCache, u32 stage,
-                                              Hash);
+    std::shared_ptr<ForwardVariant> createReplacement(const VkGraphicsPipelineCreateInfo&, VkPipelineCache,
+                                                      u32 stage, Hash);
     bool bind(Command&, const Restir&, const Geometry&);
 };
 struct Targets {

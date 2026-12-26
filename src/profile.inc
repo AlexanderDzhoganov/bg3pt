@@ -103,7 +103,7 @@ PROGRAM(0xcf6f6af6f4c53631ull, Sky) // PPEmissiveSkydome
 PROGRAM(0x184fc24b42baae08ull, Sky) // PPEmissiveSkydome_Procedural
 PROGRAM(0x4cda791bc2f9ac62ull, Exposure) // PPExposure
 PROGRAM(0x47ab6f2bd18dfc4cull, GodRays) // PPGodRaysBlur
-PROGRAM(0x63f153b41c683df4ull, GodRays) // PPGodRaysBlurAndCombine
+PROGRAM(0x63f153b41c683df4ull, GodRaysCombine) // PPGodRaysBlurAndCombine
 PROGRAM(0xe7a0be45256eff51ull, Exposure) // PPReExpose
 PROGRAM(0x667dea7f88c328ecull, AO) // PPSAO
 PROGRAM(0x50fec486a971de59ull, AO) // PPSAO_Blur

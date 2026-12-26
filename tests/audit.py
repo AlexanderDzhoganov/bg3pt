@@ -1,6 +1,7 @@
 """Exercise trace validation with synthetic submissions and shader tags."""
 from contextlib import redirect_stdout
 import io
+import importlib.util
 from pathlib import Path
 import struct
 import sys
@@ -39,6 +40,13 @@ class TestAudit(unittest.TestCase):
         self.assertEqual(self.problems(FRAME), [])
         self.assertEqual(self.problems(FRAME.replace("pt-refit", "pt-build")), [])
         self.assertEqual(self.problems(FRAME.replace("mode=8\n8 pt-refine 0", "mode=14")), [])
+
+    def test_hdr_shaft_handoff(self):
+        suppressed = FRAME + "10 pass 0 1920x1080 scene suppressed=9\n"
+        draw = "  Draw 3 1 0 vs=3dd6920422176467 fs=63f153b41c683df4"
+        self.assertIn("missing HDR scene copy after shaft suppression", self.problems(suppressed))
+        self.assertIn("GodRaysCombine ran 1 times", self.problems(suppressed + draw + "\n"))
+        self.assertEqual(self.problems(suppressed + draw + " scene=copy\n"), [])
 
     def test_direct_only_skips_gi(self):
         direct = FRAME.replace("mode=8\n8 pt-refine 0", "mode=6")
@@ -101,11 +109,11 @@ class TestGallery(unittest.TestCase):
             struct.pack_into("<4f", data, 16*i, 1, 2, 0, 3600)
         (self.directory / "lighting.bin").write_bytes(data)
 
-    def png(self, shade=0):
+    def png(self, shade=64):
         def chunk(name, body=b""):
             return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
-        header = struct.pack(">IIBBBBB", 3840, 2160, 1, 0, 0, 0, 0)
-        data = (b"\0" + bytes([shade]) * 480) * 2160
+        header = struct.pack(">IIBBBBB", 3840, 2160, 8, 0, 0, 0, 0)
+        data = (b"\0" + bytes([shade]) * 3840) * 2160
         self.image.write_bytes(gallery.PNG + chunk(b"IHDR", header) +
                                chunk(b"IDAT", zlib.compress(data)) + chunk(b"IEND"))
 
@@ -151,10 +159,17 @@ class TestGallery(unittest.TestCase):
             self.assertFalse((images / "second-dlaa.png").exists())
             self.assertFalse((proof / "second-dlaa").exists())
 
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow checks the presented frame")
+    def test_postprocess_blackout(self):
+        for shade in (0, 255):
+            self.png(shade)
+            with self.assertRaisesRegex(ValueError, "World view clipped"):
+                gallery.verify(self.image, self.directory, 8)
+
     def test_receipt_requires_same_capture(self):
         gallery.check(self.image, self.directory, 8, record=True)
         gallery.check(self.image, self.directory, 8)
-        self.png(255)
+        self.png(192)
         with self.assertRaisesRegex(ValueError, "changed since recording"):
             gallery.check(self.image, self.directory, 8)
         data = bytearray(self.image.read_bytes())

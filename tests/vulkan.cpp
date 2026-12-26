@@ -492,10 +492,11 @@ void checkPassSelection() {
     require(!r.dispatch(c, false, 0), "unverified orthographic lighting");
     for (auto program : {0xd726296b0db31cfbull, 0xde4eadbb38ddccf8ull, 0xcb19a50635e9d46cull})
         require(identify(program) == Program::AuxiliaryLighting, "missed probe integration program");
-    for (auto program : {Program::Cluster, Program::Classify, Program::ClusterAssignment,
-                         Program::ClusterClear, Program::ShadowResolve, Program::ShadowDownsample,
-                         Program::AO, Program::SSR, Program::GodRays, Program::CloudLight, Program::FogLight,
-                         Program::Atmosphere, Program::Sky, Program::AuxiliaryLighting})
+    for (auto program :
+         {Program::Cluster, Program::Classify, Program::ClusterAssignment, Program::ClusterClear,
+          Program::ShadowResolve, Program::ShadowDownsample, Program::AO, Program::SSR, Program::GodRays,
+          Program::GodRaysCombine, Program::CloudLight, Program::FogLight, Program::Atmosphere, Program::Sky,
+          Program::AuxiliaryLighting})
         require(isStockLighting(program), "unreported lighting program");
     for (auto program :
          {Program::Other, Program::Velocity, Program::Depth, Program::DiffuseBlur, Program::Exposure,
@@ -3018,6 +3019,26 @@ struct SceneTest {
         render(8, 1, false);
         require((restir.weatherFlags & 8) == 0, "previous sky survived a relight");
         cameraAir(14);
+        {
+            // A stock shaft composite changes render targets. Its replacement
+            // must keep every HDR channel intact and ignore the shaft texture.
+            GpuImage hdr{d};
+            require(hdr.create(1, 1, VK_FORMAT_R16G16B16A16_SFLOAT), "HDR input");
+            f.begin();
+            clear(hdr, {.125f, 1.5f, 32.f, .25f});
+            barrier(d, f.c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            f.submit();
+            SkyTest handoff(d);
+            handoff.setup(v.lighting, air, v.scale, field, restir.linearRepeat, &hdr);
+            auto copyPass = handoff.material(0x63f153b41c683df4ull);
+            f.begin();
+            handoff.render(f.c.handle, copyPass->pipeline, readback.buffer);
+            f.submit();
+            Vec copied;
+            std::memcpy(copied.data(), readback.ptr, sizeof(copied));
+            require(copied == Vec{.125f, 1.5f, 32.f, 1.f}, "scene lost or clamped after shaft suppression");
+        }
         {
             SkyTest skyPass(d);
             skyPass.setup(v.lighting, air, v.scale, field, restir.linearRepeat);

@@ -49,6 +49,9 @@ def audit(folder):
                     ops["needs-gi"]+=1
                 if not re.search(r" mode=(6|9|10|14)\b", line):
                     ops["needs-refine"]+=1
+            # Program::GodRays (9) also included the full-size handoff in old traces.
+            if fields[1]=="pass" and re.search(r" suppressed=9\b", line):
+                ops["shaft-suppression"]+=1
             if fields[1]=="pass" and " suppressed=" in line and not int(fields[2]) and ":l1:" in line:
                 ops["unused-clears"]+=1
             if fields[1]=="pass" and len(fields)>=5 and int(fields[2]) and line.count(":f")==1 and re.search(r":f12[46]:",line):
@@ -74,12 +77,18 @@ def audit(folder):
                 if not colour or not 22 <= int(colour[1]) <= 1280:
                     missing_colours[pair[2]]+=1
         if group and group.group(1) in known:
-            shaders[known[group.group(1)]]+=1
+            program=known[group.group(1)]
+            if program=="GodRaysCombine" and " scene=copy" in line:
+                ops["pt-scene-copy"]+=1
+            else:
+                shaders[program]+=1
     print("BG3PT passes",dict(sorted((s,n) for s,n in ops.items() if s.startswith(("pt-","NGX","elide")))))
     print("Game programs still running",dict(sorted((s,n) for s,n in shaders.items() if s!="Sky")))
     if shaders["Sky"]>ops["pt-sky"]:
         print("Original sky draws",shaders["Sky"]-ops["pt-sky"])
     problems=[]
+    if ops["shaft-suppression"] and not ops["pt-scene-copy"]:
+        problems.append("missing HDR scene copy after shaft suppression")
     if len(frames)>1:
         problems.append("submissions from different frames")
     if ops["albedo-draws"]:
@@ -109,7 +118,7 @@ def audit(folder):
         problems.append(f"{ops['unused-clears']} stock passes still cleared their attachments")
     if ops["missing-opacity"]:
         problems.append(f"{ops['missing-opacity']} masked draws missing opacity")
-    for name in ("Cluster","ClusterAssignment","Classify","ClusterClear","ShadowResolve","ShadowDownsample","AO","SSR","GodRays","FogLight","CloudLight","Atmosphere","AuxiliaryLighting"):
+    for name in ("Cluster","ClusterAssignment","Classify","ClusterClear","ShadowResolve","ShadowDownsample","AO","SSR","GodRays","GodRaysCombine","FogLight","CloudLight","Atmosphere","AuxiliaryLighting"):
         if shaders[name]:
             problems.append(f"{name} ran {shaders[name]} times")
     if shaders["Sky"] != ops["pt-sky"]:

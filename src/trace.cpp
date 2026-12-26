@@ -139,6 +139,8 @@ void Trace::draw(Device& d, Command& c, const char* op, u32 count, u32 instances
             }
         }
     }
+    if (identify(p->fragment()) == Program::GodRaysCombine)
+        e.detail += c.raster.forwardBound ? " scene=copy" : " scene=stock";
     if (identify(p->fragment()) == Program::Sky)
         e.detail += c.raster.forwardBound ? " sky=bg3pt" : " sky=stock";
     if (p->fs && p->fs->forward)

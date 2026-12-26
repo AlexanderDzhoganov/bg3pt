@@ -25,7 +25,8 @@ enum class Program : uint8_t {
     Sky,
     Exposure,
     Atmosphere,
-    AuxiliaryLighting
+    AuxiliaryLighting,
+    GodRaysCombine
 };
 // Count every original lighting program that actually reaches the driver.
 // This is deliberately broader than the passes that are safe to suppress.
@@ -41,6 +42,7 @@ constexpr bool isStockLighting(Program p) {
     case Program::AO:
     case Program::SSR:
     case Program::GodRays:
+    case Program::GodRaysCombine:
     case Program::CloudLight:
     case Program::FogLight:
     case Program::Sky:

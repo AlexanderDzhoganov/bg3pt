@@ -163,7 +163,9 @@ Change one setting at a time. Use [the moving fog comparison](#comparing-hair-an
 
 **Geometry**
 
-Look at `static_mesh_builds` for newly built meshes in the camera and extra shadow geometry. `caster_declined` counts requests that exceeded the cache. Some declined requests can share a textured mesh already in the scene. The default cache holds up to 20,971,520 triangles on a discrete GPU with at least 20 GiB in one device-local heap. On other GPUs the game requests 7,340,032. The larger allocation can fall back to the smaller one. Set `BG3PT_RIGID_TRIANGLES` to override the request. Buffer limits and alignment can reduce the actual capacity.
+Look at `static_mesh_builds` for newly built meshes in the camera and extra shadow geometry. `caster_declined` counts requests that exceeded the cache. Some declined requests can share a textured mesh already in the scene. For recognized game builds on discrete GPUs with at least 20 GiB in a single device-local heap the default cache holds up to 25,165,824 triangles. On other GPUs the game requests 7,340,032. The larger allocation can fall back to the smaller one. Set `BG3PT_RIGID_TRIANGLES` to override the request. Buffer limits and alignment can reduce the actual capacity.
+
+The separate stream for alpha-tested geometry reserves 3,670,016 triangles on the larger profile and 2,097,152 on the smaller profile. `BG3PT_MAX_CUTOUTS` overrides this request. Check `overflow_triangles` and `missing_masks` independently. An overflowing stream can turn a cutout into an opaque blocker. A missing mask can also mean the material, vertex layout or texture allocation needs investigation.
 
 The geometry summary separates full builds from refits, counts particle builds and identifies refits that kept the layout while visibility changed. `entered_triangles_peak` and `hidden_triangles_peak` are the largest differences from the last full build. A change counts both incoming and outgoing triangles. The renderer checks the overall count and each of the opaque and alpha-tested groups separately, so a lot of foliage cannot hide a large change to the opaque geometry. Each group can change by at least one 4,096-triangle batch within the overall limit.
 
@@ -184,7 +186,7 @@ BG3PT_RIGID_TRIANGLES=65536 BG3PT_BENCHMARK_GEOMETRY=20 build/test_renderer
 
 ## Native 4K comparison gallery
 
-With an active `tools/test-linux` session, use `TEST_DLAA=1` and `BG3PT_PROBE=1` when launching. Choose a view and let generation and reconstruction stabilize. The following commands capture an existing view without moving the camera. The capture tool waits up to 90 seconds for both the PNG and the matching audit. It refuses to overwrite a saved image or receipt. The mode argument checks the current renderer. Change the mode in the run directory before capture.
+With an active `tools/test-linux` session, use `TEST_DLAA=1` and `BG3PT_PROBE=1` when launching. Install Python's Pillow package to check the final frame for blackouts. A valid lighting probe can still precede a broken post-processing pass. Choose a view and let generation and reconstruction stabilize. The following commands capture an existing view without moving the camera. The capture tool waits up to 90 seconds for both the PNG and the matching audit. It refuses to overwrite a saved image or receipt. The mode argument checks the current renderer. Change the mode in the run directory before capture.
 
 ```bash
 echo 8 > .local/test/run/mode

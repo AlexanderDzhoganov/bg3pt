@@ -14,6 +14,7 @@ import re
 import struct
 import tempfile
 import zlib
+import warnings
 
 import audit
 import probes
@@ -27,6 +28,24 @@ MODES = {"stock": 0, "direct": 6, "indirect": 7, "off": 14}
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def check_world(data, image):
+    """Lighting probes run before the last HDR handoff. Check the presented world too."""
+    try:
+        from PIL import Image
+    except ImportError:
+        warnings.warn("Install Pillow to check the final image for blackouts", stacklevel=2)
+        return
+    with Image.open(io.BytesIO(data)) as frame:
+        # Keep the minimap, portraits and action bar out of this check. A
+        # missing scene can still have a perfectly intact HUD and white blocks.
+        w, h = SIZE
+        center = frame.crop((w // 5, h // 5, 4 * w // 5, 4 * h // 5))
+        histogram = center.convert("L").histogram()
+    clipped = sum(histogram[:4]) + sum(histogram[252:])
+    require(clipped < .98 * sum(histogram),
+            f"World view clipped to black or white in {image}. Check loading and the HDR scene copy")
 
 
 def verify(image, evidence, mode):
@@ -51,6 +70,8 @@ def verify(image, evidence, mode):
         if kind == b"IEND":
             break
     require(payload and pos == len(data), f"Invalid PNG data in {image}")
+    if mode in (0, 8):
+        check_world(data, image)
     trace = (evidence / "trace.txt").read_text()
     log = (evidence / "bg3pt.log").read_text().splitlines()
     hdr = re.match(r"frame (\d+)\n", trace)

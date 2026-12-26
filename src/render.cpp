@@ -290,8 +290,9 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
         if (!(c.raster.casterPass || c.raster.forwardTarget || c.raster.capture || c.raster.motion ||
               c.raster.checkFragment || c.raster.prepass || d.trace.sampling.load()))
             return;
+        bool copy = c.raster.checkFragment && program == Program::GodRaysCombine;
+        c.raster.forward = p && (c.raster.forwardTarget || copy) ? p->forward : nullptr;
         if (c.raster.forwardTarget) {
-            c.raster.forward = p ? p->forward : nullptr;
             if (p && identify(p->fragment()) == Program::Sky) {
                 auto rp = lookup(d.passes, c.pass);
                 auto fb = lookup(d.framebuffers, c.framebuffer);
@@ -377,7 +378,7 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
         if (c.raster.checkFragment) {
             c.raster.drop = program == Program::AO || program == Program::ShadowResolve ||
                             program == Program::ShadowDownsample || program == Program::SSR ||
-                            program == Program::GodRays;
+                            (program == Program::GodRays && forward.canCopyScene.load());
             if (c.raster.drop && c.trace && !c.events.empty()) {
                 c.events.back().detail += " suppressed=" + std::to_string(int(program));
             }
@@ -417,7 +418,14 @@ bool Renderer::beginDraw(Command& c, u32 vertices, u32 instances, u32 first, int
         return false;
     }
     auto& r = c.raster;
-    if (r.forwardTarget && r.program == Program::Sky) {
+    if (r.program == Program::GodRaysCombine) {
+        // Only the two half-resolution shaft draws are disposable. The
+        // full-resolution target becomes the next post-process input.
+        if (r.forward && r.forward->pipeline && enabled.load() && !r.forwardBound) {
+            d.vk.CmdBindPipeline(c.handle, VK_PIPELINE_BIND_POINT_GRAPHICS, r.forward->pipeline);
+            r.forwardBound = true;
+        }
+    } else if (r.forwardTarget && r.program == Program::Sky) {
         std::lock_guard lock(guideMutex);
         if (active)
             active->restir.rememberSky(c);

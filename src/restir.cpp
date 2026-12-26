@@ -825,6 +825,10 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
     p.previousUp[3] = previous.jitter[1];
     cameraCut = previous.frame + 1 != camera.frame || !(translation < 4 && cosine > 0.8f) ||
                 !(std::abs(previous.projection[0] - camera.projection[0]) < 0.08f);
+    if (cameraCut && d.trace.detail && previous.frame)
+        log("camera discontinuity frame=%llu previous=%llu distance=%.3f cosine=%.4f projection=%.4f",
+            id(camera.frame), id(previous.frame), std::sqrt(translation), cosine,
+            camera.projection[0] - previous.projection[0]);
     p.history = !reset && g.motionValid && !cameraCut && p.mode == lastMode;
     permitHistory = p.history;
     // BG3 records clouds and deferred lighting on separate workers. They

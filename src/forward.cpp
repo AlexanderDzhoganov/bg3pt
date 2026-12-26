@@ -105,10 +105,10 @@ std::shared_ptr<ForwardVariant> Forward::create(const VkGraphicsPipelineCreateIn
         if (stage == ci.stageCount)
             return {};
         auto s = lookup(d.shaders, ci.pStages[stage].module);
-        if (s && identify((*s)->hash) == Program::Sky) {
+        if (s && (identify((*s)->hash) == Program::Sky || identify((*s)->hash) == Program::GodRaysCombine)) {
             Hash hash = (*s)->hash;
             lock.unlock();
-            return createSky(ci, cache, stage, hash);
+            return createReplacement(ci, cache, stage, hash);
         }
         if (!s || !(*s)->forward)
             return {};
@@ -170,12 +170,13 @@ std::shared_ptr<ForwardVariant> Forward::create(const VkGraphicsPipelineCreateIn
     }
     return variant;
 }
-std::shared_ptr<ForwardVariant> Forward::createSky(const VkGraphicsPipelineCreateInfo& ci,
-                                                   VkPipelineCache cache, u32 stage, Hash hash) {
-    // Use the original vertex interface and only the authored input
-    // descriptors of the two known skydome materials. Both variants keep
-    // the game's raster state and depth test.
-    auto name = hash == 0x184fc24b42baae08ull ? "celestial" : "sky";
+std::shared_ptr<ForwardVariant> Forward::createReplacement(const VkGraphicsPipelineCreateInfo& ci,
+                                                           VkPipelineCache cache, u32 stage, Hash hash) {
+    // Retain the game's vertex interface, descriptor layout and raster
+    // state. The shaft composite always needs a clean scene colour, even
+    // for the emission-only diagnostic. Only the sky has two variants.
+    bool copy = identify(hash) == Program::GodRaysCombine;
+    auto name = copy ? "scene_copy" : hash == 0x184fc24b42baae08ull ? "celestial" : "sky";
     auto words = loadShader(name);
     if (words.empty())
         return {};
@@ -200,8 +201,8 @@ std::shared_ptr<ForwardVariant> Forward::createSky(const VkGraphicsPipelineCreat
     VkSpecializationMapEntry entry{0, 0, sizeof(u32)};
     u32 emissionOnly = 0;
     VkSpecializationInfo spec{1, &entry, sizeof(u32), &emissionOnly};
-    pixel.pSpecializationInfo = &spec;
-    for (; emissionOnly < 2; ++emissionOnly) {
+    pixel.pSpecializationInfo = copy ? nullptr : &spec;
+    for (; emissionOnly < (copy ? 1u : 2u); ++emissionOnly) {
         auto target = emissionOnly ? &variant->emissionOnly : &variant->pipeline;
         if (d.vk.CreateGraphicsPipelines(d.handle, cache, 1, &info, nullptr, target) != VK_SUCCESS) {
             variant.reset();
@@ -209,7 +210,9 @@ std::shared_ptr<ForwardVariant> Forward::createSky(const VkGraphicsPipelineCreat
         }
     }
     d.vk.DestroyShaderModule(d.handle, module, nullptr);
-    log("background shader %s %s", name, variant ? "ready" : "unavailable");
+    if (copy)
+        canCopyScene.store(bool(variant));
+    log("replacement shader %s %s", name, variant ? "ready" : "unavailable");
     return variant;
 }
 bool Forward::bind(Command& c, const Restir& r, const Geometry& g) {
