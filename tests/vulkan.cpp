@@ -4312,6 +4312,36 @@ struct SceneTest {
                 for (u32 j = 0; j < bricks; ++j)
                     require((words[j * 8 + 7] & 31u) == u32(j != 0), "volume edge proposal coverage");
             }
+            // Above layer zero, column (4,4) is the only opening in an
+            // otherwise closed 2x2 footprint. Point its camera ray along
+            // the sun. At g=0.5 the forward phase is exactly six times
+            // isotropic. The other three rays miss that peak.
+            auto old0 = world[0], old1 = world[1], old15 = world[15], old23 = world[23];
+            world[0] = {0, 1, 0, 0};
+            world[1] = {.39269908f, .39269908f, .39269908f, 0};
+            world[15] = {0, 1, 0, 1};
+            world[23] = {};
+            world[7] = {-4.5f, 1, -4.5f, 0};
+            world[8] = {2 * x - 4.5f, 1, -4.5f, 0};
+            world[9] = {-4.5f, 1, 2 * y - 4.5f, 0};
+            q[20][2] = .5f;
+            auto interleave = restir.interleave;
+            restir.interleave = true;
+            for (int phase = 0; phase < 4; ++phase) {
+                run(fieldA, fieldB, 1, true, -1, 6);
+                auto pixels = static_cast<u32*>(readback.ptr);
+                for (u32 layer : {4u, 5u}) {
+                    float value = red(pixels[(layer * y + 4) * x + 4]);
+                    if (std::abs(value - 6.f) > .07f)
+                        std::cerr << "phase " << phase << " layer " << layer << " light " << value << "\n";
+                    require(std::abs(value - 6.f) <= .07f, "shaft sampled a clipped neighbour");
+                }
+            }
+            restir.interleave = interleave;
+            world[0] = old0;
+            world[1] = old1;
+            world[15] = old15;
+            world[23] = old23;
             f.begin();
             clear(limit, {1, 0, 0, 0});
             f.submit();

@@ -70,6 +70,17 @@ float4 directAt(float3 L,float3 ray,float z,float jitter,float g,inout float3 se
     }
     return float4(all(isfinite(L))?clamp(L*32.0,0,64000):0,1);
 }
+// Each depth slice has its own visibility limit. Keep the requested
+// sample inside an open column even when a different corner was picked
+// for the other half of the brick. Prefer a side over a diagonal.
+float2 openColumn(float2 p,int2 first,uint z,uint4 ends) {
+    uint2 at=uint2(p)-uint2(first);
+    uint k=at.x+at.y*2;
+    if(z<=ends[k])return p;
+    uint row=k^1,col=k^2;
+    uint i=z<=ends[row]?row:(z<=ends[col]?col:(k^3));
+    return first+float2(i&1,i>>1)+frac(p);
+}
 [numthreads(4,4,4)]
 void main(uint3 id:SV_DispatchThreadID) {
     uint3 extent,directSize;
@@ -88,11 +99,13 @@ void main(uint3 id:SV_DispatchThreadID) {
     endSlice.GetDimensions(size.x,size.y);
     int2 first=id.xy*2;
     uint z=id.z*2;
-    // Keep an extra sample across the boundary for trilinear filtering.
+    // Clipped cells have zero weight in both reconstructions. An extra
+    // sample inside a wall can darken its still visible neighbours.
     int2 edge=int2(size)-1;
-    float m0=max(endSlice[first],endSlice[min(first+int2(1,0),edge)]);
-    float m1=max(endSlice[min(first+int2(0,1),edge)],endSlice[min(first+1,edge)]);
-    if(z>uint(round(max(m0,m1)*255))+2){
+    uint4 ends=uint4(round(float4(endSlice[first],endSlice[min(first+int2(1,0),edge)],
+                                  endSlice[min(first+int2(0,1),edge)],endSlice[min(first+1,edge)])*255));
+    uint lastVisible=max(max(ends.x,ends.y),max(ends.z,ends.w));
+    if(z>lastVisible){
         bounced[id]=0;
         incident[lower]=0;
         if(second)incident[upper]=0;
@@ -106,19 +119,12 @@ void main(uint3 id:SV_DispatchThreadID) {
     uint3 offset=uint3(phaseIndex,phaseIndex>>1,phaseIndex>>2)&1;
     float2 jitter=random2(seed);
     float3 u=(float3(offset)+float3(jitter,random01(seed)))*0.5;
-    float2 xy=float2(first)+u.xy*min(float2(2,2),float2(size)-first);
-    float last=round(endSlice[min(int2(xy),edge)]*255);
-    if(z>last && z<=round(max(m0,m1)*255)){
-        // Sample an open column rather than tracing from inside the
-        // foreground object at a silhouette.
-        int2 best=first;
-        [unroll]for(int j=0;j<4;++j){
-            int2 p=min(first+int2(j&1,j>>1),edge);
-            float limit=round(endSlice[p]*255);
-            if(limit>last){last=limit;best=p;}
-        }
-        xy=best+frac(xy);
-    }
+    // Rounding at large coordinates must not select the next footprint.
+    float2 stop=min(float2(first+2),float2(size));
+    float2 xy=float2(first)+u.xy*(stop-first);
+    xy=openColumn(min(xy,asfloat(asuint(stop)-1)),first,z,ends);
+    uint2 local=uint2(xy)-uint2(first);
+    float last=ends[local.x+local.y*2];
     float2 uv=froxelUV(xy,size);
     uint2 pixel=min(uint2(uv*params.size),params.size-1);
     float3 dir=froxelRay(uv);
@@ -171,19 +177,22 @@ void main(uint3 id:SV_DispatchThreadID) {
         center=first+1.0;
         dx=beamOffset(params.frame,z);
     }
-    float3 ray=froxelRay(froxelUV(min(center+dx,float2(size)-0.5),size));
+    float2 p=min(center+dx,float2(size)-0.5);
+    float3 ray=froxelRay(froxelUV(openColumn(p,first,z,ends),size));
     float3 secondSun=0;
     incident[lower]=directAt(L,ray,z,jitterZ,g,secondSun);
-    if(second){
+    bool both=second && z<lastVisible;
+    if(both){
         if(interleave) {
             dx=-beamOffset(params.frame,z+1);
             jitterZ=1-jitterZ;
         }
-        ray=froxelRay(froxelUV(min(center-dx,float2(size)-0.5),size));
+        p=min(center-dx,float2(size)-0.5);
+        ray=froxelRay(froxelUV(openColumn(p,first,z+1,ends),size));
         incident[upper]=directAt(L,ray,z+1,jitterZ,g,secondSun);
-    }
+    }else if(second)incident[upper]=0;
     // Feed the second event to the wider indirect reconstruction.
     // Direct light keeps the per-slice visibility and sharper footprint.
-    B+=secondSun*scatter*(second?0.5:1);
+    B+=secondSun*scatter*(both?0.5:1);
     bounced[id]=float4(all(isfinite(B))?clamp(B*32.0,0,64000):0,1);
 }

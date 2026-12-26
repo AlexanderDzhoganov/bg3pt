@@ -47,6 +47,14 @@ A later 4K DLAA test on the RTX 4090 estimates a second scatter from the fog's d
 
 Repeating two 64-frame turns with both modes limited to 24 FPS gave a 99th percentile change of 2.34% and 2.52% in the traced light versus 2.84% and 3.55% in stock. None of the 154,324 traced pairs with at least 80% overlap crossed the 40% or 250% thresholds. This leaves two visible risks. Stationary light varied more (1.13% versus 0.50%). Where less than 5% of the previous segment remained, changes were larger (33.6% and 41.7% versus 5.7% and 10.7%). The brightness of the main shaft is close, but the surrounding haze is still darker. A separate 41-second turn ran all 985 frames with volume lighting, aerial perspective, clouds and RR. It recorded no missing opacity masks or known stock lighting programs.
 
+### Fog at foreground edges
+
+A moving edge can hide one corner of a four-column lighting sample. The history filter now blends the visible corners with their original relative weights. The two depth slices of the sunlight pass each check their own sampling position. The previous shader could trace the sun from inside the object even after choosing an open column for bounced light.
+
+A Vulkan test leaves one column open and aims it at the peak of a phase function. The previous shader returned 1.36 in place of 6. The revised shader stayed within 0.07 of 6 for both layers in all four sample positions. A separate test checks the history weights where a wall clips one corner.
+
+In another pair of 64-frame turns at the wreck on the RTX 4090, the 99th percentile change fell to 26.2% and 32.8% in the group with less than 5% overlap. Stock measured 5.6% and 10.8%. These 613 traced comparisons are mostly short segments along the screen edges. The 156,576 comparisons with at least 80% overlap measured 2.29% and 2.63% versus 2.82% and 3.48% in stock. No traced sample in either group crossed the 40% or 250% thresholds. Stationary light still varied more at 1.31% versus 0.50%. The close view of the shaft gave 0.996 times the stock total and a median ratio of 0.798. These are measurements of fog lighting before image reconstruction.
+
 ### Hair at the wreck
 
 The strand shader and RR guide now apply transmittance once for light passing through a strand and twice for paths with one internal reflection. In a synthetic test, halving the strand transmittance left 50.3% of the transmitted signal.
