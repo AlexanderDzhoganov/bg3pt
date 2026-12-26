@@ -314,18 +314,8 @@ def volume_summary(data):
           f"average slices={mean[3]:.1f}")
 
 
-def matched_lighting(data, baseline, *, aggregate=False):
-    """Compare linear diffuse and total radiance on the same receivers.
-
-    Both captures carry pre-exposed HDR. Skin diffuse is demodulated at
-    this point. Restore its albedo before adding the specular contribution.
-    Exclude albedo mismatches, including metallic receivers where the live
-    capture has already removed the metallic fraction.
-
-    Median ratios describe typical raw samples. Use the ratio of sums
-    for energy comparisons, since many valid stochastic paths contribute
-    little or nothing while the surviving paths carry extra weight.
-    """
+def _matched_receivers(data, baseline):
+    """Match sparse samples across jitter, motion, and changes in pre-exposure."""
     def luma(values):
         return sum(c * w for c, w in zip(values, (.2126, .7152, .0722)))
 
@@ -338,10 +328,9 @@ def matched_lighting(data, baseline, *, aggregate=False):
     scale, stock_scale = data[0][3], baseline[0][3]
     if not (math.isfinite(scale) and scale > 0 and math.isfinite(stock_scale) and stock_scale > 0):
         raise ValueError("Invalid pre-exposure")
-    groups = collections.defaultdict(list)
-    for ray, original in zip(pixels(data), pixels(baseline)):
+    for i, (ray, original) in enumerate(zip(pixels(data), pixels(baseline))):
         kind = ray[0][3]
-        visibility, ndotl, depth, _ = original[5]
+        depth = original[5][2]
         if (kind == 1 or kind != original[0][3] or depth <= 0 or
                 math.dist(ray[0][:3], original[0][:3]) > max(.08, depth * .012) or
                 math.dist(ray[1], original[1]) > .25 or luma(ray[2]) < .02 or
@@ -355,6 +344,50 @@ def matched_lighting(data, baseline, *, aggregate=False):
         total = lit + luma(ray[4]) / scale
         if stock_total <= 0 or not all(map(math.isfinite, (reference, lit, stock_total, total))):
             continue
+        yield i, ray, original, lit, reference, total, stock_total
+
+
+def lighting_regions(data, baseline):
+    """Find coherent differences that averages over the scene can obscure.
+
+    Group 4x4 positions on the 64x36 probe grid. Compare accumulated energy,
+    not the number of dark stochastic paths. Rank by absolute difference so
+    a large ratio on a nearly black surface doesn't dominate the list.
+    """
+    cells = collections.defaultdict(list)
+    for i, _, _, _, _, total, stock in _matched_receivers(data, baseline):
+        y, x = divmod(i, WIDTH)
+        cells[x//4, y//4].append((total, stock))
+    result = []
+    for (x, y), values in cells.items():
+        if len(values) < 8:
+            continue
+        traced, stock = map(statistics.fmean, zip(*values))
+        ratio = traced / stock
+        if ratio < .4 or ratio > 2.5:
+            # Centers in image coordinates, relative to the upper left.
+            px = (x*4+2) * int(data[3][1]) // WIDTH
+            py = (y*4+2) * int(data[3][2]) // HEIGHT
+            result.append((px, py, len(values), ratio, traced-stock))
+    return sorted(result, key=lambda item: abs(item[-1]), reverse=True)
+
+
+def matched_lighting(data, baseline, *, aggregate=False):
+    """Compare linear diffuse and total radiance on the same receivers.
+
+    Both captures carry pre-exposed HDR. Skin diffuse is demodulated at
+    this point. Restore its albedo before adding the specular contribution.
+    Exclude albedo mismatches, including metallic receivers where the live
+    capture has already removed the metallic fraction.
+
+    Median ratios describe typical raw samples. Use the ratio of sums
+    for energy comparisons, since many valid stochastic paths contribute
+    little or nothing while the surviving paths carry extra weight.
+    """
+    groups = collections.defaultdict(list)
+    for _, ray, original, lit, reference, total, stock_total in _matched_receivers(data, baseline):
+        kind = ray[0][3]
+        visibility, ndotl, _, _ = original[5]
         ratio = (lit, reference, total, stock_total) if aggregate else (lit / reference, total / stock_total)
         # The exact sun direction can fall on either side of a moving
         # shadow boundary. Require both captures to agree in each group.
@@ -419,6 +452,12 @@ def compare_visibility(data, baseline):
     else:
         raise ValueError("No matching receivers")
     if data[3][0] == 8:
+        regions = lighting_regions(data, baseline)
+        if regions:
+            print(f"Matched regions outside 0.4–2.5× stock = {len(regions)} (largest absolute differences first)")
+            for x, y, n, ratio, delta in regions[:3]:
+                print(f"  near ({x}, {y}) n={n} summed ReSTIR/stock={ratio:.3f} "
+                      f"mean linear difference={delta:+.3g}")
         energy = matched_lighting(data, baseline, aggregate=True)
         for name, (n, diffuse, total) in matched_lighting(data, baseline).items():
             _, mean_diffuse, mean_total = energy[name]

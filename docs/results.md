@@ -100,6 +100,14 @@ The following camera turns used 3840 × 2160 DLAA with a 24 FPS capture limit. E
 
 Before the changes, Moonrise reported missing masks on 355 of 577 frames and rejected casters on 71. A second turn still had errors. The Gauntlet reported missing masks on all 768 frames. A depth-only camera fade can reveal a character to the player while the wall behind them stays solid for lighting. BG3PT now distinguishes those fades from physical openings and evaluates the opacity of repeated and animated materials separately.
 
+### Gauntlet of Shar
+
+Two bright projectors referenced a texture beyond slot 31 in the shared array of cubemaps and 2D textures. The light fell across the entire projection because the old cache never saw that texture. A 32 KiB table now maps sparse game indices onto the existing 32 tiles. The Vulkan test shifts an unchanged texture between slots 250 and 46, checks stale and empty entries and tests surface and fog sampling.
+
+The black disks around the braziers had a second cause. Some lights mix an inverse-square lamp and an area fill. BG3PT now estimates the fill share from the two intensities at half the lamp's radius. The fill follows separate surface and fog shadow controls. A wall still fully blocks a pure inverse-square light.
+
+In a 4K DLAA comparison the [regional lighting check](build.md#in-game-measurements) flagged 43 regions before either change, 33 with the texture fix and 16 with both changes. At 36 samples around the right brazier, mean linear light rose from 13.0 after the texture change to 73.0 with both changes, against 74.6 in the game. The lower right remained darker at 31.8 versus 44.5. All 912 frames in the subsequent turn used ReSTIR, RR and fog history with no missing masks or dropped casters.
+
 ### Grymforge landing
 
 The view across the chasm showed a black gap after removing the baked lighting. Most of the visible rock lies outside the local lamps' range, with a black sky above. The primary and independent path estimates both showed very little indirect light. Relaxing local shadows brightened the floor by the brazier and left the gap dark.

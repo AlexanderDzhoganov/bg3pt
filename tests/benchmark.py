@@ -109,6 +109,26 @@ class Benchmark(unittest.TestCase):
         self.assertIn("mask absent", output.getvalue())
         self.assertNotIn("blocked_only", output.getvalue())
 
+    def test_lighting_regions(self):
+        ray = [(0.,) * 4] * EXTRA
+        stock = ray.copy()
+        ray[0], stock[0] = (1, 1, 1, .25), (1, 1, 1, .5)
+        ray[3], stock[3] = (8, 3840, 2160, 0), (0, 3840, 2160, 0)
+        for x, y, ratio, count in [(0, 0, 1., 16), (4, 0, .1, 8), (0, 4, 4., 16), (8, 0, .05, 7)]:
+            for i in range(count):
+                k = OFFSET + 6 * ((y + i//4)*probes.WIDTH + x + i%4)
+                ray[k] = stock[k] = (1, 2, 3, 0)
+                ray[k+1] = stock[k+1] = (0, 1, 0, 1)
+                ray[k+2] = stock[k+2] = (.5, .5, .5, .6)
+                ray[k+3] = (ratio, ratio, ratio, 0)
+                stock[k+3] = (2, 2, 2, 0)
+                stock[k+5] = (-1, -.4, 8, 0)
+        cells = probes.lighting_regions(ray, stock)
+        self.assertEqual([cell[:3] for cell in cells], [(120, 360, 16), (360, 120, 8)])
+        self.assertAlmostEqual(cells[0][3], 4)
+        self.assertAlmostEqual(cells[0][4], 12)
+        self.assertAlmostEqual(cells[1][3], .1)
+
     def test_matched_diffuse(self):
         ray = [(0.,) * 4] * EXTRA
         stock = ray.copy()
