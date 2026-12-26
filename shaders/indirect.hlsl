@@ -66,18 +66,94 @@ void reuseGI(inout GI combined,inout float freshMass,GI fresh,Surface s,int2 p,
     }
 }
 
+// The reflection queue is idle until resolve. Use its storage for just
+// the pilot rays that survive diffuse roulette. Keep all values at full
+// precision and resume each ray's own RNG before reservoir selection.
+#ifdef BG3PT_GI_PREPARE
+[[vk::binding(21)]] RWStructuredBuffer<uint2> jobs;
+void enqueue(uint id,uint rng,float3 l,float pdf,Path p,Continuation ray) {
+    uint count=WaveActiveCountBits(true);
+    uint prefix=WavePrefixCountBits(true);
+    uint first=0;
+    if(WaveIsFirstLane()){
+        InterlockedAdd(jobs[5].y,count,first);
+        uint groups=(first+count+127)/128;
+        if(first<=128*(groups-1))InterlockedMax(jobs[4].x,groups);
+    }
+    uint k=6+13*(WaveReadLaneFirst(first)+prefix);
+    jobs[k]=uint2(id,rng);
+    jobs[k+1]=asuint(l.xy);
+    jobs[k+2]=asuint(float2(l.z,pdf));
+    jobs[k+3]=asuint(p.endpoint.xy);
+    jobs[k+4]=asuint(float2(p.endpoint.z,p.invGeometry));
+    jobs[k+5]=asuint(p.normal.xy);
+    jobs[k+6]=uint2(asuint(p.normal.z),p.lamps);
+    jobs[k+7]=asuint(p.radiance.xy);
+    jobs[k+8]=asuint(float2(p.radiance.z,ray.origin.x));
+    jobs[k+9]=asuint(ray.origin.yz);
+    jobs[k+10]=asuint(ray.direction.xy);
+    jobs[k+11]=asuint(float2(ray.direction.z,ray.weight.x));
+    jobs[k+12]=asuint(ray.weight.yz);
+}
+#endif
+#ifdef BG3PT_GI_FINISH
+[[vk::binding(21)]] StructuredBuffer<uint2> jobs;
+[numthreads(128,1,1)]
+void main(uint entry:SV_DispatchThreadID) {
+    if(entry>=jobs[5].y)return;
+    uint k=6+13*entry;
+    uint id=jobs[k].x;
+    uint2 tile=uint2(id%params.tiles.x,id/params.tiles.x);
+#else
 [numthreads(8,8,1)]
 void main(uint2 tile:SV_DispatchThreadID) {
     if(any(tile>=params.tiles))return;
     uint id=tileIndex(tile);
+#endif
     uint2 pixel=pilotPixel(tile);
     Surface s=surfaceAt(pixel);
+#ifdef BG3PT_GI_FINISH
+    uint rng=jobs[k].y;
+    float3 l=asfloat(uint3(jobs[k+1],jobs[k+2].x));
+    float pdf=asfloat(jobs[k+2].y);
+    Path path=(Path)0;
+    path.endpoint=asfloat(uint3(jobs[k+3],jobs[k+4].x));
+    path.invGeometry=asfloat(jobs[k+4].y);
+    path.normal=asfloat(uint3(jobs[k+5],jobs[k+6].x));
+    path.lamps=jobs[k+6].y;
+    path.radiance=asfloat(uint3(jobs[k+7],jobs[k+8].x));
+    Continuation ray;
+    ray.origin=asfloat(uint3(jobs[k+8].y,jobs[k+9]));
+    ray.direction=asfloat(uint3(jobs[k+10],jobs[k+11].x));
+    ray.weight=asfloat(uint3(jobs[k+11].y,jobs[k+12]));
+    path.radiance+=shadeContinuation(ray,path.lamps,rng);
+    GI r=finishGI(s,path,l,pdf,params.candidates>=2,rng);
+#else
     if(sky(s)||s.kind==1||params.mode==14){
         outputGI[id]=(PackedGI)0;
         return;
     }
     uint rng=hash32(id^hash32(params.frame+331u));
+#ifdef BG3PT_GI_PREPARE
+    float pdf;
+    float3 l=sampleDirection(s,pdf,rng);
+    Path path=(Path)0;
+    if(pdf>1e-9) {
+        Surface bounce;
+        path=traceVertex(s,l,rng,bounce);
+        if(!path.environment) {
+            Continuation ray;
+            if(sampleContinuation(bounce,rng,1,ray)){
+                enqueue(id,rng,l,pdf,path,ray);
+                return;
+            }
+        }
+    }
+    GI r=finishGI(s,path,l,pdf,params.candidates>=2,rng);
+#else
     GI r=initialGI(s,rng,params.candidates>=2);
+#endif
+#endif
     uint domain=sourceDomain(pixel,s);
     if(params.history!=0 && s.rough>0.15){
         int2 p=previousPixel(pixel);

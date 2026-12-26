@@ -17,7 +17,7 @@ if (-not $dir) {
 }
 $dir = (Get-Item -LiteralPath $dir).FullName
 if ($dir.Contains(';')) { throw 'The Vulkan layer path cannot contain a semicolon.' }
-$shaders = @('resolve', 'refine', 'continuation', 'forward', 'particle', 'indirect', 'unpack', 'gather', 'coverage_uv', 'coverage_map', 'albedo_map', 'instances', 'terrain', 'ground', 'ground_array', 'panel', 'foliage', 'stone', 'material',
+$shaders = @('resolve', 'refine', 'continuation', 'forward', 'particle', 'indirect', 'gi_prepare', 'gi_finish', 'unpack', 'gather', 'coverage_uv', 'coverage_map', 'albedo_map', 'instances', 'terrain', 'ground', 'ground_array', 'panel', 'foliage', 'stone', 'material',
              'sheet', 'projector', 'sky', 'celestial', 'scatter', 'atmosphere', 'aerial', 'cloud', 'cloud_filter', 'emitters', 'volume_gi', 'volume', 'volume_smooth', 'volume_filter',
              'guides', 'inspect', 'probe', 'detail', 'reference', 'transport', 'volume_probe', 'blockers')
 $files = @('bg3pt.json', 'bg3pt.dll') + @($shaders | ForEach-Object { "shaders\$_.spv" })

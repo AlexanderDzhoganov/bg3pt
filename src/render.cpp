@@ -762,6 +762,7 @@ void Renderer::present() {
                 option("sample_glossy", &Restir::sampleGlossy);
                 option("glossy_roulette", &Restir::glossyRoulette);
                 option("compact", &Restir::compact);
+                option("queue_gi", &Restir::queueGI);
                 std::ifstream stride(dataDir() / "gi_stride");
                 u32 x, y;
                 if (stride >> x >> y && x >= 1 && x <= 3 && y >= 1 && y <= 3) {

@@ -1263,6 +1263,25 @@ struct SceneTest {
         restir.roulette = savedRoulette;
         std::cout << "spot indirect mean=" << full << " roulette=" << thinned << "\n";
         require(full > .02 && std::abs(thinned - full) < full * .065, "diffuse continuation probability");
+        // Compare identical pilot seeds with and without compaction. Force
+        // every diffuse hit to continue so that a dropped task is visible.
+        if (restir.hasGIQueue) {
+            const bool savedQueue = restir.queueGI;
+            restir.queueGI = restir.roulette = false;
+            restir.pass = first;
+            render(7, 1, true);
+            auto words = static_cast<const u32*>(readback.ptr);
+            std::vector<u32> inlinePaths(words, words + w * h);
+            require(average() > 0, "pilot compaction fixture was black");
+            restir.queueGI = true;
+            restir.pass = first;
+            render(7, 1, true);
+            require(std::equal(inlinePaths.begin(), inlinePaths.end(), words),
+                    "compaction changed indirect pilot paths");
+            restir.queueGI = savedQueue;
+            restir.roulette = savedRoulette;
+            std::cout << "compact GI pilots match inline radiance\n";
+        }
         // A smooth dielectric reflects the same unlit wall. Any light
         // in the specular output must survive the extra diffuse bounce.
         // Check the compensation and the number of paths reaching the wall.

@@ -161,13 +161,10 @@ bool proposeSky(float finiteTarget,float skyTarget,inout float pdf,inout uint rn
     pdf*=selected?q:1-q;
     return selected;
 }
-GI initialGI(Surface s,inout uint rng,bool shareSky=false) {
+GI finishGI(Surface s,Path p,float3 l,float pdf,bool shareSky,inout uint rng) {
     GI r=(GI)0;
     r.stream.mass=1;
-    float pdf;
-    float3 l=sampleDirection(s,pdf,rng);
     if(pdf<=1e-9)return r;
-    Path p=tracePath(s,l,rng);
     float t=pathTarget(s,p,l);
     if(shareSky && !p.environment) {
         Path sky=skyPath(l);
@@ -181,5 +178,12 @@ GI initialGI(Surface s,inout uint rng,bool shareSky=false) {
     r.stream.selectedTarget=t;
     r.stream.sum=t/pdf;
     return r;
+}
+GI initialGI(Surface s,inout uint rng,bool shareSky=false) {
+    float pdf;
+    float3 l=sampleDirection(s,pdf,rng);
+    Path p=(Path)0;
+    if(pdf>1e-9)p=tracePath(s,l,rng);
+    return finishGI(s,p,l,pdf,shareSky,rng);
 }
 #endif

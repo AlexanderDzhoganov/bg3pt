@@ -431,7 +431,16 @@ bool Restir::create(u32 w, u32 h, bool performance) {
                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT))
         return false;
     const u64 pixels = u64(w) * h;
-    const u64 workBytes = 32 + pixels * 8 + ((pixels + 7) / 8) * 64;
+    // GI can borrow the work buffer until full-resolution resolve. Reserve
+    // one exact, 26-word record per pilot. The dispatch never needs to
+    // truncate a path, even if every pilot survives diffuse roulette.
+    const u64 reflectionBytes = 32 + pixels * 8 + ((pixels + 7) / 8) * 64;
+    const u64 pilots = u64(tilesX) * tilesY;
+    const u64 giBytes = 48 + pilots * 104;
+    hasGIQueue = (queueGI || d.trace.detail) && multiBounce &&
+                 pilots <= 128ull * d.props.limits.maxComputeWorkGroupCount[0] &&
+                 giBytes <= d.props.limits.maxStorageBufferRange && giBytes <= 2 * reflectionBytes;
+    const u64 workBytes = hasGIQueue ? std::max(reflectionBytes, giBytes) : reflectionBytes;
     if (workBytes > d.props.limits.maxStorageBufferRange ||
         !work.create(workBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                     VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
@@ -439,10 +448,13 @@ bool Restir::create(u32 w, u32 h, bool performance) {
     for (auto& set : history)
         if (!set.create(w, h, tilesX, tilesY))
             return false;
-    if (!indirect.create("indirect", {UBO,   UBO,  UBO,       UBO,       SSBO,      SSBO,      SSBO,
-                                      SSBO,  SSBO, ReadImage, ReadImage, ReadImage, ReadImage, ReadImage,
-                                      Scene, SSBO, SSBO,      SSBO,      SSBO,      ReadImage, ReadImage},
-                         sizeof(Push)))
+    const std::initializer_list<VkDescriptorType> giLayout{
+        UBO,       UBO,       UBO,       UBO,   SSBO, SSBO, SSBO, SSBO, SSBO,      ReadImage, ReadImage,
+        ReadImage, ReadImage, ReadImage, Scene, SSBO, SSBO, SSBO, SSBO, ReadImage, ReadImage, SSBO};
+    if (!indirect.create("indirect", giLayout, sizeof(Push)))
+        return false;
+    if (hasGIQueue && (!giPrepare.create("gi_prepare", giLayout, sizeof(Push)) ||
+                       !giFinish.create("gi_finish", giLayout, sizeof(Push))))
         return false;
     if (!viewAir.create(64, 36, VK_FORMAT_R16G16B16A16_SFLOAT, 64) ||
         !aerial.create("aerial",
@@ -494,9 +506,10 @@ bool Restir::create(u32 w, u32 h, bool performance) {
     width = w;
     height = h;
     log("ReSTIR DI %ux%u GI %ux%u history=%llu MiB spatial=%u local=%u edgeReuse=%u roulette=%u "
-        "sampleGlossy=%u",
+        "sampleGlossy=%u queueGI=%u",
         w, h, tilesX, tilesY, id((history[0].direct.size + history[0].indirect.size) >> 19), spatial,
-        candidates, u32(edgeReuse), u32(multiBounce && roulette), u32(sampleGlossy));
+        candidates, u32(edgeReuse), u32(multiBounce && roulette), u32(sampleGlossy),
+        u32(hasGIQueue && queueGI));
     return true;
 }
 void Restir::rememberSky(Command& c) {
@@ -846,7 +859,7 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
     d.vk.CmdUpdateBuffer(cb, parameters.buffer, 0, sizeof(p), &p);
     // Keep Y in sync with workRows() for images above 4,194,304 pixels.
     const u32 rows = groups(width * height, 128 * 32768);
-    const u32 header[] = {0, rows, 1, 0, 0, rows, 1, 0};
+    const u32 header[] = {0, rows, 1, 0, 0, rows, 1, 0, 0, 1, 1, 0};
     d.vk.CmdUpdateBuffer(cb, work.buffer, 0, sizeof(header), header);
     barrier(d, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, queueStages, queueAccess);
     g.begin(cb);
@@ -887,34 +900,45 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
             gi.history = 0;
         if (giReuse == 3)
             gi.spatial = 0;
-        indirect.run(cb, groups(tilesX, 8), groups(tilesY, 8),
-                     {v.lighting,
-                      v.camera,
-                      v.viewport,
-                      v.params,
-                      v.scale,
-                      v.clusters,
-                      v.indices,
-                      v.lights,
-                      v.projectors,
-                      v.normal,
-                      v.base,
-                      v.material,
-                      v.depth,
-                      motion,
-                      geo.top,
-                      geo.stream,
-                      old.indirect,
-                      current.indirect,
-                      geo.textures.atlas,
-                      g.emissionValid ? g.emission.descriptor() : v.base.image,
-                      v.fiber},
-                     &gi);
+        const std::array<Arg, 22> inputs{v.lighting,
+                                         v.camera,
+                                         v.viewport,
+                                         v.params,
+                                         v.scale,
+                                         v.clusters,
+                                         v.indices,
+                                         v.lights,
+                                         v.projectors,
+                                         v.normal,
+                                         v.base,
+                                         v.material,
+                                         v.depth,
+                                         motion,
+                                         geo.top,
+                                         geo.stream,
+                                         old.indirect,
+                                         current.indirect,
+                                         geo.textures.atlas,
+                                         g.emissionValid ? g.emission.descriptor() : v.base.image,
+                                         v.fiber,
+                                         work};
+        if (queueGI && hasGIQueue && multiBounce) {
+            giPrepare.run(cb, groups(tilesX, 8), groups(tilesY, 8), 1, inputs, &gi);
+            barrier(d, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, queueStages,
+                    queueAccess);
+            giFinish.bind(cb, inputs, &gi);
+            d.vk.CmdDispatchIndirect(cb, work.buffer, 32);
+            // Resolve can now recycle the same memory for its reflection queue.
+            barrier(d, cb, queueStages, queueAccess, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        } else {
+            indirect.run(cb, groups(tilesX, 8), groups(tilesY, 8), 1, inputs, &gi);
+            computeBarrier(d, cb);
+        }
         if (c.trace)
             d.trace.end(d, c);
         if (timing)
             d.trace.stamp(d, c, GpuPass::Indirect, false);
-        computeBarrier(d, cb);
     }
     if (timing)
         d.trace.stamp(d, c, GpuPass::Resolve, true);

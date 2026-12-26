@@ -62,7 +62,8 @@ With RR on build 4.1.1.7854485, a 2560 × 1440 input and 3840 × 2160 output sel
 - `BG3PT_GI_STRIDE_X` and `BG3PT_GI_STRIDE_Y` set the indirect sampling footprint from 1 to 3 pixels per axis. The resolve still visits every pixel, including partial tiles at the edge.
 - `BG3PT_SAMPLE_GLOSSY=1` stochastically blends new and reused specular paths through the roughness transition. In a profiling session the control file `sample_glossy` accepts 0 or 1 and resets history. Compare `Fresh paths`, especially the glossy-only count, at a fixed camera and let RR settle before judging shimmer.
 - `BG3PT_GLOSSY_ROULETTE=1` reduces the chance of tracing an additional diffuse bounce for weak reflections. It keeps first hits and direct light, and compensates surviving paths for their selection probability.
-- `BG3PT_COMPACT=0` disables the separate dispatch that groups surviving continuation rays together. The default queue holds one eighth of the input pixel count, rounded up. Overflow paths finish in the first dispatch. The renderer test compares both routes with identical seeds.
+- `BG3PT_QUEUE_GI=0` keeps secondary diffuse rays in the first GI dispatch. Normally, only rays that survive sampling go into a second pass. This reuses the reflection buffer before resolve and preserves the random sequence and full precision for each path. The buffer must fit one 104-byte record per GI tile within the device limits and twice the reflection storage. Other configurations run inline. In profiling mode the `queue_gi` control file accepts 0 or 1.
+- `BG3PT_COMPACT=0` disables the separate dispatch that groups surviving reflection continuation rays together. The default queue holds one eighth of the input pixel count, rounded up. Overflow paths finish in the first dispatch. The renderer test compares both routes with identical seeds.
 
 ### Comparing hair and fog
 
@@ -121,7 +122,8 @@ These settings isolate parts of the [sampling profile](#sampling-at-4k). The GI 
 | --- | --- | --- |
 | Denser sampling at DLSS Quality | `BG3PT_PERFORMANCE=0` | Select the native profile for GI and glossy transport. |
 | Isolate GI grid density | `BG3PT_GI_STRIDE_X=2 BG3PT_GI_STRIDE_Y=2` | Change just the sampling strides. Both accept 1 through 3. |
-| Check diffuse path continuation | `BG3PT_COMPACT=0` | Continue paths inline instead of dispatching a separate pass for the active rays. |
+| Check indirect paths | `BG3PT_QUEUE_GI=0` | Continue each GI pilot inline. |
+| Check reflection paths | `BG3PT_COMPACT=0` | Continue reflected rays inline. |
 | Check moving shafts of light | `BG3PT_VOLUME_INTERLEAVE=0` | Disable cycling through the four corners of each 2 × 2 block in the fog grid. |
 | Check sun visibility in fog | `BG3PT_VOLUME_SPLIT=0` | Take one depth sample instead of one in each half of a slice. |
 

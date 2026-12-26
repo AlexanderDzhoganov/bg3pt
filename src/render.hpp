@@ -141,6 +141,7 @@ struct Restir {
             : GpuImage(d), paths(d), indirect(d), filtered{GpuImage(d), GpuImage(d)} {}
     };
     Device& d;
+    Kernel giPrepare{d}, giFinish{d};
     Kernel indirect{d}, resolve{d}, refine{d}, continuation{d}, volume{d}, volumeFilter{d}, emitters{d};
     std::shared_ptr<MediumField> fogField;
     Kernel volumeGI{d}, volumeSmooth{d};
@@ -184,6 +185,8 @@ struct Restir {
     bool edgeReuse = envInt("BG3PT_EDGE_REUSE", 1) != 0;
     bool sampleGlossy{}, glossyRoulette{};
     bool compact = envInt("BG3PT_COMPACT", 1) != 0;
+    bool queueGI = envInt("BG3PT_QUEUE_GI", 1) != 0;
+    bool hasGIQueue{};
     bool create(u32 w, u32 h, bool performance = false);
     bool fog(Command&, Geometry&);
     bool assign(Command&);
