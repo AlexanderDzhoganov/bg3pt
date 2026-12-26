@@ -175,10 +175,13 @@ bool RefitMonitor::init(u32 capacity) {
     constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                            VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     static_assert(sizeof(Counts) == 16);
-    if (enabled && envInt("BG3PT_TRACE_MOTION"))
-        traceSlots = groups(capacity, 512) * 4;
+    if (enabled && envInt("BG3PT_TRACE_MOTION")) {
+        if (envInt("BG3PT_TRACE_MOTION") >= 2)
+            sampleStride = 8;
+        traceSlots = groups(capacity, sampleStride * 4) * 4;
+    }
     auto prefix = sizeof(Counts) + traceSlots * 4;
-    if (!anchors.create(prefix + (enabled ? groups(capacity, 128) * 16 : 0), usage))
+    if (!anchors.create(prefix + (enabled ? groups(capacity, sampleStride) * 16 : 0), usage))
         return false;
     VkEventCreateInfo info{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
     if (enabled && (!result.create(prefix, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true) ||
@@ -223,7 +226,8 @@ void RefitMonitor::report(const Counts& counts) {
     std::vector<Record> hits;
     for (auto& draw : current) {
         Record hit{0, {}, &draw};
-        for (u32 i = groups(draw.first, 128); i < traceSlots && i * 128 < draw.first + draw.count; ++i) {
+        for (u32 i = groups(draw.first, sampleStride);
+             i < traceSlots && i * sampleStride < draw.first + draw.count; ++i) {
             const auto code = values[i];
             if (!code || code > 4)
                 continue;
@@ -241,7 +245,7 @@ void RefitMonitor::report(const Counts& counts) {
     std::partial_sort(hits.begin(), end, hits.end(), [&](auto& a, auto& b) { return weight(a) > weight(b); });
     for (auto it = hits.begin(); it != end; ++it) {
         const auto& x = *it->draw;
-        u32 prim = (it->slot - 1) * 128;
+        u32 prim = (it->slot - 1) * sampleStride;
         auto y = std::lower_bound(previous->begin(), previous->end(), prim, [](const Owner& item, u32 index) {
             return item.first + item.count <= index;
         });
@@ -272,7 +276,7 @@ bool RefitMonitor::displaced(u32 triangles) {
     std::memcpy(&latest, result.ptr, sizeof(latest));
     // Ignore isolated particles and normal wind. A few thousand distant
     // triangles or a larger mass of displaced vertices is significant.
-    u32 samples = groups(triangles, 128);
+    u32 samples = groups(triangles, sampleStride);
     return latest.distant >= std::max(4u, samples / 400) ||
            latest.activated + latest.retired >= std::max(6u, samples / 128) ||
            latest.moved >= std::max(10u, samples / 40);
@@ -901,7 +905,7 @@ void Geometry::build(Command& c) {
                     totalMasked,
                     maxTriangles,
                     u32(table.size()),
-                    check,
+                    check && monitor.sampleStride == 8 ? check | 4u : check,
                     maxTriangles + cutouts,
                     primitives,
                     monitor.traceSlots};

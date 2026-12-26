@@ -18,7 +18,7 @@ struct RefitMonitor {
     Counts latest{};
     // Optional ownership trace. Measurements are consumed only after
     // the event, never by blocking a game worker or waiting for the queue.
-    u32 traceSlots{};
+    u32 traceSlots{}, sampleStride{128};
     u64 traceFrame{};
     struct Owner {
         u32 first, count, vertices, instance;

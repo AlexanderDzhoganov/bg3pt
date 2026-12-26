@@ -61,23 +61,28 @@ void main(uint3 tid:SV_DispatchThreadID) {
         valid=valid && all(isfinite(p)) && clip.z!=0 && abs(clip.w)<=cam.row[12].y*2;
         pos[j]=p;
     }
-    if(limit.monitor!=0 && (cutout?t<limit.stableEnd:t<limit.stableOpaque) && (t&127u)==0){
-        uint address=16+limit.traceSlots*4+(t>>7)*16;
-        float3 p=valid?pos[0]+cam.row[13].xyz:0;
-        if(limit.monitor==1){
+    // Detailed diagnostic sampling includes narrow ranges between the
+    // normal anchors. Compare centroids so long edges are visible too.
+    bool dense=(limit.monitor&4u)!=0;
+    if(limit.monitor!=0 && (cutout?t<limit.stableEnd:t<limit.stableOpaque) && (t&(dense?7u:127u))==0){
+        uint slot=t>>(dense?3u:7u);
+        uint address=16+limit.traceSlots*4+slot*16;
+        float3 samplePos=dense?(pos[0]+pos[1]+pos[2])*(1.0/3.0):pos[0];
+        float3 p=valid?samplePos+cam.row[13].xyz:0;
+        if((limit.monitor&3u)==1){
             anchors.Store4(address,asuint(float4(p,valid?1:0)));
         }else{
             float4 ref=asfloat(anchors.Load4(address));
             bool active=ref.w>0.5;
             if(active!=valid){
                 anchors.InterlockedAdd(valid?8:12,1u);
-                if(limit.traceSlots)anchors.Store(16+(t>>7)*4,valid?3u:4u);
+                if(limit.traceSlots)anchors.Store(16+slot*4,valid?3u:4u);
             }else if(valid){
                 float3 delta=p-ref.xyz;
                 float r2=dot(delta,delta);
                 if(r2>2.25){
                     anchors.InterlockedAdd(r2>64?4:0,1u);
-                    if(limit.traceSlots)anchors.Store(16+(t>>7)*4,r2>64?2u:1u);
+                    if(limit.traceSlots)anchors.Store(16+slot*4,r2>64?2u:1u);
                 }
             }
         }
