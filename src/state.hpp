@@ -344,7 +344,7 @@ struct Command {
         static constexpr u64 materialKey(u64 key, bool sheet, bool dissolve) {
             return key ^ (dissolve ? 0x9785727385647b3dull : sheet ? 0x3f98d7a38ad95ea1ull : 0ull);
         }
-        u64 frame{};
+        u64 frame{}, recording{};
         struct Programs {
             std::shared_ptr<Shader> vs, fs;
         };

@@ -477,6 +477,24 @@ void checkDepthCoverage() {
     late.join();
     require(joined && joined->frame == 22 && joined->meshes.contains(23),
             "colour finished before depth recording started");
+    auto older = history.begin(22);
+    older->meshes.insert(24);
+    auto newest = history.begin(22);
+    require(history.read(22) == joined && history.read(22, 50us) == joined,
+            "unfinished replacement must not hide the last completed masks");
+    std::thread sameFrame([&] {
+        std::this_thread::sleep_for(1ms);
+        newest->meshes.insert(25);
+        history.finish(newest);
+    });
+    auto current = history.read(22, 1s);
+    sameFrame.join();
+    require(current == newest && current->meshes.contains(25), "same-frame coverage retry");
+    history.finish(older);
+    require(history.read(22) == newest, "late depth worker rolled back same-frame masks");
+    auto emptyReplacement = history.begin(22);
+    history.finish(emptyReplacement);
+    require(history.read(22) == newest, "empty depth recording erased coverage");
     FrameCounts frame{}, stats{};
     stats.opaqueTriangles = 1234;
     stats.maskedTriangles = 9001;

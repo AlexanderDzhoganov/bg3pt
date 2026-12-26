@@ -2,6 +2,7 @@
 #include "affinity.hpp"
 #include <cmath>
 #include <thread>
+#include <utility>
 #ifdef _WIN32
 #include "ngx.hpp"
 #endif
@@ -142,13 +143,17 @@ std::shared_ptr<DepthCoverage::Inputs> DepthCoverage::begin(u64 frame) {
     auto pass = std::make_shared<Inputs>();
     pass->frame = frame;
     std::lock_guard lock(mutex);
+    pass->recording = ++recording;
     pending = pass;
     return pass;
 }
 void DepthCoverage::finish(const std::shared_ptr<Inputs>& pass) {
     {
         std::lock_guard lock(mutex);
-        if (!pass->meshes.empty() && (!completed || pass->frame >= completed->frame))
+        // A presentation can cover several depth recordings. A late
+        // worker must not replace a newer snapshot with the same frame.
+        const auto token = [](const Inputs& p) { return std::pair{p.frame, p.recording}; };
+        if (!pass->meshes.empty() && (!completed || token(*pass) > token(*completed)))
             completed = pass;
         if (pending.lock() == pass)
             pending.reset();
@@ -158,16 +163,17 @@ void DepthCoverage::finish(const std::shared_ptr<Inputs>& pass) {
 std::shared_ptr<const DepthCoverage::Inputs> DepthCoverage::read(u64 frame,
                                                                  std::chrono::microseconds budget) {
     std::unique_lock lock(mutex);
-    if (budget.count() > 0 && (!completed || completed->frame < frame)) {
-        // The entire colour pass can finish before the depth worker even
-        // starts. Let it publish within the same bounded retry window.
-        // Never expose a mutable pass or wait on an unrelated older one.
+    if (budget.count() > 0 && (!completed || completed->frame <= frame)) {
+        // Only a colour pass with unresolved masks requests a wait. A
+        // completed snapshot for this presentation can still predate the
+        // worker now recording the needed masks. Keep a single time limit
+        // even when that worker starts after the colour pass finishes.
         auto pass = pending.lock();
-        if (!pass || pass->frame <= frame)
-            published.wait_for(lock, budget, [&] {
-                return (completed && completed->frame >= frame) ||
-                       (pass && pass->frame == frame && pending.lock() != pass);
-            });
+        if (pass && pass->frame == frame) {
+            published.wait_for(lock, budget, [&] { return pending.lock() != pass; });
+        } else if ((!pass || pass->frame < frame) && (!completed || completed->frame < frame)) {
+            published.wait_for(lock, budget, [&] { return completed && completed->frame >= frame; });
+        }
     }
     if (!completed || completed->frame > frame || frame - completed->frame > 1)
         return {};

@@ -263,6 +263,7 @@ struct DepthCoverage {
     std::condition_variable published;
     std::shared_ptr<const Inputs> completed;
     std::weak_ptr<Inputs> pending;
+    u64 recording{};
     std::shared_ptr<Inputs> begin(u64 frame);
     void finish(const std::shared_ptr<Inputs>&);
     std::shared_ptr<const Inputs> read(u64 frame, std::chrono::microseconds budget = {});
