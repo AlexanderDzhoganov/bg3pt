@@ -18,6 +18,10 @@ struct Projector {
     float3 direction;float medium;
 };
 
+// One packed count followed by at most 31 source indices per cell.
+static const uint BOUNCE_WORDS=32;
+static const uint BOUNCE_CELLS=16*16*16;
+
 // The fourth word identifies our list and the set of light slots it
 // contains. Compare all slots, including the ones with zero contribution.
 // Positions are camera relative. Quantise them in world space so a dolly

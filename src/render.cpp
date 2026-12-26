@@ -841,6 +841,7 @@ void Renderer::present() {
                 sources("menu_lights", &Restir::menuLights);
                 sources("forge_lights", &Restir::forgeLights);
                 sources("colony_lights", &Restir::colonyLights);
+                option("bounce_grid", &Restir::bounceGrid);
                 option("roulette", &Restir::roulette);
                 option("edge_reuse", &Restir::edgeReuse);
                 option("sample_glossy", &Restir::sampleGlossy);

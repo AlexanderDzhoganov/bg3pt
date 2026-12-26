@@ -42,7 +42,7 @@ float3 shadeVertex(float3 position,Hit hit,float3 incoming,out Surface bounce,ou
     bounce.p=position;
     bounce.depth=z;
     Cell c=cellAt(pixel,max(0.001,z));
-    if(!onscreen)c=globalCell(c);
+    if(!onscreen || c.first==3)c=offscreenCell(c,position);
     float3 result=0;
     lamp=0;
     if(bounce.kind!=1){

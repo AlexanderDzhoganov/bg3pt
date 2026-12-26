@@ -1600,6 +1600,57 @@ struct SceneTest {
         lights[5][0] = 1;
         run();
         require(head[3] == tag, "equivalent local and global lists have different tags");
+        // A cell behind the camera should see a near point and a projector
+        // without sampling a distant spot. The shared prefix still holds
+        // all emitters and media for history and fallback lookups.
+        constexpr u32 bounceWords = 32 * 4096;
+        Descriptor wide{}, dense{};
+        auto extended = static_cast<u32*>(buffer(wide, (bounceWords + 128) * 4));
+        auto local = static_cast<Vec*>(buffer(dense, 32 * 80));
+        d.sets[set1].bindings.at(1) = wide;
+        d.sets[set1].bindings.at(28) = dense;
+        const bool previousGrid = restir.bounceGrid;
+        restir.bounceGrid = true;
+        counts[2] = 1;
+        counts[3] = 1;
+        counts[7] = bounceWords + 128;
+        local[0] = {0, 0, -2, 2};
+        local[5] = {12, 0, -2, 2};
+        auto buildGrid = [&]() {
+            f.begin();
+            require(restir.assign(c), "indirect light grid");
+            barrier(d, c.handle, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+            f.submit();
+        };
+        buildGrid();
+        require(extended[0] == 1 && extended[1] == 1 && extended[2] == (1u | (7u << 16)) &&
+                    extended[3] == 0 && extended[4] == 1 && extended[5] == 0 && extended[6] == 0,
+                "indirect grid overwrote global lights or media");
+        require(head[0] == 7 + bounceWords && head[2] == 1025, "frustum list offset after indirect grid");
+        auto at = [&](u32 x, u32 y, u32 z) {
+            return extended + (extended[2] >> 16) + 32 * (x + 16 * (y + 16 * z));
+        };
+        auto nearPoint = at(8, 8, 6), nearSpot = at(11, 8, 6), farCorner = at(0, 0, 0);
+        require(nearPoint[0] == (1u | (2u << 16)) && nearPoint[1] == 0 && nearPoint[2] == 0,
+                "offscreen point and projector");
+        require(nearSpot[0] == ((1u << 8) | (2u << 16)) && nearSpot[1] == 1 && nearSpot[2] == 0,
+                "offscreen spot and projector");
+        require(farCorner[0] == (1u << 16) && farCorner[1] == 0, "projector-only bounce cell");
+        // Even a completely empty cell must replace the previous list.
+        proj[3][3] = 2;
+        buildGrid();
+        require(*farCorner == 0, "stale offscreen emitter after moving a projector");
+        counts[2] = 32;
+        counts[3] = 0;
+        for (int i = 0; i < 32; ++i)
+            local[5 * i] = {0, 0, 0, .01f};
+        buildGrid();
+        require((extended[2] >> 16) == 37 && *at(8, 8, 6) == ~0u, "dense bounce cell truncated its list");
+        restir.bounceGrid = false;
+        buildGrid();
+        require(extended[2] == 1 && head[0] == 37, "stale bounce table after disabling grid");
+        restir.bounceGrid = previousGrid;
         d.sets.erase(set0);
         d.sets.erase(set1);
         for (auto& b : buffers) {

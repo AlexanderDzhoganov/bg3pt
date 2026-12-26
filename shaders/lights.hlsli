@@ -32,9 +32,28 @@ Cell globalCell(Cell fallback){
     c.first=3;
     c.points=indices[0];
     c.spots=indices[1];
-    c.count=c.points+c.spots+indices[2];
+    c.count=c.points+c.spots+(indices[2]&65535);
     if(c.count>params.listSize-3)return fallback;
     return c;
+}
+Cell offscreenCell(Cell fallback,float3 position){
+    if(params.cells==0 || params.listSize<3 || !ownGrid(clusters[0].w))return fallback;
+    uint start=indices[2]>>16;
+    float3 p=position-(round(world.row[6].xyz)-world.row[6].xyz);
+    if(start>0 && all(abs(p)<64)){
+        uint3 i=uint3(clamp(floor(sign(p)*sqrt(abs(p)))+8,0,15));
+        uint base=start+(i.x+16*(i.y+16*i.z))*BOUNCE_WORDS;
+        if(base<params.listSize && params.listSize-base>=BOUNCE_WORDS){
+            uint h=indices[base];
+            Cell c=(Cell)0;
+            c.first=base+1;
+            c.points=h&255;
+            c.spots=(h>>8)&255;
+            c.count=h>>16;
+            if(c.count<BOUNCE_WORDS && c.points+c.spots<=c.count)return c;
+        }
+    }
+    return globalCell(fallback);
 }
 uint keyAt(Cell c,uint j) {
     uint type=j<c.points?POINT_LIGHT:(j<c.points+c.spots?SPOT_LIGHT:PROJECTOR);

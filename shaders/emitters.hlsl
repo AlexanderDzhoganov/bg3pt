@@ -4,7 +4,7 @@
 
 // Build compact ReSTIR source lists, skipping all probe and reflection
 // assignments. Fog density still looks up volume indices after the lights.
-// The first list is shared by overflow cells and off-frustum path vertices.
+// The complete list is also the fallback for overflow and distant paths.
 struct Media {
     float4 shape;
     float4 x,y,z;
@@ -15,6 +15,7 @@ struct GridInfo {
     uint capacity;
     uint points,spots,projectors,volumes;
     float2 stepUV;
+    uint bounceGrid;
 };
 [[vk::push_constant]] ConstantBuffer<GridInfo> cfg;
 [[vk::binding(0)]] ConstantBuffer<Lighting> world;
@@ -69,6 +70,36 @@ void append(inout uint n,uint begin,uint stride,uint value){
     if(n<stride)list[begin+n]=value;
     ++n;
 }
+// Camera-relative light cells grow with distance, with one-metre cells
+// near the eye and a 64 m half-extent. Anchor boundaries in level space
+// for sub-metre camera movement. Intersections must be conservative.
+Bounds bounceBounds(uint index){
+    int3 i=int3(index&15,(index>>4)&15,index>>8)-8;
+    float3 lo=i*abs(i),hi=(i+1)*abs(i+1);
+    Bounds box;
+    box.center=(lo+hi)*.5+(round(world.row[6].xyz)-world.row[6].xyz);
+    box.extent=(hi-lo)*.5+.002;
+    return box;
+}
+void bounceCell(uint id,uint start,uint lamps){
+    Bounds b=bounceBounds(id);
+    uint base=start+id*BOUNCE_WORDS;
+    uint n=0,points=0,spots=0;
+    for(uint k=0;k<lamps;++k){
+        float4 p=lights[k].position;
+        if(!sphere(b,p.xyz,rcp(max(abs(p.w),1e-8))))continue;
+        append(n,base+1,BOUNCE_WORDS-1,k);
+        if(k<cfg.points)++points;else ++spots;
+    }
+    for(uint k=0;k<cfg.projectors;++k){
+        Projector p=projectors[k];
+        if(insideBox(b,p.rowX,p.rowY,p.rowZ))
+            append(n,base+1,BOUNCE_WORDS-1,k);
+    }
+    // Never use a partial list. A dense cell still has access to every
+    // emitter via the complete per-frame list.
+    list[base]=n>=BOUNCE_WORDS?0xffffffffu:(points|(spots<<8)|(n<<16));
+}
 [numthreads(4,4,4)]
 void main(uint3 id:SV_DispatchThreadID) {
     if(any(id>=cfg.dims))return;
@@ -77,15 +108,29 @@ void main(uint3 id:SV_DispatchThreadID) {
     uint lamps=cfg.points+cfg.spots;
     uint sources=lamps+cfg.projectors;
     uint total=sources+cfg.volumes;
+    // Reserve a small part of the index buffer for indirect paths,
+    // leaving at least 48 entries per camera cluster. Both grids have
+    // disjoint ranges and are generated in this same dispatch.
+    uint start=3+total;
+    uint remaining=cfg.capacity-start;
+    const uint words=BOUNCE_WORDS*BOUNCE_CELLS;
+    bool nearGrid=cfg.bounceGrid!=0 && sources>2 && remaining>=words &&
+               (remaining-words)/count>=48;
+    if(nearGrid){
+        for(uint k=i;k<BOUNCE_CELLS;k+=count)bounceCell(k,start,lamps);
+        remaining-=words;
+    }
     if(i==0){
         list[0]=cfg.points;
         list[1]=cfg.spots;
-        list[2]=cfg.projectors;
+        // Up to 1023 projectors. The high half points past the complete
+        // list and its fog media, or is zero for a camera-only grid.
+        list[2]=cfg.projectors|(nearGrid?start<<16:0);
     }
     for(uint j=i;j<total;j+=count)
         list[3+j]=j<lamps?j:(j<sources?j-lamps:j-sources);
-    uint stride=(cfg.capacity-(3+total))/count;
-    uint begin=3+total+i*stride;
+    uint stride=remaining/count;
+    uint begin=start+(nearGrid?words:0)+i*stride;
     uint n=0,points=0,spots=0,tag=0;
     Bounds b=bounds(id);
     for(uint k=0;k<lamps;++k){

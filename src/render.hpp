@@ -190,6 +190,7 @@ struct Restir {
     int volumeMode = 8;
     bool multipleSky = envInt("BG3PT_MULTI_SKY", 1) != 0;
     int hazePercent = std::clamp(envInt("BG3PT_HAZE_PERCENT", 12), 0, 50);
+    bool bounceGrid = envInt("BG3PT_BOUNCE_GRID", 1) != 0;
     bool multiBounce = envInt("BG3PT_SECOND_BOUNCE", 1);
     bool roulette = envInt("BG3PT_ROULETTE", 1) != 0;
     bool edgeReuse = envInt("BG3PT_EDGE_REUSE", 1) != 0;

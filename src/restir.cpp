@@ -20,8 +20,9 @@ struct EmitterGrid {
     u32 width, height, slices, capacity;
     u32 points, spots, projectors, volumes;
     float step[2];
+    u32 bounceGrid;
 };
-static_assert(sizeof(EmitterGrid) == 40);
+static_assert(sizeof(EmitterGrid) == 44);
 
 const std::initializer_list<VkDescriptorType> resolveBindings{
     UBO,        UBO,        UBO,        UBO,        SSBO,       SSBO,
@@ -772,6 +773,7 @@ bool Restir::assign(Command& c) {
         p.projectors = counts[2];
         p.volumes = counts[4];
         p.capacity = counts[5];
+        p.bounceGrid = bounceGrid;
         args[0] = c.csSets.read(d, 0, 1);
         args[1] = c.csSets.read(d, 0, 2);
         args[2] = c.csSets.read(d, 0, 4);

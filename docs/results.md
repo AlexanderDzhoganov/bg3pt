@@ -116,6 +116,24 @@ BG3PT adds four soft sources in world coordinates near the landing. They are an 
 
 With the same camera and pre-exposure, average incident fog light across the 64 × 36 grid went from 27.8 to 64.8 against 65.9 in stock. The ratio of summed diffuse and specular light on matched receivers without a directional source went from 0.63 to 0.96. Individual shadows, moving flames and reflections differ. Neither measurement is a target applied by the renderer.
 
+### Myconid Colony
+
+The colony showed two different problems. A cutout shell around a lantern blocked nearly all of its own light. BG3PT allows for a cover at the emitter end of a ray from a point light with no authored shadow. The allowance is at most 6% of the light's range, 50 cm, or half the ray, whichever is smallest. Solid blockers, more distant cutouts and shadow-casting lights retain full occlusion. The Vulkan test checks each case.
+
+The glowing mushroom caps also lost the light formerly supplied by the irradiance probes. Three spherical sources now illuminate their surroundings. A fourth, linked to character hair, restores the rim light in dialogue. These are artistic choices confined to this section of the Underdark. Set `BG3PT_COLONY_LIGHTS=0` for a comparison.
+
+For diffuse bounces in the colony, Grymforge and the title cave, the renderer samples one of the spheres according to its power and projected area. In the synthetic test scene the two sources measured 2.71 and 5.88 separately and 8.72 together. In two 841-frame DLAA turns at the colony entrance the median indirect pass went from 4.10 to 3.94 ms. All frames retained RR and fog history.
+
+### Offscreen light sampling
+
+At the Myconid Colony, orange points shimmered across a character's hair and face. The scene listed 72 point lights and 54 projectors. For a bounce outside the camera view, two candidates drawn from all 126 sources frequently missed the nearby lamp. When a path did find that lamp it received a large weight. Removing local lighting at bounces eliminated most of the specks. Turning off emission, the extra colony sources, history reuse or diffuse continuation individually left the problem visible.
+
+The [bounce grid](build.md#sampling-at-4k) tests the bounds of lights against world-space cells. The renderer samples from the intersecting lights with the corresponding probability. This keeps the original light intensity, with no limit on the brightness of a path. Synthetic tests cover lights behind the camera, projector-only cells, stale entries and overflow.
+
+In five alternating runs of seven 3840 × 2160 DLAA captures, the mean count of orange outlier pixels fell from **27.86 to 1.86**. Mean RGB level in the same patch was 34.79 and 34.81 out of 255. The measurement covered x = 1820–2259 and y = 315–608. A pixel counted if red exceeded both blue and the median red of its 7 × 7 neighbourhood by more than 18. This checks one visible artifact in one dialogue. Individual bright pixels are still possible.
+
+There is a performance cost in the native 4K dialogue. Across three 433-frame runs at 24 FPS, median GPU time for GI plus reflection refinement was 17.76, 16.67 and 17.78 ms with the grid on, off and on. These were native DLAA captures. See the [4K Quality measurements](#timing) for the lower internal resolution.
+
 ## Timing
 
 ### Rivington at 4K Quality
