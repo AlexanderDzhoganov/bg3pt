@@ -481,6 +481,12 @@ void checkTransformUploads() {
                 require(!std::memcmp(&instance, bytes + offset, sizeof(instance)) &&
                             !std::memcmp(uniform, bytes + offset, sizeof(uniform)),
                         "mapped transform changed during copy");
+                for (auto size : {12u, 16u}) {
+                    float translation[4] = {0, 0, 0, 77};
+                    readTranslation(translation, bytes + offset, size, uncached);
+                    require(translation[3] == 77 && !std::memcmp(translation, bytes + offset, 12),
+                            "mapped translation changed during copy");
+                }
             }
         }
     }

@@ -657,7 +657,8 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
                         for (int col = 0; col < 4; ++col)
                             item.transform.matrix[j][col] = mat[col][j];
                 } else
-                    std::memcpy(bias.data(), p + layout.parameter, 12);
+                    readTranslation(bias.data(), p + layout.parameter, upload.available - layout.parameter,
+                                    upload.uncached);
             }
             const std::byte* ptr = nullptr;
             if (layout.kind != VertexLayout::Uniform) {

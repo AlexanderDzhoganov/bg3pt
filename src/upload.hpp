@@ -73,6 +73,21 @@ inline void readTextureFields(float (&rect)[4], uint32_t& table, const std::byte
     std::memcpy(&table, src + tableOffset, sizeof(table));
 }
 
+// A translation uses three components of a uniform slot. One ordinary
+// vector load avoids two round trips on uncached mappings. Only read
+// the padding if the entire slot is available.
+inline void readTranslation(float* xyz, const std::byte* src, [[maybe_unused]] uint64_t available,
+                            [[maybe_unused]] bool uncached) {
+#if defined(__x86_64__) || defined(_M_X64)
+    if (uncached && available >= 16 && !(reinterpret_cast<uintptr_t>(src) & 15)) {
+        auto slot = _mm_load_si128(reinterpret_cast<const __m128i*>(src));
+        std::memcpy(xyz, &slot, 12);
+        return;
+    }
+#endif
+    std::memcpy(xyz, src, 12);
+}
+
 template <class T> void readTransform(T& value, const std::byte* src, [[maybe_unused]] bool uncached) {
     static_assert(std::is_trivially_copyable_v<T> && (sizeof(T) == 48 || sizeof(T) == 64));
 #if defined(__x86_64__) || defined(_M_X64)
