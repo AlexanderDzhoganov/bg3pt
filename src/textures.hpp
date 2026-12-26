@@ -53,6 +53,8 @@ struct TextureBatch {
             u32 first, indexSize;
             int32_t base;
             u32 vertices, total, outputStart, uvStart, uvStride, format, maxUV;
+            u32 paintedTile{};
+            float scale{};
         } layout;
     };
     std::vector<Coordinates> coordinates;

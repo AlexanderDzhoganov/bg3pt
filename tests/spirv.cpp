@@ -19,6 +19,7 @@ int main(int argc, char** argv) {
         }
         bool uv = false;
         auto attributes = argc <= 3                               ? FeedbackAttributes::UV
+                          : std::string_view(argv[3]) == "paint"  ? FeedbackAttributes::Painted
                           : std::string_view(argv[3]) == "scroll" ? FeedbackAttributes::Scrolling
                                                                   : FeedbackAttributes::Procedural;
         auto patched = positionFeedback(code, &uv, attributes);

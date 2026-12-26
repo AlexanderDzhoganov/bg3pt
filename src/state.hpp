@@ -281,10 +281,14 @@ struct Command {
         Scrolling,
         Transmission,
         ScaledAlpha,
+        PaintedAlpha,
         CameraFade
     };
     static bool hasCoverageMap(AlphaSource source) {
         return source == AlphaSource::Procedural || source == AlphaSource::Scrolling;
+    }
+    static bool needsAttributes(AlphaSource source) {
+        return source == AlphaSource::PaintedAlpha || hasCoverageMap(source);
     }
     static AlphaSource coverageMaterial(Hash vertex, Hash fragment) {
         if ((vertex == 0x553ecc702c11316eull && fragment == 0x2f9e25dcba1fa6b3ull) ||
@@ -298,6 +302,11 @@ struct Command {
         if ((vertex == 0x99ec1fc85d14e593ull && fragment == 0xefd228905e9b588cull) ||
             (vertex == 0x78e96a7fd7d168eaull && fragment == 0xf6e37448b199d5deull))
             return AlphaSource::ScaledAlpha;
+        // Only vertices with positive green weight use the first layer's
+        // physical cutout. The extra dithered cutaway is camera-only.
+        if ((vertex == 0xc0db8e30b7675b26ull && fragment == 0x153feccddd3bd443ull) ||
+            (vertex == 0x273057b5a1eb52d1ull && fragment == 0xff769b9dd91a54aaull))
+            return AlphaSource::PaintedAlpha;
         if ((vertex == 0x059ed414fd3b35c7ull || vertex == 0x1946f2a9dc1d3eebull) &&
             fragment == 0xe76935edb1ee5412ull)
             return AlphaSource::CameraFade;

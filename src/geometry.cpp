@@ -138,9 +138,10 @@ const VkGraphicsPipelineCreateInfo* PipelinePatch::apply(u32 count,
             continue;
         bool hasUV = false;
         auto material = Command::coverageMaterial(vs->hash, fragment);
-        auto attributes = material == Command::AlphaSource::Procedural  ? FeedbackAttributes::Procedural
-                          : material == Command::AlphaSource::Scrolling ? FeedbackAttributes::Scrolling
-                                                                        : FeedbackAttributes::UV;
+        auto attributes = material == Command::AlphaSource::PaintedAlpha ? FeedbackAttributes::Painted
+                          : material == Command::AlphaSource::Procedural ? FeedbackAttributes::Procedural
+                          : material == Command::AlphaSource::Scrolling  ? FeedbackAttributes::Scrolling
+                                                                         : FeedbackAttributes::UV;
         auto code = positionFeedback(vs->code, &hasUV, attributes);
         if (code.empty())
             continue;
@@ -519,7 +520,7 @@ void Geometry::retryCoverage(Command& c) {
             // keeps all triangles opaque, just as on an immediate match.
             batch.masked -= job.vertices / 3 * job.copies;
         } else {
-            r.tile = Command::hasCoverageMap(r.alphaSource)
+            r.tile = Command::needsAttributes(r.alphaSource)
                          ? textures.makeMap(draw, job.start, job.vertices / 3 * job.copies)
                      : r.particles ? textures.findSheet(draw, job.copies, job.instance)
                                    : textures.find(draw);
@@ -590,7 +591,7 @@ void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int o
         ++r.draws;
         return;
     }
-    bool mapped = Command::hasCoverageMap(r.alphaSource);
+    bool mapped = Command::needsAttributes(r.alphaSource);
     if (mapped) {
         // This feedback variant writes UVs, per-corner control and a
         // normal together. Never bind its 36-byte stride to an 8-byte slot.

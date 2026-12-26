@@ -80,6 +80,7 @@ std::vector<Word> positionFeedback(Words m, bool* uv, FeedbackAttributes attribu
     Word vector[5]{}, outputType[5]{}, control = 0, normal = 0;
     const bool extra = attributes != FeedbackAttributes::UV;
     const bool scrolling = attributes == FeedbackAttributes::Scrolling;
+    const bool painted = attributes == FeedbackAttributes::Painted;
     std::unordered_map<Word, Word> locations;
     Word entry = 0, position = 0;
     size_t modeAt = 0, decorationAt = 0;
@@ -102,9 +103,9 @@ std::vector<Word> positionFeedback(Words m, bool* uv, FeedbackAttributes attribu
                            location = loc;
                            coord = w[2];
                        }
-                       if (w[1] == outputType[4] && loc == (scrolling ? 1u : 2u))
+                       if (w[1] == outputType[4] && loc == (painted ? 0u : scrolling ? 1u : 2u))
                            control = w[2];
-                       if (w[1] == outputType[3] && loc == (scrolling ? 2u : 4u))
+                       if (w[1] == outputType[3] && loc == (painted || scrolling ? 2u : 4u))
                            normal = w[2];
                    }
                    if (code == EntryPoint) {
@@ -126,7 +127,7 @@ std::vector<Word> positionFeedback(Words m, bool* uv, FeedbackAttributes attribu
                }) ||
         !entry || !position || !output || modeAt > decorationAt)
         return {};
-    if (extra && (!control || !normal || !coord || location != (scrolling ? 0u : 3u)))
+    if (extra && (!control || !normal || !coord || location != (painted ? 1u : scrolling ? 0u : 3u)))
         return {};
     std::vector<Word> result;
     result.reserve(m.size() + (extra ? 53 : 29));

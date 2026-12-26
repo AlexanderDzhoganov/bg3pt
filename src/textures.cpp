@@ -250,6 +250,25 @@ u64 sampledImage(Device& d, VkDescriptorImageInfo info) {
 u32 TextureCache::makeMap(Command& c, u32 first, u32 count) {
     auto& r = c.raster;
     auto in = r.alphaInput;
+    if (r.alphaSource == Command::AlphaSource::PaintedAlpha) {
+        if (!enabled || !r.textures || !in || in->ambiguous || in->source != r.alphaSource || !count ||
+            r.attributeStart + count > r.textures->attributeCount)
+            return 0;
+        const u32 tile = find(c);
+        if (!tile)
+            return 0;
+        // Prepack the coordinates during UV recovery. A per-triangle
+        // selector is sufficient for nonnegative vertex weights.
+        TextureBatch::Coordinates job{};
+        job.indices = job.uv = attributes.descriptor();
+        job.layout.total = count;
+        job.layout.outputStart = first * 3;
+        job.layout.uvStart = r.attributeStart * mapBytes;
+        job.layout.paintedTile = tile;
+        job.layout.scale = in->ramp[0];
+        r.textures->coordinates.push_back(job);
+        return mapTile;
+    }
     if (!enabled || !r.textures || r.textures->maps.size() >= mapLimit ||
         !Command::hasCoverageMap(r.alphaSource) || !in || in->ambiguous || in->source != r.alphaSource ||
         !in->function || !in->function->shader || !count || count > 65535 ||
@@ -490,7 +509,7 @@ void TextureCache::rememberAlpha(Command& c, u64 mesh, u32 copies, u32 first) {
         in.function->shader = p->fs;
         std::memcpy(in.function->params.data(), raw, bytes);
         texture = scrolling ? 2u : 1u;
-    } else if (in.source == Source::ScaledAlpha) {
+    } else if (in.source == Source::ScaledAlpha || in.source == Source::PaintedAlpha) {
         auto params = d.mapped(c.gfxSets.read(d, 1, 0).buffer, 4);
         if (!params)
             return;

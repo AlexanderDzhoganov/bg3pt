@@ -2038,6 +2038,54 @@ struct SceneTest {
                 require(fullyLit(left) && right < .003f, "procedural coverage ray");
             }
         }
+        // The dockside panels share an atlas texture. Only the triangle
+        // with green paint samples its cutouts. A half-repeat across
+        // unwrapped coordinates must be scaled before packing the UVs.
+        r.textures = std::make_shared<TextureBatch>();
+        r.textures->attributeCount = 3;
+        r.masks = std::make_shared<Command::Cutouts>();
+        r.visibleMasks = r.masks;
+        r.attributeStart = 1;
+        r.alphaSource = Command::coverageMaterial(0xc0db8e30b7675b26ull, 0x153feccddd3bd443ull);
+        d.sets[set].bindings = {{0, {UBO, {}, material.descriptor()}}, {1, {ReadImage, noise.descriptor()}}};
+        u[0] = .5f;
+        r.drawKey = 295;
+        geo.textures.rememberAlpha(c, r.drawKey);
+        r.alphaSource = Command::coverageMaterial(0x273057b5a1eb52d1ull, 0xff769b9dd91a54aaull);
+        geo.textures.matchAlpha(c);
+        require(r.alphaSource == Command::AlphaSource::PaintedAlpha && r.alphaInput &&
+                    r.alphaInput->ramp[0] == .5f,
+                "painted coverage pairing");
+        ++d.images[noise.image].serial;
+        require(!geo.textures.makeMap(c, geo.maxTriangles, 2), "stale painted texture");
+        --d.images[noise.image].serial;
+        require(geo.textures.makeMap(c, geo.maxTriangles, 2) == TextureCache::mapTile &&
+                    r.textures->coordinates.size() == 1,
+                "painted triangle selector");
+        const auto tile = r.textures->coordinates.front().layout.paintedTile;
+        data[0][0] = 1.25f;
+        data[0][1] = -.5f;
+        data[2][3] = 1;
+        data[4][2] = 1; // red alone is opaque
+        f.begin();
+        d.vk.CmdUpdateBuffer(c.handle, geo.textures.attributes.buffer, TextureCache::mapBytes, sizeof(data),
+                             data);
+        geo.textures.upload(c);
+        geo.uploadUV(c);
+        barrier(d, c.handle, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        VkBufferCopy packed{geo.maxTriangles * 24ull, 0, 40};
+        d.vk.CmdCopyBuffer(c.handle, geo.scratch.buffer, readback.buffer, 1, &packed);
+        barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+        f.submit();
+        auto coords = static_cast<u32*>(readback.ptr);
+        require(tile && coords[0] == ((tile << 20) | (640u << 10) | 768u) && coords[1] == 0x3400b000 &&
+                    coords[2] == 0x3400b000 && coords[6] == 0 && coords[7] == 0 && coords[8] == 0,
+                "painted alpha and UV recovery");
+        r.textures.reset();
+        d.frame += 17; // let the next fixture use all four test atlas slots
+        r.drawKey = 0;
         c.graphics = {};
         c.gfxSets = {};
         r.attributeStart = 0;
