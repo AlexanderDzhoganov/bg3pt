@@ -521,9 +521,9 @@ void checkPassSelection() {
           Program::GodRaysCombine, Program::CloudLight, Program::FogLight, Program::Atmosphere, Program::Sky,
           Program::AuxiliaryLighting})
         require(isStockLighting(program), "unreported lighting program");
-    for (auto program :
-         {Program::Other, Program::Velocity, Program::Depth, Program::DiffuseBlur, Program::Exposure,
-          Program::CloudDepth, Program::CloudResolve, Program::FogSetup, Program::FogResolve})
+    for (auto program : {Program::Other, Program::Velocity, Program::Depth, Program::DiffuseBlur,
+                         Program::Exposure, Program::ExposureMeter, Program::CloudDepth,
+                         Program::CloudResolve, Program::FogSetup, Program::FogResolve})
         require(!isStockLighting(program), "composition misclassified as lighting");
     // A shader in a previously unseen pass still contributes to the timing
     // counters. Only confirmed replacement targets may drop its draw.
@@ -2724,6 +2724,54 @@ struct SceneTest {
         std::cout << "authored fill, partial occlusion and physical light visibility passed\n";
     }
 
+    void meterScene() {
+        Descriptor window{}, scale{};
+        *static_cast<Vec*>(buffer(window, 16, UBO)) = {1.f / 1024, 1, 1.f / 1024, 1};
+        *static_cast<float*>(buffer(scale, 4)) = .25f;
+        GpuImage source{d}, target{d};
+        GpuBuffer stripe{d};
+        require(source.create(512, 512, VK_FORMAT_B10G11R11_UFLOAT_PACK32) &&
+                    target.create(64, 64, VK_FORMAT_R16_SFLOAT) &&
+                    stripe.create(512 * 512 * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true),
+                "meter images");
+        // Alternating black and white paths have a mean of .5. The same
+        // signal in every pixel should give the same four-stop EV result.
+        constexpr u32 one = 15u << 6 | 15u << 17 | 15u << 27;
+        constexpr u32 gray = 14u << 6 | 14u << 17 | 14u << 27;
+        for (u32 j = 0; j < 512 * 512; ++j) {
+            u32 x = j % 512;
+            static_cast<u32*>(stripe.ptr)[j] = x < 8 ? one : x < 16 ? gray : (j & 1) ? one : 0;
+        }
+        VkDescriptorImageInfo linear{restir.linearRepeat, {}, {}};
+        for (u32 level : {1u, 2u, 3u}) {
+            f.begin();
+            auto cb = f.c.handle;
+            source.transition(cb, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+            target.transition(cb, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageExtent = {512, 512, 1};
+            vkCmdCopyBufferToImage(cb, stripe.buffer, source.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+            barrier(d, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+            restir.exposureMeter.run(cb, 64, 64, {window, scale, source, linear, target}, &level);
+            barrier(d, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+            copy.imageExtent = {1, 1, 1};
+            for (int x : {0, 1, 63}) {
+                copy.imageOffset = {x, 17, 0};
+                vkCmdCopyImageToBuffer(cb, target.image, VK_IMAGE_LAYOUT_GENERAL, readback.buffer, 1, &copy);
+                copy.bufferOffset += 4;
+            }
+            barrier(d, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+            f.submit();
+            auto ev = static_cast<uint16_t*>(readback.ptr);
+            require(ev[0] == 0x4500 && ev[2] == 0x4400, "meter position or EV convention");
+            require(ev[4] == ev[2], "biased exposure from black path samples");
+        }
+    }
     void cloudScene() {
         // Odd output and a sub-128 width exercise the padded environment
         // pass. Separate, controlled textures specify material and weather.
@@ -5178,7 +5226,8 @@ int main() try {
         scene.emitterScene();
         scene.fogScene();
         if (scene.geo.textures.enabled)
-            scene.cloudScene();
+            scene.meterScene();
+        scene.cloudScene();
         scene.linkedLightScene();
         scene.world[1] = {1e7f, 1e7f, 1e7f, 0};
         scene.plane(1, 100);

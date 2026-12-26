@@ -68,6 +68,7 @@ patterns = {
     "DiffuseBlur": r"PPSSSS_[HV]",
     "Sky": r"PPEmissiveSkydome.*",
     "Exposure": r"PP(ReExpose|Exposure)",
+    "ExposureMeter": r"OldPPCalculateEV64x64Compute",
 }
 
 

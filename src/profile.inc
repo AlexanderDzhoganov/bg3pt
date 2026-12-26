@@ -49,6 +49,7 @@ PROGRAM(0xc05e629d82e8426aull, FogResolve) // DeferredFog_Trilinear
 PROGRAM(0xde4eadbb38ddccf8ull, AuxiliaryLighting) // Integrate_Env_DIFF
 PROGRAM(0xcb19a50635e9d46cull, AuxiliaryLighting) // Integrate_Env_SPEC
 PROGRAM(0x408471da01c8f391ull, Depth) // LinearizeDepth
+PROGRAM(0x7387a4a6b28ed0d9ull, ExposureMeter) // OldPPCalculateEV64x64Compute
 PROGRAM(0x91b21fb8bf3523c1ull, AuxiliaryLighting) // ClusteredAssignment
 PROGRAM(0xa3b2b9107565d54bull, AuxiliaryLighting) // ClusteredLighting_0
 PROGRAM(0x56eef8095830084cull, AuxiliaryLighting) // ClusteredLighting_0_SSR

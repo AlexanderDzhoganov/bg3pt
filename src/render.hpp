@@ -148,6 +148,9 @@ struct Restir {
     std::shared_ptr<MediumField> fogField;
     Kernel volumeGI{d}, volumeSmooth{d};
     Kernel scatter{d}, atmosphere{d}, clouds{d}, cloudFilter{d}, aerial{d}, solarMask{d};
+    Kernel exposureMeter{d};
+    u32 meterLevel = u32(std::clamp(envInt("BG3PT_METER", 2), 0, 3));
+    bool meter(Command& c);
     bool authoredClouds = envInt("BG3PT_AUTHORED_CLOUDS", 1) != 0;
     void projectSun(VkCommandBuffer cb, Geometry& geo, const Inputs& v);
     GpuImage viewAir{d};
@@ -310,7 +313,8 @@ struct Renderer {
     bool beginDraw(Command&, u32 count, u32 instances, u32 first = 0, int offset = 0, u32 firstInstance = ~0u,
                    bool indexed = false);
     void endDraw(Command&);
-    bool dispatch(Command&, bool indirect, VkDeviceSize offset, VkBuffer arguments = VK_NULL_HANDLE);
+    bool dispatch(Command&, bool indirect, VkDeviceSize offset, VkBuffer arguments = VK_NULL_HANDLE,
+                  VkExtent3D counts = {});
     bool replacesClear(VkImage image) const;
     bool replacesFill(VkBuffer buffer) const;
     void present();

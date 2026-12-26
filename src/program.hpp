@@ -26,7 +26,8 @@ enum class Program : uint8_t {
     Exposure,
     Atmosphere,
     AuxiliaryLighting,
-    GodRaysCombine
+    GodRaysCombine,
+    ExposureMeter
 };
 // Count every original lighting program that actually reaches the driver.
 // This is deliberately broader than the passes that are safe to suppress.

@@ -504,6 +504,7 @@ bool Restir::create(u32 w, u32 h, bool performance) {
         !scatter.create("scatter", {UBO, UBO, SSBO}, 0) ||
         !atmosphere.create(
             "atmosphere", {UBO, UBO, SSBO, ReadImage, ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER, SSBO, UBO}, 4) ||
+        !exposureMeter.create("meter", {UBO, SSBO, ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER, WriteImage}, 4) ||
         !solarMask.create("solar_mask", {UBO, ReadImage, ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER, SSBO}, 0) ||
         !cloudFilter.create("cloud_filter", {SSBO, SSBO, WriteImage, UBO, SSBO, ReadImage}, 8) ||
         !clouds.create("cloud",
@@ -691,6 +692,44 @@ bool Restir::cloud(Command& c, Geometry& geo, u32 mode) {
     cloudFrame = frame;
     cloudSerial = serial;
     cloudMode = mode;
+    return true;
+}
+bool Restir::meter(Command& c) {
+    if (!meterLevel || !exposureMeter.pipeline)
+        return false;
+    Descriptor input, target, adaptation, window;
+    {
+        std::shared_lock tracker(d.mutex);
+        auto at = [&](u32 b) { return c.csSets.read(d, 1, b); };
+        input = at(1);
+        adaptation = at(2);
+        target = at(3);
+        window = at(4);
+        auto matches = [&](const Descriptor& x, VkFormat fmt, u32 w, u32 h, VkImageUsageFlags use) {
+            auto view = lookup(d.views, x.image.imageView);
+            auto img = view ? lookup(d.images, view->image) : nullptr;
+            return img && (img->usage & use) != 0 && view->type == VK_IMAGE_VIEW_TYPE_2D &&
+                   view->format == fmt && !view->range.baseMipLevel && img->size.width == w &&
+                   img->size.height == h;
+        };
+        if (input.type != ReadImage ||
+            !matches(input, VK_FORMAT_B10G11R11_UFLOAT_PACK32, width, height, VK_IMAGE_USAGE_SAMPLED_BIT) ||
+            target.type != WriteImage || target.image.imageLayout != VK_IMAGE_LAYOUT_GENERAL ||
+            !matches(target, VK_FORMAT_R16_SFLOAT, 64, 64, VK_IMAGE_USAGE_STORAGE_BIT) ||
+            adaptation.type != SSBO || !adaptation.buffer.buffer || adaptation.buffer.range < 4 ||
+            (window.type != UBO && window.type != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) ||
+            !window.buffer.buffer || window.buffer.range < 16)
+            return false;
+    }
+    // Only the reduction into the 64x64 EV image changes. Leave temporal
+    // adaptation, bias, bounds, re-exposure and tone mapping to the game.
+    if (c.trace)
+        d.trace.begin(d, c, "pt-meter", "level=" + std::to_string(meterLevel));
+    VkDescriptorImageInfo linear{linearRepeat, {}, {}};
+    exposureMeter.run(c.handle, 64, 64, {window, adaptation, input, linear, target}, &meterLevel);
+    restoreCompute(d, c);
+    if (c.trace)
+        d.trace.end(d, c);
     return true;
 }
 void Restir::projectSun(VkCommandBuffer cb, Geometry& geo, const Inputs& v) {

@@ -578,12 +578,19 @@ void Command::flushCluster(Device& d) {
     deferred.reset();
 }
 
-bool Renderer::dispatch(Command& c, bool indirect, VkDeviceSize offset, VkBuffer arguments) {
+bool Renderer::dispatch(Command& c, bool indirect, VkDeviceSize offset, VkBuffer arguments,
+                        VkExtent3D counts) {
     if (c.deferred &&
         (!indirect || offset != 12 || c.program != Program::Cluster || c.deferred->arguments != arguments))
         c.flushCluster(d);
     if (failed.load())
         return false;
+    if (c.program == Program::ExposureMeter && !indirect && counts.width == 64 && counts.height == 64 &&
+        counts.depth == 1 && enabled.load() && mode.load() >= 6 && mode.load() <= 8) {
+        std::lock_guard lock(guideMutex);
+        c.retain(active);
+        return active && active->restir.meter(c);
+    }
     if (enabled.load() && c.program == Program::ClusterAssignment && !indirect) {
         std::lock_guard lock(guideMutex);
         c.retain(active);
@@ -773,6 +780,14 @@ void Renderer::present() {
                         active->restir.giReuse = value;
                         active->restir.previous = {};
                         log("GI reuse=%d", value);
+                    }
+                }
+                std::ifstream metering(dataDir() / "meter");
+                if (metering >> value && value >= 0 && value <= 3) {
+                    std::lock_guard lock(guideMutex);
+                    if (active && active->restir.meterLevel != u32(value)) {
+                        active->restir.meterLevel = u32(value);
+                        log("exposure neighbourhood level=%d", value);
                     }
                 }
                 std::ifstream haze(dataDir() / "haze_percent");

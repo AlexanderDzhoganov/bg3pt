@@ -879,7 +879,8 @@ void VKAPI_CALL onCmdDispatch(VkCommandBuffer commandBuffer, uint32_t groupCount
                               uint32_t groupCountZ) {
     auto& d = dev(commandBuffer);
     auto& c = d.cmd(commandBuffer);
-    bool replaced = d.renderer && d.renderer->dispatch(c, false, 0);
+    bool replaced = d.renderer && d.renderer->dispatch(c, false, 0, VK_NULL_HANDLE,
+                                                       {groupCountX, groupCountY, groupCountZ});
     if (!replaced) {
         if (isStockLighting(c.program))
             ++c.stats.stock;
