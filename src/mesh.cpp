@@ -30,6 +30,7 @@ VertexLayout::Source source(Hash hash, u32& param) {
     // The corresponding Last Light draw uses a position at location 0,
     // a per-instance 3x4 transform at 1..3 and a UV at 4. Culling can
     // change the entire instance list without changing the triangle count.
+    case 0xe223421de8f3782eull:
     case 0x78e96a7fd7d168eaull:
     case 0xc7ad2ab8b9094cbaull:
     case 0x488ce6c59a1d5d21ull:
@@ -90,6 +91,10 @@ struct WindInput {
 };
 WindInput windInput(Hash hash) {
     switch (hash) {
+    // Two control attributes precede the per-instance transform.
+    // The final UV sits one location beyond the other wind layouts.
+    case 0xad3771861f557175ull:
+        return {5, 2, 6};
     case 0x76a60d2af7639975ull:
     case 0x2f91b4ee50d8dd13ull:
     case 0x00113d0ded4d4846ull:
@@ -106,6 +111,7 @@ WindInput windInput(Hash hash) {
     case 0xe7104c216b25cf7full:
     case 0x52594ba5b4d0dc8dull:
         return {3, 0, 4};
+    case 0x458232c0d48f6238ull:
     case 0xd88329a434535551ull:
     case 0xd94e0511dec7a414ull:
     case 0xac2a7657ea925ae7ull:
@@ -190,7 +196,7 @@ VertexLayout rigidLayout(const VkGraphicsPipelineCreateInfo& ci, Hash hash) {
         ci.pInputAssemblyState->topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST ||
         ci.pInputAssemblyState->primitiveRestartEnable)
         return {};
-    std::array<const VkVertexInputAttributeDescription*, 6> input{};
+    std::array<const VkVertexInputAttributeDescription*, 7> input{};
     for (u32 j = 0; j < vi->vertexAttributeDescriptionCount; ++j) {
         auto& a = vi->pVertexAttributeDescriptions[j];
         if (a.location < input.size())

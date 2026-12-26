@@ -102,6 +102,20 @@ void checkWindInputs() {
     VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     ci.pVertexInputState = &inputs;
     ci.pInputAssemblyState = &ia;
+    {
+        auto shifted = std::to_array(attributes);
+        for (u32 j = 0; j < 3; ++j)
+            shifted[j].location = j + 2;
+        shifted[3].location = 0;
+        shifted[4].location = 5;
+        shifted[5].location = 6;
+        inputs.pVertexAttributeDescriptions = shifted.data();
+        auto park = rigidLayout(ci, 0xad3771861f557175ull);
+        require(park.wind && park.kind == VertexLayout::Instances && park.matrices == 1 &&
+                    park.position == 0 && park.uvFormat == 1 && park.uvOffset == 12,
+                "park canopy with two leading controls");
+        inputs.pVertexAttributeDescriptions = attributes;
+    }
     for (auto v : {0x76a60d2af7639975ull, 0xd2bca007e448fd15ull}) {
         auto layout = rigidLayout(ci, v);
         require(layout.kind == VertexLayout::Instances && layout.wind && layout.matrices == 1 &&
@@ -135,7 +149,7 @@ void checkWindInputs() {
                 "park model pose offset");
     }
     for (auto hash : {0xd94e0511dec7a414ull, 0xac2a7657ea925ae7ull, 0xca9b042801992b90ull,
-                      0xc9e08d36ad4f47c7ull, 0xd88329a434535551ull}) {
+                      0xc9e08d36ad4f47c7ull, 0xd88329a434535551ull, 0x458232c0d48f6238ull}) {
         attributes[3].location = hash == 0xca9b042801992b90ull || hash == 0xc9e08d36ad4f47c7ull ? 4u : 5u;
         auto willow = rigidLayout(ci, hash);
         require(willow.wind && willow.kind == VertexLayout::Instances && willow.position == 0 &&
@@ -143,7 +157,8 @@ void checkWindInputs() {
                 "instanced animated coverage with varying UV location");
     }
     attributes[3].location = 4;
-    for (auto hash : {0x488ce6c59a1d5d21ull, 0x78e96a7fd7d168eaull, 0xc7ad2ab8b9094cbaull}) {
+    for (auto hash :
+         {0x488ce6c59a1d5d21ull, 0x78e96a7fd7d168eaull, 0xc7ad2ab8b9094cbaull, 0xe223421de8f3782eull}) {
         auto fixed = rigidLayout(ci, hash);
         auto translated = rigidLayout(ci, 0xce60e6d2b3982244ull);
         require(fixed.kind == VertexLayout::Instances && translated.kind == VertexLayout::Translated &&
