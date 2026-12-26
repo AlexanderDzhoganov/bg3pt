@@ -448,6 +448,16 @@ void checkDepthCoverage() {
     auto empty = history.begin(21);
     history.finish(empty);
     require(history.read(21) == next && !history.read(22), "stale depth retained across frames");
+    std::thread late([&] {
+        std::this_thread::sleep_for(2ms);
+        auto pass = history.begin(22);
+        pass->meshes.insert(23);
+        history.finish(pass);
+    });
+    auto joined = history.read(22, 1s);
+    late.join();
+    require(joined && joined->frame == 22 && joined->meshes.contains(23),
+            "colour finished before depth recording started");
     FrameCounts frame{}, stats{};
     stats.opaqueTriangles = 1234;
     stats.maskedTriangles = 9001;

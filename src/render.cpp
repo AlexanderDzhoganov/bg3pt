@@ -158,11 +158,15 @@ void DepthCoverage::finish(const std::shared_ptr<Inputs>& pass) {
 std::shared_ptr<const DepthCoverage::Inputs> DepthCoverage::read(u64 frame,
                                                                  std::chrono::microseconds budget) {
     std::unique_lock lock(mutex);
-    if (budget.count() > 0 && (!completed || completed->frame != frame)) {
+    if (budget.count() > 0 && (!completed || completed->frame < frame)) {
+        // The entire colour pass can finish before the depth worker even
+        // starts. Let it publish within the same bounded retry window.
+        // Never expose a mutable pass or wait on an unrelated older one.
         auto pass = pending.lock();
-        if (pass && pass->frame == frame)
+        if (!pass || pass->frame <= frame)
             published.wait_for(lock, budget, [&] {
-                return pending.lock() != pass || (completed && completed->frame == frame);
+                return (completed && completed->frame >= frame) ||
+                       (pass && pass->frame == frame && pending.lock() != pass);
             });
     }
     if (!completed || completed->frame > frame || frame - completed->frame > 1)
@@ -524,8 +528,7 @@ void Renderer::endPass(Command& c) {
     if (c.raster.masks)
         coverage.finish(c.raster.masks);
     if (c.raster.capture) {
-        // One bounded wait for the whole pass, only when we have unresolved
-        // draws and the depth worker has already started this frame.
+        // One bounded wait for the whole pass, only for unresolved draws.
         if (c.raster.textures && !c.raster.textures->pending.empty())
             c.raster.visibleMasks = coverage.read(d.frame.load(), std::chrono::milliseconds(3));
         std::lock_guard lock(mutex);
