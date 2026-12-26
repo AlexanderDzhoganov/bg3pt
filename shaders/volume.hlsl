@@ -15,7 +15,7 @@
 // escape to the sky even when there is no visible surface on the camera
 // ray. Evaluate the phase function at the destination and only trace
 // visibility for the selected sample.
-float3 indirectScattering(Surface s,uint3 cell,float3 forward,float g,float3 scatter,inout uint rng) {
+float3 indirectScattering(Surface s,uint3 cell,float3 forward,float g,float transmission,float3 scatter,inout uint rng) {
     // Use the nearest probe on each axis, keeping support continuous
     // within the block instead of choosing one random neighbour.
     int3 center=int3(cell/2);
@@ -42,7 +42,7 @@ float3 indirectScattering(Surface s,uint3 cell,float3 forward,float g,float3 sca
     // anisotropy g*g. Use the same selected direction and visibility
     // for the extra sky event. Nearby finite hits retain their radiance.
     float3 angular=phase(c.direction,forward,g);
-    if(r.path.environment)angular+=scatter*phase(c.direction,forward,g*g);
+    if(r.path.environment)angular=transmission*angular+scatter*phase(c.direction,forward,g*g);
     return r.path.radiance*weight*angular;
 }
 // Direct sun visibility can change within one depth interval of the
@@ -55,7 +55,7 @@ float3 sunlightAt(float3 ray,float slice) {
     if(any(sun.radiance>0) && unblocked(s,sun.l,sun.distance,true))return sun.radiance;
     return 0;
 }
-float4 directAt(float3 L,float3 ray,float z,float jitter,float g,inout float3 secondSun) {
+float4 directAt(float3 L,float3 ray,float z,float jitter,float g,float transmission,inout float3 secondSun) {
     if((params.mode!=7 || params.strideY!=0) && world.row[15].w>0){
         // A thin shaft can traverse just part of a far depth slice.
         // Paired samples cover both halves without widening it in XY.
@@ -65,8 +65,8 @@ float4 directAt(float3 L,float3 ray,float z,float jitter,float g,inout float3 se
         if(split)sun=(sun+sunlightAt(ray,z+u+0.5))*0.5;
         sun*=world.row[15].w;
         float3 forward=normalize(ray);
-        if(params.mode!=7)L+=sun*phase(world.row[0].xyz,forward,g);
-        if(params.strideY!=0)secondSun+=sun*phase(world.row[0].xyz,forward,g*g);
+        if(params.mode!=7)L+=sun*(transmission*phase(world.row[0].xyz,forward,g));
+        if(params.mode!=6 && params.strideY!=0)secondSun+=sun*phase(world.row[0].xyz,forward,g*g);
     }
     return float4(all(isfinite(L))?clamp(L*32.0,0,64000):0,1);
 }
@@ -145,17 +145,22 @@ void main(uint3 id:SV_DispatchThreadID) {
     // Approximate one additional event in a locally homogeneous medium.
     // Integrate sigma_s * exp(-sigma_t * r) over a finite neighbourhood.
     // Use a shorter segment near the eye where the visible volume narrows.
-    // No scattering material or no incident light gives exactly zero.
+    // Partition incoming daylight into an unscattered beam and light
+    // redirected once. Adding the second event to the full incident beam
+    // would brighten even uniform lighting in a purely scattering medium.
+    float transmission=1;
     float3 scatter=0;
     [branch]if(params.strideY!=0){
         float4 sigma=coefficients[uint3(id.xy/2,id.z)];
         // Use the path length along this ray. Axial view depth
         // shortens the available segment toward the edge of a wide lens.
         float range=min(0.35*max(0,dot(s.p,fwd)),float(params.strideY));
-        if(sigma.w>1.e-6)
-            scatter=saturate(sigma.rgb/sigma.w)*(1-exp(-sigma.w*range));
+        if(sigma.w>1.e-6){
+            transmission=exp(-sigma.w*range);
+            scatter=saturate(sigma.rgb/sigma.w)*(1-transmission);
+        }
     }
-    if(params.mode!=6)B=indirectScattering(s,id,fwd,g,scatter,seed);
+    if(params.mode!=6)B=indirectScattering(s,id,fwd,g,transmission,scatter,seed);
     // Integration expects the light field in 32 times pre-exposed units.
     // A Bayer permutation gives each 2x2 neighbourhood all four depth
     // quartiles. Advance by a base-two radical inverse so every ray
@@ -180,7 +185,7 @@ void main(uint3 id:SV_DispatchThreadID) {
     float2 p=min(center+dx,float2(size)-0.5);
     float3 ray=froxelRay(froxelUV(openColumn(p,first,z,ends),size));
     float3 secondSun=0;
-    incident[lower]=directAt(L,ray,z,jitterZ,g,secondSun);
+    incident[lower]=directAt(L,ray,z,jitterZ,g,transmission,secondSun);
     bool both=second && z<lastVisible;
     if(both){
         if(interleave) {
@@ -189,7 +194,7 @@ void main(uint3 id:SV_DispatchThreadID) {
         }
         p=min(center-dx,float2(size)-0.5);
         ray=froxelRay(froxelUV(openColumn(p,first,z+1,ends),size));
-        incident[upper]=directAt(L,ray,z+1,jitterZ,g,secondSun);
+        incident[upper]=directAt(L,ray,z+1,jitterZ,g,transmission,secondSun);
     }else if(second)incident[upper]=0;
     // Feed the second event to the wider indirect reconstruction.
     // Direct light keeps the per-slice visibility and sharper footprint.

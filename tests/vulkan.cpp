@@ -4114,7 +4114,7 @@ struct SceneTest {
                 barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
                 desc[0] = {WriteImage, density->descriptor()};
-                bool requested = mode == 7 || mode == 8;
+                bool requested = restir.scatterRadius && mode >= 6 && mode <= 8;
                 require(restir.prepareMedium(c) == requested, "volume material preparation");
             }
             desc[0] = {WriteImage, target.descriptor()};
@@ -4471,10 +4471,41 @@ struct SceneTest {
             restir.scatterRadius = 2;
             density = &mist;
             coefficients = {2048, 2048, 2048, 4096};
-            float second = .5f * (1 - std::exp(-1.f));
-            run(fieldA, fieldB, 1, true, 1, 6);
+            float beam = std::exp(-1.f);
+            float second = .5f * (1 - beam);
+            run(fieldA, fieldB, 1, true, beam, 6);
             run(fieldA, fieldB, 1, true, second, 7);
-            run(fieldA, fieldB, 1, true, 1 + second, 8);
+            run(fieldA, fieldB, 1, true, beam + second, 8);
+            // Without absorption the isotropic response must conserve
+            // energy. An absorbing medium leaves only the original beam.
+            coefficients = {4096, 4096, 4096, 4096};
+            run(fieldA, fieldB, 1, true, 1, 8);
+            coefficients = {0, 0, 0, 4096};
+            run(fieldA, fieldB, 1, true, beam, 8);
+            // Isolate escaping rays. In this homogeneous brick the
+            // ratio is independent of the hemisphere's absolute power.
+            auto unitSun = world[1];
+            world[1] = {};
+            world[10] = {.0625f, .0625f, .0625f, 1};
+            auto sky = [&](float scattering, float extinction) {
+                coefficients = {scattering, scattering, scattering, extinction};
+                double energy = 0;
+                for (int j = 0; j < 32; ++j)
+                    energy += run(fieldA, fieldB, 1, true, -1, 7) / 32;
+                return energy;
+            };
+            auto clearAir = sky(0, 0), absorbing = sky(0, 4096), white = sky(4096, 4096);
+            std::cout << "isotropic sky clear=" << clearAir << " absorbing=" << absorbing
+                      << " scattering=" << white << "\n";
+            require(clearAir > .1 && std::abs(absorbing / clearAir - beam) < .05, "fog sky absorption");
+            require(std::abs(white / clearAir - 1.) < .09, "fog sky energy");
+            world[10] = {};
+            world[1] = unitSun;
+            coefficients = {0, 0, 0, 4096};
+            restir.scatterRadius = 0;
+            run(fieldA, fieldB, 1, true, 1, 8);
+            restir.scatterRadius = 2;
+            coefficients = {2048, 2048, 2048, 4096};
             q[24][0] = .0001f;
             double byEye = run(fieldA, fieldB, 1, true, 0, 7);
             require(byEye > 0 && byEye < .01, "multiple scattering by the eye");

@@ -1181,8 +1181,8 @@ namespace pt {
 // retain an engine view past its valid layout or reuse another view's data.
 bool Restir::prepareMedium(Command& c) {
     mediumCommand = {};
-    if (!scatterRadius || !pass || !c.replaced || !volumeLighting || lastMode == 6 || lastMode == 14 ||
-        (lastMode == 8 && (volumeMode == 6 || volumeMode == 14)))
+    if (!scatterRadius || !pass || !c.replaced || !volumeLighting || lastMode == 14 ||
+        (lastMode == 8 && volumeMode == 14))
         return false;
     Descriptor density, end;
     VkExtent3D size{};
