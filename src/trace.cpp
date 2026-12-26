@@ -336,6 +336,7 @@ void Trace::measure(Device& d, Clock::time_point now) {
         }
         nextQuery = 0;
         measureStart = now;
+        submitTime = presentTime = 0;
         {
             std::lock_guard lock(mutex);
             submitted = {};
@@ -349,6 +350,10 @@ void Trace::measure(Device& d, Clock::time_point now) {
     {
         std::lock_guard lock(mutex);
         auto& sample = samples.emplace_back(Sample{frame, u64(us), submitted, 0, 0});
+        if (detail) {
+            sample.submitTime = submitTime.exchange(0);
+            sample.presentTime = presentTime.exchange(0);
+        }
         if (d.renderer) {
             sample.limit = d.renderer->pacer.activeRate;
             sample.waitUs = d.renderer->pacer.waitUs;
@@ -394,11 +399,15 @@ void Trace::writeTimings(Device& d) {
         static_assert(std::size(stages) + 1 == gpuPassCount);
         for (auto name : stages)
             out << '\t' << name << "_ns";
+        out << "\tsubmit_time_ns\tlast_present_ns";
+        for (auto name : stages)
+            out << '\t' << name << "_begin_ns";
     }
     out << '\n';
     for (auto& row : samples) {
         auto& c = row.counts;
         u64 end = 0;
+        std::array<u64, gpuPassCount> starts{};
         auto duration = [&](u32 stage) -> u64 {
             auto i = c.gpuQuery[stage];
             if (!i || i >= results.size() || !results[i].available || !results[i - 1].available ||
@@ -406,6 +415,8 @@ void Trace::writeTimings(Device& d) {
                 return 0;
             if (stage == u32(GpuPass::Ngx))
                 end = u64(double(results[i].value) * period);
+            else
+                starts[stage] = u64(double(results[i - 1].value) * period);
             return u64(double(results[i].value - results[i - 1].value) * period);
         };
         auto elapsed = duration(u32(GpuPass::Ngx));
@@ -422,9 +433,13 @@ void Trace::writeTimings(Device& d) {
             << '\t' << c.viewBuildTris << '\t' << c.casterBuildTris << '\t' << c.terrainBuildTris << '\t'
             << c.casterDeclined << '\t' << c.aerial << '\t' << c.lateCloud << '\t' << c.volumeHistory << '\t'
             << c.rrReset;
-        if (detail)
+        if (detail) {
             for (u32 stage = 1; stage < gpuPassCount; ++stage)
                 out << '\t' << duration(stage);
+            out << '\t' << row.submitTime << '\t' << row.presentTime;
+            for (u32 stage = 1; stage < gpuPassCount; ++stage)
+                out << '\t' << starts[stage];
+        }
         out << '\n';
     }
     out.close();

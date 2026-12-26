@@ -542,6 +542,39 @@ class Benchmark(unittest.TestCase):
         self.assertFalse(result["passes_gpu_check"])
         self.assertEqual(result["gpu_reconstruction"]["minimum_rolling_1s"], 50)
 
+    def test_frame_gaps(self):
+        rows = frames(10, 1)
+        self.assertEqual(analyze(rows)["frame_gaps"], {})
+        # Emitters precede geometry. Sky timestamps are nested within
+        # geometry, with aerial starting at the same time as geometry ends.
+        for r in rows:
+            start = r["us"] * 1000
+            r.update(gpu_end_ns=start + 20_000_000, ngx_ns=4_000_000,
+                     last_present_ns=0, submit_time_ns=230_000)
+            for name, begin, length in [
+                ("emitters", 0, 1), ("geometry", 2, 4), ("sky", 3, 1),
+                ("aerial", 6, 1), ("gi", 8, 2), ("resolve", 10, 1),
+                ("refine", 11, 1), ("volume", 12, 1),
+            ]:
+                r[name + "_begin_ns"] = start + begin * 1_000_000
+                r[name + "_ns"] = length * 1_000_000
+        # The first sample has no previous present. Missing or straddling
+        # timestamps must not look like long pauses.
+        rows[0]["submit_time_ns"] = 2_000_000
+        rows[4]["sky_ns"] = 0
+        rows[5]["aerial_begin_ns"] = rows[4]["gpu_end_ns"] - 1
+        rows[7]["refine_begin_ns"] = rows[7]["gpu_end_ns"]
+        gaps = analyze(rows)["frame_gaps"]
+        self.assertEqual(gaps["intervals"], 9)
+        self.assertEqual(gaps["unmeasured_gpu_interval"]["samples"], 6)
+        self.assertEqual(gaps["unmeasured_gpu_interval"]["median_ms"], 85)
+        stages = gaps["between_stages"]
+        self.assertEqual(stages["previous_ngx_to_emitters"]["p99_ms"], 80)
+        self.assertEqual(stages["geometry_to_aerial"]["median_ms"], 0)
+        self.assertEqual(stages["volume_to_ngx"]["median_ms"], 3)
+        self.assertEqual(gaps["host_calls"]["last_present"]["samples"], 9)
+        self.assertEqual(gaps["host_calls"]["submit_time"]["worst_ms"], .23)
+
     def test_stages(self):
         rows = frames(100, 1)
         self.assertEqual(analyze(rows)["gpu_stages"], {})

@@ -1140,7 +1140,7 @@ VkResult VKAPI_CALL onQueueSubmit(VkQueue queue, uint32_t submitCount, const VkS
     if (d.trace.capture.load() || d.trace.sampling.load())
         for (u32 j = 0; j < submitCount; j++)
             d.trace.submit(d, queue, pSubmits[j].commandBufferCount, pSubmits[j].pCommandBuffers);
-    return d.vk.QueueSubmit(queue, submitCount, pSubmits, fence);
+    return d.trace.queueTime([&] { return d.vk.QueueSubmit(queue, submitCount, pSubmits, fence); });
 }
 VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo) {
     auto& d = dev(queue);
@@ -1153,7 +1153,7 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPr
         if (d.renderer)
             d.renderer->present();
     }
-    return d.vk.QueuePresentKHR(queue, pPresentInfo);
+    return d.trace.queueTime([&] { return d.vk.QueuePresentKHR(queue, pPresentInfo); }, true);
 }
 VkResult VKAPI_CALL onCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR* pCreateInfo,
                                          const VkAllocationCallbacks* pAllocator,
@@ -1202,12 +1202,12 @@ static void traceBarrier2(Device& d, VkCommandBuffer cb, const VkDependencyInfo*
 VkResult VKAPI_CALL onQueueSubmit2KHR(VkQueue queue, u32 count, const VkSubmitInfo2* submits, VkFence fence) {
     auto& d = dev(queue);
     traceSubmit2(d, queue, count, submits);
-    return d.vk.QueueSubmit2KHR(queue, count, submits, fence);
+    return d.trace.queueTime([&] { return d.vk.QueueSubmit2KHR(queue, count, submits, fence); });
 }
 VkResult VKAPI_CALL onQueueSubmit2(VkQueue queue, u32 count, const VkSubmitInfo2* submits, VkFence fence) {
     auto& d = dev(queue);
     traceSubmit2(d, queue, count, submits);
-    return d.vk.QueueSubmit2(queue, count, submits, fence);
+    return d.trace.queueTime([&] { return d.vk.QueueSubmit2(queue, count, submits, fence); });
 }
 void VKAPI_CALL onCmdPipelineBarrier2KHR(VkCommandBuffer cb, const VkDependencyInfo* info) {
     auto& d = dev(cb);

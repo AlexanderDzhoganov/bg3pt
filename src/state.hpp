@@ -444,6 +444,7 @@ struct Trace {
         u64 present, us;
         FrameCounts counts;
         u32 limit, waitUs;
+        u64 submitTime{}, presentTime{};
     };
     // One query pair per NGX evaluation with optional timestamps around
     // the ray tracing stages. Read back once the last frame has retired.
@@ -456,6 +457,18 @@ struct Trace {
     u64 drainAfter{};
     std::atomic<bool> sampling{};
     std::vector<Sample> samples;
+    // Host times only. Attribute a completed queue call to the next
+    // present sample, independent of the GPU timestamps and frame limiter.
+    std::atomic<u64> submitTime{}, presentTime{};
+    template<class Call> VkResult queueTime(Call call, bool presenting = false) {
+        if (!timeStages())
+            return call();
+        const auto start = Clock::now();
+        auto result = call();
+        auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+        (presenting ? presentTime : submitTime).fetch_add(ns, std::memory_order_relaxed);
+        return result;
+    }
     FrameCounts submitted;
     Clock::time_point measureStart;
     u32 seconds{};

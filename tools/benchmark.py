@@ -114,21 +114,62 @@ def gpu_intervals(rows):
     return metrics
 
 
+STAGES = ("geometry", "gi", "resolve", "refine", "volume", "sky", "aerial", "emitters")
+
+
+def time_stats(values):
+    times = sorted(values)
+    if not times:
+        return {"samples": 0}
+    return {
+        "samples": len(times),
+        "median_ms": statistics.median(times)/1e6,
+        "p99_ms": times[math.ceil(0.99*len(times))-1]/1e6,
+        "worst_ms": times[-1]/1e6,
+    }
+
+
+def frame_gaps(rows):
+    """Measure gaps in the timestamp coverage, including work outside the layer."""
+    if "geometry_begin_ns" not in rows[0]:
+        return {}
+    totals, gaps = [], {}
+    for previous, row in zip(rows, rows[1:]):
+        start, end = previous.get("gpu_end_ns", 0), row.get("gpu_end_ns", 0)
+        if not 0 < start < end:
+            continue
+        spans = [(row.get(k + "_begin_ns", 0), row.get(k + "_ns", 0), k) for k in STAGES]
+        ngx = row.get("ngx_ns", 0)
+        spans.append((end - ngx, ngx, "ngx"))
+        # Partial recordings would charge an unmeasured pass to the gap.
+        # The dispatch order is allowed to change. Count overlapping spans once.
+        if any(t < start or ns <= 0 or t+ns > end for t, ns, _ in spans):
+            continue
+        cursor, last, total = start, "previous_ngx", 0
+        for t, ns, name in sorted(spans):
+            wait = max(0, t - cursor)
+            gaps.setdefault(last + "_to_" + name, []).append(wait)
+            total += wait
+            if t + ns > cursor:
+                cursor, last = t + ns, name
+        totals.append(total)
+    # Queue calls time the CPU and can overlap GPU work. The first call
+    # to present follows the first sample, so skip the incomplete interval.
+    return {
+        "intervals": len(rows)-1,
+        "unmeasured_gpu_interval": time_stats(totals),
+        "between_stages": {k: time_stats(v) for k, v in sorted(gaps.items())},
+        "host_calls": {k: time_stats(r[k + "_ns"] for r in rows[1:] if k + "_ns" in r)
+                       for k in ("submit_time", "last_present")},
+    }
+
+
 def stage_timings(rows):
     """Report each timestamped GPU span independently, including incomplete frames."""
     def stats(values):
-        times = sorted(n for n in values if n > 0)
-        if not times:
-            return {"samples": 0}
-        return {
-            "samples": len(times),
-            "median_ms": statistics.median(times)/1e6,
-            "p99_ms": times[math.ceil(0.99*len(times))-1]/1e6,
-            "worst_ms": times[-1]/1e6,
-        }
+        return time_stats(n for n in values if n > 0)
 
-    fields = ("geometry", "gi", "resolve", "refine", "volume", "sky", "aerial", "emitters")
-    result = {k: stats(r[k + "_ns"] for r in rows) for k in fields if k + "_ns" in rows[0]}
+    result = {k: stats(r[k + "_ns"] for r in rows) for k in STAGES if k + "_ns" in rows[0]}
     if "geometry" in result:
         for label in ("refits", "rebuilds"):
             result[label] = stats(r["geometry_ns"] for r in rows if r.get(label, 0) > 0)
@@ -223,6 +264,7 @@ def analyze(rows):
         "particle_builds": sum(r.get("transient_triangles", 0) > 0 for r in rows),
         "particle_triangles_peak": max(r.get("transient_triangles", 0) for r in rows),
         "gpu_stages": stage_timings(rows),
+        "frame_gaps": frame_gaps(rows),
         "static_mesh_builds": mesh_builds(rows),
         "passes_gpu_check": complete and gpu.get("meets_intervals", False),
         "forward_draws": sum(row["forward"] for row in rows),

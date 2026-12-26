@@ -222,6 +222,11 @@ When every GPU timestamp is valid, `gpu_reconstruction.geometry_groups` groups i
 
 Set `BG3PT_STAGE_TIMESTAMPS=1` before launch to time geometry, indirect lighting, direct lighting and resolve, refinement rays, volumes, sky, aerial scattering and light selection separately. The report includes medians, p99 and the slowest frame for each stage. Repeat the final test with the extra timestamp commands off.
 
+With stage timestamps, `frame_gaps` reports the time between measured passes from the previous Ray Reconstruction completion to the current one. For example, `between_stages.emitters_to_geometry` covers the gap between selecting lights and processing geometry. That gap can include the game's own draws, other GPU work and waits. A long gap alone cannot identify its cause.
+
+- `unmeasured_gpu_interval` totals the gaps per frame and counts overlapping stages once. Compare its sample count with `intervals`. A missing stage or a timestamp outside the frame excludes that interval from the gap statistics.
+- `host_calls` measures CPU time spent inside Vulkan queue submission and presentation calls completed between consecutive samples. Calls can overlap GPU work. Keep these numbers separate when adding up the frame time.
+
 **Sampling**
 
 These settings isolate parts of the [sampling profile](#sampling-at-4k). The GI grid controls the spacing between proposals. Shading and final visibility still run at the input resolution.
