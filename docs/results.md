@@ -133,6 +133,14 @@ The matching Vulkan test places a two-texel card 6 mm above the receiver. Its tr
 
 At the docks, the earlier run lost up to 18 masks per frame and reported a loss on all 610 frames. The opacity of these surfaces depends on a painted vertex weight. BG3PT now interpolates that weight on the triangle and evaluates the cutout on the appropriate layer. During the new run the camera turned for 33 of the 60 seconds. Both this run and the Arcane Tower run used a Linux RTX 3090. Use the separate RTX 4090 timings below for performance.
 
+### Painted surfaces at Wyrm’s Crossing and the monastery
+
+In the market under the arches at Wyrm’s Crossing, the vertex shader reads paint weights separately for each instance. BG3PT now captures the resulting weights and UV coordinates for every triangle. With the previous code, at least one transparency mask was missing on 319 of 956 frames during a camera turn. With the fix, all 1,009 frames kept their masks, volumetric history and Ray Reconstruction. In a separate pair of stills, the sunlit surfaces had 97% of the stock combined diffuse and specular light by sum. The shaded surfaces had 80%. The stalls look darker near the left wall.
+
+The shadow pass for three-layer stone has different texture bindings from the camera draw. Reading those bindings made a difference even when the object casting the shadow was outside the view. In Rosymorn Monastery’s courtyard, open rays on receivers that stock marked as shadowed fell from 138 of 1,870 matched samples to 21 of 1,847. At the Lower City docks, the count fell from 160 of 1,776 to 22 of 1,761. The reverse disagreement rose from 53 to 60 in the courtyard and fell from 34 to 28 at the docks. These counts compare two visibility estimates. Foliage and moving objects can disagree even when both renderers have the geometry.
+
+The camera can see a newly loaded mesh before the shadow pass finishes preparing it. In this case the camera makes a temporary copy. Once both are available, the renderer counts each placement only once. A turn on the Lower City stairs recorded missing opacity masks on 90 of 869 frames before this change and zero of 983 afterwards. The camera jumped by 4.6 to 5.4 metres on 18 frames in the second run. Each jump reset temporal history. The tests in this section used an RTX 4090 at 4K DLAA with a 24 FPS capture limit.
+
 ### Gauntlet of Shar
 
 Two bright projectors referenced a texture beyond slot 31 in the shared array of cubemaps and 2D textures. The light fell across the entire projection because the old cache never saw that texture. A 32 KiB table now maps sparse game indices onto the existing 32 tiles. The Vulkan test shifts an unchanged texture between slots 250 and 46, checks stale and empty entries and tests surface and fog sampling.
