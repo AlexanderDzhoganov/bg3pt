@@ -772,6 +772,19 @@ void Renderer::present() {
                         }
                     }
                 };
+                std::ifstream budgets(dataDir() / "refit_budgets");
+                u32 opaque, masked, refresh;
+                if (budgets >> opaque >> masked >> refresh && refresh >= 1 && refresh <= 180) {
+                    std::lock_guard lock(mutex);
+                    if (opaque <= geo.maxNewOpaque && masked <= geo.maxTransient &&
+                        (geo.splitLimit != opaque || geo.transientLimit != masked ||
+                         geo.refreshLimit != refresh)) {
+                        geo.splitLimit = opaque;
+                        geo.transientLimit = masked;
+                        geo.refreshLimit = refresh;
+                        log("refit budgets opaque=%u masked=%u refresh=%u", opaque, masked, refresh);
+                    }
+                }
                 std::ifstream change(dataDir() / "refit_permille");
                 if (change >> value && value >= -1 && value <= 250) {
                     std::lock_guard lock(mutex);

@@ -343,11 +343,15 @@ bool Geometry::init(u32 capacity) {
     // A very large custom feedback stream can reach the range reserved
     // for static blocks. Keep particles in the primary BLAS in that case.
     if (ordered && start <= RigidPool::blockTag && envInt("BG3PT_PARTICLE_BLAS", 1))
-        maxTransient = std::min(maxCutouts, 256u * 1024);
+        maxTransient = std::min(maxCutouts, (large ? 512u : 256u) * 1024);
     layout.changeLimit =
         capacity < 65536 ? 250 : std::clamp(envInt("BG3PT_REFIT_PERMILLE", large ? 125 : -1), -1, 250);
-    if (maxTransient && envInt("BG3PT_VIEW_REFIT", 1))
-        maxNewOpaque = std::min(maxTriangles, (splitOpaque ? 512u : 128u) * 1024);
+    if (maxTransient && envInt("BG3PT_VIEW_REFIT", 1)) {
+        // Busy towns can exceed 800k opaque triangles. Moving actors in
+        // that stream otherwise invalidate a mostly static foliage tree.
+        const u32 opaque = splitOpaque ? (large ? 1024u : 512u) : 128u;
+        maxNewOpaque = std::min(maxTriangles, opaque * 1024);
+    }
     const u32 instanceCapacity = limit + u32(maxTransient != 0) + u32(maxNewOpaque != 0);
     if (!pool.init(start, count, limit))
         return false;
@@ -414,6 +418,8 @@ bool Geometry::init(u32 capacity) {
             maxNewOpaque = 0;
         }
     }
+    splitLimit = maxNewOpaque;
+    transientLimit = maxTransient;
     log("geometry capacity=%u masked=%u stream=%llu MiB BLAS=%llu MiB scratch=%llu MiB ordered=%u "
         "transient=%u extraOpaque=%u",
         maxTriangles, maxCutouts, id(stream.size >> 20), id(bottom.storage.size >> 20),
@@ -751,12 +757,14 @@ void Geometry::build(Command& c) {
     // If the transient budget overflows, keep the full contents in the main BLAS.
     bool split = false;
     transientTriangles = 0;
-    if (sort && maxTransient) {
+    const auto transientBudget = std::min(transientLimit, maxTransient);
+    const auto opaqueBudget = std::min(splitLimit, maxNewOpaque);
+    if (sort && transientBudget) {
         u32 tail = 0;
         for (auto& draw : r.textures->input[1])
             if (draw.transient)
                 tail += draw.allocated;
-        if (tail <= maxTransient && tail <= r.cutoutTriangles) {
+        if (tail <= transientBudget && tail <= r.cutoutTriangles) {
             transientTriangles = tail;
             cutouts = r.cutoutTriangles - tail;
             split = true;
@@ -764,7 +772,7 @@ void Geometry::build(Command& c) {
     }
     // A dense moving crowd can invalidate the much larger canopy BLAS
     // every few frames. Keep the opaque part in a separately built range.
-    bool ownOpaque = splitOpaque && split && cutouts && r.triangles && r.triangles <= maxNewOpaque;
+    bool ownOpaque = splitOpaque && split && cutouts && r.triangles && r.triangles <= opaqueBudget;
     if (ownOpaque) {
         primitives = 0;
         for (auto& draw : r.textures->input[0])
@@ -793,12 +801,12 @@ void Geometry::build(Command& c) {
     layout.entered[0] = layout.entered[1] = layout.hidden = 0;
     // Keep the full build as reference for a short run of changing views.
     // Never refit a different primitive count or a different geometry class.
-    if (!refit && !displaced && split && (ownOpaque == (lastPrimitives == 0)) && maxNewOpaque &&
-        !c.stats.missingMasks && age < 180 && changedFrames < 12 &&
+    if (!refit && !displaced && split && (ownOpaque == (lastPrimitives == 0)) && opaqueBudget &&
+        !c.stats.missingMasks && age < 180 && changedFrames < refreshLimit &&
         lastCutouts <= maxCutouts - transientTriangles &&
         layout.fit(*r.textures, lastPrimitives, lastCutouts,
-                   std::min(maxNewOpaque, maxTriangles - lastPrimitives),
-                   std::min(maxTransient, maxCutouts - lastCutouts) - transientTriangles)) {
+                   std::min(opaqueBudget, maxTriangles - lastPrimitives),
+                   std::min(transientBudget, maxCutouts - lastCutouts) - transientTriangles)) {
         signature = lastSignature;
         primitives = lastPrimitives;
         cutouts = lastCutouts;
@@ -837,7 +845,7 @@ void Geometry::build(Command& c) {
                                : age >= 180                                ? RebuildCause::Age
                                : c.stats.missingMasks                      ? RebuildCause::Mask
                                : layout.failure == RebuildCause::Intervals ? RebuildCause::Intervals
-                               : changedFrames >= 12                       ? RebuildCause::Refresh
+                               : changedFrames >= refreshLimit             ? RebuildCause::Refresh
                                : split && lastCutouts > maxCutouts - transientTriangles
                                    ? RebuildCause::MaskedSpace
                                    : layout.failure;

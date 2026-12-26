@@ -110,6 +110,18 @@ With the same camera and pre-exposure, average incident fog light across the 64 
 
 ## Timing
 
+### Rivington at 4K Quality
+
+In a 60-second turn, the camera stream exceeded 524,288 opaque triangles in 97% of frames. Reusing the same acceleration structure for foliage and moving models sometimes made the next ray queries much more expensive. A larger separate opaque stream avoids that interaction. These three tests used the same loaded game and camera movement on the RTX 4090, with no mod frame cap. The middle test temporarily restored the old limits for comparison.
+
+| Opaque / transient triangle limits | Average FPS | Lowest rolling second | CPU present interval p99 | GPU interval p99 |
+| --- | ---: | ---: | ---: | ---: |
+| 1,048,576 / 524,288 | 80.89 | 68 | 17.28 ms | 14.02 ms |
+| 524,288 / 262,144 | 76.60 | 60 | 34.11 ms | 34.70 ms |
+| 1,048,576 / 524,288 | 80.84 | 74 | 17.59 ms | 13.37 ms |
+
+All 14,303 frames included ReSTIR, RR and volume history with no reported missing masks or discarded casters. CPU present intervals still exceeded 16.67 ms at the 99th percentile. A separate experiment allowing 20% changes and 24 frames between refreshes had one frame with three late opacity masks. The defaults remain 12.5% and 12 changed frames.
+
 We check average FPS and the minimum over rolling one-second windows during at least 60 seconds of uninterrupted gameplay. We also flag p99 intervals over 16.67 ms and verify per-frame light, resolution and reconstruction counters. Host timing uses presents. GPU timing uses intervals between completed RR evaluations.
 
 ### Linux package at 4K Quality

@@ -48,6 +48,7 @@ struct Geometry {
     u32 maxTriangles{}, maxCutouts{}, lastCutouts{}, maxTransient{}, transientTriangles{};
     FeedbackLayout layout;
     u32 maxNewOpaque{}, changedFrames{}, bottomCommands{};
+    u32 splitLimit{}, transientLimit{}, refreshLimit{12};
     VkDeviceSize sceneBuildBytes{}, sceneUpdateBytes{}, maskedBuildBytes{}, opaqueBuildBytes{};
     bool batchBuilds = envInt("BG3PT_BATCH_BLAS", 1) != 0;
     bool ordered = envInt("BG3PT_ORDERED_XFB", 1) != 0;
