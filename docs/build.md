@@ -261,6 +261,8 @@ python3 tools/gallery.py build .local/scenes.json
 xdg-open out/screenshots/index.html
 ```
 
+In the gallery, select a location or use the arrow buttons to move between scenes. The `[` and `]` keys also switch scenes when the dropdown is closed and unfocused. Drag the divider to compare lighting at the same spot. At **1:1**, drag the image to pan and the gold handle to move the divider.
+
 A minimal `.local/scenes.json` contains an array of scenes.
 
 ```json

@@ -17,7 +17,9 @@ small{font-size:12px;color:#c5c6c6;letter-spacing:.035em}
 button,a,select{background:transparent;color:inherit;font:inherit;border:1px solid var(--line);border-radius:5px;padding:7px 12px;cursor:pointer;text-decoration:none}
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid white;outline-offset:3px}
 button[aria-pressed=true],button:hover,a:hover{color:#151417;background:var(--gold);border-color:var(--gold)}
-nav{gap:5px}
+nav{gap:5px;max-width:100%}
+#location{width:clamp(14em,24vw,22em);max-width:calc(100vw - 130px)}
+#count{min-width:6ch;text-align:center;font-variant-numeric:tabular-nums}
 aside{gap:5px}
 .controls{gap:5px}
 #viewport{min-width:0;min-height:0;display:grid;align-items:center;justify-items:center}
@@ -52,7 +54,12 @@ select{max-width:100%;background:#16181a}
 <article>
   <header>
     <div class="brand"><strong>BG3PT</strong><small>4K DLAA &nbsp;·&nbsp; 3840 × 2160</small></div>
-    <nav aria-label="Scenes"></nav>
+    <nav aria-label="Scenes">
+      <button id="prev" aria-label="Previous scene" title="Previous scene [">←</button>
+      <select id="location" aria-label="Choose a scene"></select>
+      <button id="next" aria-label="Next scene" title="Next scene ]">→</button>
+      <small id="count" aria-live="polite"></small>
+    </nav>
     <aside><button id="native" aria-pressed="false" title="Inspect native pixels">1:1</button><button id="full">Fullscreen</button></aside>
   </header>
   <section id="viewport" aria-label="Lighting comparison">
@@ -75,7 +82,7 @@ select{max-width:100%;background:#16181a}
 const scenes=/* SCENES */[];
 const $=q=>document.querySelector(q), stage=$('main'), split=$('input'), t=$('#layer');
 const all=q=>[...document.querySelectorAll(q)];
-const viewport=$('#viewport');
+const viewport=$('#viewport'), picker=$('#location');
 const clamp=x=>Math.max(0,Math.min(1,x));
 let active,zoom=false,pan=[.5,.5],drag;
 function layout(){
@@ -123,7 +130,8 @@ function change(){
 function show(scene,which=0){
   active=scene;
   document.title=scene.title+' · 4K DLAA · BG3PT';
-  all('nav button').forEach((el,i)=>el.setAttribute('aria-pressed',String(scenes[i]===scene)));
+  picker.selectedIndex=scenes.indexOf(scene);
+  $('#count').textContent=(picker.selectedIndex+1)+' / '+scenes.length;
   $('#after').src=$('#open').href=scene.file+'.png';
   t.replaceChildren(...scene.pairs.map((p,i)=>new Option(p.name,String(i))));
   t.hidden=scene.pairs.length<2;
@@ -139,12 +147,18 @@ function select(){
   }
   show(scenes[0]);
 }
-for(const s of scenes){
-  const button=document.createElement('button');
-  button.textContent=s.title;
-  button.onclick=()=>show(s);
-  $('nav').append(button);
+for(const s of scenes)picker.add(new Option(s.title,s.pairs[0].key));
+picker.onchange=()=>show(scenes[picker.selectedIndex]);
+function stepScene(delta){
+  const i=(picker.selectedIndex+delta+scenes.length)%scenes.length;
+  show(scenes[i]);
 }
+$('#prev').onclick=()=>stepScene(-1);
+$('#next').onclick=()=>stepScene(1);
+window.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey||e.repeat||e.target.tagName==='SELECT')return;
+  if(e.key==='['||e.key===']')stepScene(e.key==='['?-1:1);
+});
 t.onchange=change;
 all('[data-pos]').forEach(n=>n.onclick=()=>choose(n.dataset.pos));
 split.oninput=()=>choose(split.value);
