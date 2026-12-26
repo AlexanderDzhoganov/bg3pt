@@ -182,6 +182,14 @@ When the fog material is available for readback, the same capture writes `medium
 python3 tools/fog.py "$run" --sections
 ```
 
+For a fixed camera comparison, pass `--sections` to both `gallery.py capture` commands below. This saves the matching volume and medium beside each receipt and checks the frame numbers. Keep the camera and lens fixed while switching modes. The two profiles take about 40 MiB together at 4K. Run the following command with the reference first.
+
+```bash
+python3 tools/fog.py --compare-sections .local/forest-dlaa-stock .local/forest-dlaa
+```
+
+The ratios divide the candidate by the reference for each matched column. `weight` measures scattering after attenuation. `incident` measures the average incoming light weighted by that scattering. `scattered` measures their product. A change in one can explain a darker beam even when the other stays constant. The report excludes columns with negligible scattering, a dark reference or a depth mismatch of more than one slice. `dark` counts those receiving less than a quarter of the reference light. Similar slice counts alone cannot verify the camera pose.
+
 The report counts columns clipped by depth, columns without scattering material and columns with material but no light. For illuminated and dark columns together it estimates the transmitted fraction, incident light weighted by the scattering coefficient, and light scattered toward the camera. It integrates along view depth, before tone mapping. The estimates are useful for comparing captures from the same camera. The two headers must agree on dimensions, row count and frame. The remaining three header words in `medium.bin` are the format version (1) and two reserved zeros. Each row contains depth slices of RGBA half floats in X order. Divide by 8192 for RGB scattering and scalar extinction.
 
 For sustained camera motion, run the benchmark below. `frames_with_aerial` counts aerial passes. `late_cloud_records` counts work recorded by a second worker after the surface pass began. `frames_with_volume_history` counts eligible history frames. Individual samples can still reject history. `rr_resets` helps distinguish reconstruction resets from lighting dropouts. The check flags a mismatch between aerial and cloud passes. For short diagnostic comparisons, the profiling controls `aerial_light` and `volume_light` accept 0 or 1. With the main renderer in mode 8, `volume_mode` accepts 6 for direct light only, 7 for indirect light only or 8 for both. This isolates the source of noise inside the fog while keeping surface lighting active. Restore `aerial_light` and `volume_light` to 1 and `volume_mode` to 8. Let the history settle before timing.

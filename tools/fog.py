@@ -91,16 +91,16 @@ def columns(data, source):
     return [(.2126*r + .7152*g + .0722*b, z) for r, g, b, z in data]
 
 
-def percentiles(values):
+def percentiles(values, points=(50, 90, 99)):
     ordered = sorted(values)
     def value(p):
         t = p*(len(ordered)-1)
         low, high = math.floor(t), math.ceil(t)
         return ordered[low] + (ordered[high]-ordered[low])*(t-low)
-    return {f"p{p}": value(p*.01) for p in (50, 90, 99)}
+    return {f"p{p}": value(p*.01) for p in points}
 
 
-def sections(folder):
+def sections(folder, measured=None):
     """Integrate material and incident light using the recorded path lengths."""
     field = folder / "volume.bin"
     material = folder / "medium.bin"
@@ -113,6 +113,11 @@ def sections(folder):
                 or struct.unpack_from("<3I", props, 20) not in ((1, 0, 0), (2, 0, 0))
                 or not all(map(math.isfinite, (exposure, g, start))) or exposure <= 0):
             raise ValueError(f"Unknown cross-section format in {folder}")
+        trace = folder / "trace.txt"
+        if trace.is_file():
+            with trace.open() as file:
+                if file.readline().split() != ["frame", str(frame)]:
+                    raise ValueError(f"Fog frame disagrees with trace in {folder}")
         count = w*rows*depth
         if field.stat().st_size != 32+count*16 or material.stat().st_size != 32+count*8:
             raise ValueError(f"Incomplete cross sections in {folder}")
@@ -124,6 +129,7 @@ def sections(folder):
             coefficients = mist.read(w*depth*8)
             for x in range(w):
                 near, trans, weight, energy = start, 1., 0., 0.
+                layers = 0
                 for z in range(depth):
                     r, green, b, far = struct.unpack_from("<4f", sources, (x*depth+z)*16)
                     # The material outside the visible column is undefined.
@@ -143,6 +149,7 @@ def sections(folder):
                     energy += amount*(.2126*sr*r+.7152*sg*green+.0722*sb*b)
                     trans *= math.exp(-sigma*dt)
                     near = far
+                    layers += 1
                 if near == start:
                     clipped += 1
                 elif weight <= 0:
@@ -152,11 +159,36 @@ def sections(folder):
                     scattered.append(energy)
                     received.append(energy/weight)
                     dark += energy == 0
+                    if measured is not None:
+                        measured[(row, x)] = (layers, weight, energy)
     units = "path length" if props[20] == 2 else "legacy grid depth"
-    return dict(frame=frame, intervals=units, measured=len(received), clipped=clipped, empty=empty,
+    return dict(frame=frame, grid=[w, h, depth, rows], intervals=units, measured=len(received), clipped=clipped, empty=empty,
                 dark=dark, transmission=percentiles(transmitted) if received else {},
                 incident=percentiles(received) if received else {},
                 scattered=percentiles(scattered) if received else {})
+
+
+def compare_sections(reference, candidate):
+    """Separate changes in illumination from changes in density at a fixed camera."""
+    columns = [{}, {}]
+    reports = [sections(folder, subset) for folder, subset in zip((reference, candidate), columns)]
+    stock, replacement = reports
+    if stock["grid"] != replacement["grid"] or stock["intervals"] != replacement["intervals"]:
+        raise ValueError("Mismatched fog grid or depth units")
+    ratios = {"weight": [], "incident": [], "scattered": []}
+    for key in columns[0].keys() & columns[1].keys():
+        depth, weight, energy = columns[0][key]
+        other_depth, other_weight, other_energy = columns[1][key]
+        if abs(depth-other_depth) > 1 or min(weight, other_weight, energy) <= 1e-7:
+            continue
+        ratios["weight"].append(other_weight/weight)
+        ratios["scattered"].append(other_energy/energy)
+        ratios["incident"].append((other_energy/other_weight)/(energy/weight))
+    if not ratios["incident"]:
+        raise ValueError("No lit reference columns matched the candidate")
+    return dict(reference=stock, candidate=replacement, matched=len(ratios["incident"]),
+                dark=sum(v < .25 for v in ratios["incident"]),
+                ratios={k: percentiles(v, (1, 10, 50, 90, 99)) for k, v in ratios.items()})
 
 
 def summarize(frames, floor=0):
@@ -193,12 +225,18 @@ if __name__ == "__main__":
     cli.add_argument("--motion", action="store_true", help="Compare overlapping ray segments in fog.bin")
     cli.add_argument("--min-motion", type=float, default=0, help="Minimum displacement in fog cells")
     cli.add_argument("--sections", action="store_true", help="Compare light and fog density in matching volume.bin and medium.bin files")
+    cli.add_argument("--compare-sections", action="store_true",
+                     help="Compare column ratios at a fixed camera, reference directory first")
     args = cli.parse_args()
-    if args.sections:
+    if args.compare_sections and (args.sections or len(args.captures) != 2):
+        cli.error("--compare-sections needs exactly two capture directories")
+    if args.sections or args.compare_sections:
         if args.motion or args.floor or args.min_motion or not all(f.is_dir() for f in args.captures):
-            cli.error("--sections takes one or more capture directories without motion or floor options")
+            cli.error("Cross sections need capture directories without motion or floor options")
         try:
-            print(json.dumps({str(f): sections(f) for f in args.captures}, indent=2))
+            result = (compare_sections(*args.captures) if args.compare_sections
+                      else {str(f): sections(f) for f in args.captures})
+            print(json.dumps(result, indent=2))
         except (OSError, ValueError, struct.error) as error:
             cli.error(str(error))
         raise SystemExit

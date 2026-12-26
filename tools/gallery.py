@@ -17,6 +17,7 @@ import zlib
 import warnings
 
 import audit
+import fog
 import probes
 
 
@@ -121,7 +122,7 @@ def check(image, evidence, mode, record=False):
         require(all(saved.get(k) == v for k, v in proof.items()), f"Capture changed since recording {image}")
 
 
-def capture(session, images, evidence, stem, mode, timeout=90):
+def capture(session, images, evidence, stem, mode, timeout=90, sections=False):
     """Ask the private Gamescope compositor and the layer for one paired capture."""
     import fcntl
 
@@ -152,6 +153,8 @@ def capture(session, images, evidence, stem, mode, timeout=90):
         png = Path(pending).resolve() / output.name
         dest = Path(traces)
         watched = [run / name for name in ("trace.txt", "lighting.bin")]
+        if sections:
+            watched.extend((run / "volume.bin", run / "medium.bin"))
         prior = {p: p.stat().st_mtime_ns if p.exists() else None for p in watched}
         begin = log.stat().st_size
         subprocess.run(["gamescopectl", "screenshot", str(png)], check=True, timeout=10,
@@ -172,19 +175,23 @@ def capture(session, images, evidence, stem, mode, timeout=90):
             if complete and all(p.is_file() and p.stat().st_mtime_ns != prior[p] for p in watched):
                 break
         else:
-            raise TimeoutError("Missing new PNG or frame evidence. Check BG3PT_PROBE, the game and its log.")
+            missing = [p.name for p in watched if not p.is_file() or p.stat().st_mtime_ns == prior[p]]
+            hint = " Check BG3PT_PROBE_VOLUME=1." if sections else ""
+            raise TimeoutError(f"Missing new PNG or frame evidence {missing}. Check BG3PT_PROBE and its log.{hint}")
         for path in [*watched, log]:
             shutil.copyfile(path, dest / path.name)
         require((dest / "trace.txt").read_bytes().startswith(b"frame " + complete[1] + b"\n"),
                 "Capture completion and trace disagree")
         check(png, dest, mode, record=True)
+        if sections:
+            fog.sections(dest)
         proof.mkdir()
         try:
             for file in dest.iterdir():
                 file.rename(proof / file.name)
             os.link(png, output)
         except Exception:
-            for name in ("trace.txt", "lighting.bin", "bg3pt.log", "check.json"):
+            for name in (*(p.name for p in watched), "bg3pt.log", "check.json"):
                 (proof / name).unlink(missing_ok=True)
             proof.rmdir()
             raise
@@ -239,10 +246,12 @@ if __name__ == "__main__":
         save.add_argument("mode", choices=(0, 6, 7, 8, 14), type=int)
         if command == "capture":
             save.add_argument("--session", type=Path, default=Path(".local/test"))
+            save.add_argument("--sections", action="store_true",
+                              help="Save and verify fog depth profiles from BG3PT_PROBE_VOLUME=1")
     commands.add_parser("build").add_argument("scenes", type=Path)
     args = cli.parse_args()
     if args.action == "capture":
-        capture(args.session, args.images, args.evidence, args.stem, args.mode)
+        capture(args.session, args.images, args.evidence, args.stem, args.mode, sections=args.sections)
     elif args.action == "record":
         require(re.fullmatch("[a-z0-9][a-z0-9-]*", args.stem), "Invalid capture name")
         check(args.images / (args.stem + ".png"), args.evidence / args.stem, args.mode, True)

@@ -145,8 +145,13 @@ class TestGallery(unittest.TestCase):
             self.assertEqual(cmd[:2], ["gamescopectl", "screenshot"])
             Path(cmd[2]).write_bytes(self.image.read_bytes())
 
+        section_frame = 44
+
         def finish(_):
             (run / "capture").unlink()
+            dims = (1, 16, 1, 16, section_frame)
+            (run / "volume.bin").write_bytes(struct.pack("<5I3f", *dims, 1, 0, 0)+bytes(16*16))
+            (run / "medium.bin").write_bytes(struct.pack("<8I", *dims, 2, 0, 0)+bytes(16*8))
             (run / "trace.txt").write_bytes(self.trace.read_bytes())
             (run / "lighting.bin").write_bytes((self.directory / "lighting.bin").read_bytes())
             with (run / "bg3pt.log").open("a") as log:
@@ -161,6 +166,15 @@ class TestGallery(unittest.TestCase):
             gallery.check(images / "forest-dlaa.png", proof / "forest-dlaa", 8)
             with self.assertRaisesRegex(ValueError, "exists"):
                 gallery.capture(*args)
+            self.assertFalse((proof / "forest-dlaa" / "volume.bin").exists())
+            gallery.capture(session, images, proof, "fog-dlaa", 8, sections=True)
+            for name in ("volume.bin", "medium.bin"):
+                self.assertEqual((proof / "fog-dlaa" / name).read_bytes(), (run / name).read_bytes())
+            section_frame = 43
+            with self.assertRaisesRegex(ValueError, "disagrees"):
+                gallery.capture(session, images, proof, "stale-dlaa", 8, sections=True)
+            self.assertFalse((images / "stale-dlaa.png").exists())
+            self.assertFalse((proof / "stale-dlaa").exists())
             self.probe(8, 2560)
             with self.assertRaisesRegex(ValueError, "extent"):
                 gallery.capture(session, images, proof, "second-dlaa", 8)

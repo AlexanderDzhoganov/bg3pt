@@ -46,6 +46,33 @@ class Benchmark(unittest.TestCase):
             data = struct.pack("<8I", *dims, 2, 0, 0) + pattern*16
             medium.write_bytes(data)
             self.assertEqual(fog.sections(folder)["intervals"], "path length")
+            reference = folder / "reference"
+            reference.mkdir()
+            (reference / "volume.bin").write_bytes(field.read_bytes())
+            with self.assertRaisesRegex(ValueError, "units"):
+                (reference / "medium.bin").write_bytes(struct.pack("<8I", *dims, 1, 0, 0)+pattern*16)
+                fog.compare_sections(reference, folder)
+            (reference / "medium.bin").write_bytes(data)
+            # Same medium and depth, with half the incident light.
+            half = struct.pack("<4f", 1.5, 1.5, 1.5, 3)
+            field.write_bytes(header + (a+half+a+bytes(16))*16)
+            matched = fog.compare_sections(reference, folder)
+            self.assertEqual((matched["matched"], matched["dark"]), (16, 0))
+            self.assertEqual(matched["ratios"]["weight"]["p50"], 1.)
+            self.assertEqual(matched["ratios"]["incident"]["p10"], .5)
+            self.assertEqual(matched["ratios"]["scattered"]["p90"], .5)
+            # Lighting held fixed while reducing the scattering coefficient.
+            field.write_bytes((reference / "volume.bin").read_bytes())
+            medium.write_bytes(data[:32] + (bytes(16) + struct.pack("<4e", 2048, 2048, 2048, 8192) + pattern[-8:])*16)
+            matched = fog.compare_sections(reference, folder)
+            self.assertEqual(matched["ratios"]["weight"]["p1"], .5)
+            self.assertEqual(matched["ratios"]["incident"]["p99"], 1.)
+            self.assertEqual(matched["ratios"]["scattered"]["p50"], .5)
+            trace = folder / "trace.txt"
+            trace.write_text("frame 740\n")
+            with self.assertRaisesRegex(ValueError, "disagrees"):
+                fog.sections(folder)
+            trace.write_text("frame 741\n")
             for invalid in (data[:-1], data[:16]+bytes(4)+data[20:], data[:20]+bytes(12)+data[32:],
                             data[:48]+struct.pack("<e", math.inf)+data[50:]):
                 medium.write_bytes(invalid)
