@@ -77,7 +77,14 @@ The target is **60 FPS at 3840 × 2160 with DLSS Quality on an RTX 4090**, witho
 
 ## Compare locations
 
-On Linux, use the [isolated test launcher](docs/build.md#finding-repeatable-scenes) to load a copy of a save or [jump to a waypoint or coordinates](docs/build.md#visiting-a-different-area). These jumps can trigger quests and dialogue. Keep them in the test profile.
+On Linux, use the [isolated test launcher](docs/build.md#finding-repeatable-scenes) to load a copy of a save. To take the same party to a different area, [choose a scene, waypoint or map position](docs/build.md#visiting-a-different-area). These jumps can trigger quests and dialogue. Keep them in the test profile.
+
+```bash
+tools/test-linux --list-scenes
+TEST_DLAA=1 tools/test-linux --scene park 0
+```
+
+The example takes the party from a copy of your latest save to Bloomridge Park. The scene list contains spoilers.
 
 ## How it works
 

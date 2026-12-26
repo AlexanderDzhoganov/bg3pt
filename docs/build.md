@@ -49,6 +49,16 @@ Use a trusted, compatible save. Extract only the desired `.lsv` file from any ar
 
 Use a **disposable single-player save**. Story triggers, progression, dialogue and autosaves can all fire after a jump. Choose a starting save from the same act when you can. The test harness works offline and never writes these changes back to your campaign. Do not move a test save into your normal profile.
 
+For a quick comparison, list the named scenes and choose one. The list includes locations away from waypoints, such as the wreck, the park and the House of Hope. The names contain story spoilers.
+
+```bash
+tools/test-linux --list-scenes
+TEST_DLAA=1 tools/test-linux --scene wreck 0
+TEST_DLAA=1 tools/test-linux --scene park 0
+```
+
+Each name selects a map position or a waypoint. You can also give the launcher an in-game waypoint key, a destination save or coordinates of your own.
+
 ```bash
 tools/test-linux --list-waypoints
 TEST_DLAA=1 tools/test-linux --waypoint WAYP_UND_Myconid 0

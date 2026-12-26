@@ -5,6 +5,9 @@ ulimit -c 0
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 common=${STEAM_COMMON:-"$HOME/.steam/steam/steamapps/common"}
 game=${BG3_DIR:-"$common/Baldurs Gate 3"}
+if [[ ${1:-} == --list-scenes ]]; then
+    exec python3 -B "$root/tools/waypoint.py" "$game" --list-scenes
+fi
 if [[ ${1:-} == --list-waypoints ]]; then
     exec python3 -B "$root/tools/waypoint.py" "$game"
 fi
@@ -33,6 +36,7 @@ while (( $# )); do
             BG3PT_TEST_WAYPOINT=$(python3 -B "$root/tools/areas.py" --destination "${2:?Expected a target .lsv file}")
             export BG3PT_TEST_WAYPOINT
             shift 2 ;;
+        --scene) export BG3PT_TEST_WAYPOINT="@${2:?Expected a scene name}"; shift 2 ;;
         --waypoint) export BG3PT_TEST_WAYPOINT=${2:?Expected a waypoint key}; shift 2 ;;
         --position)
             [[ $# -ge 5 ]] || { echo "Expected --position LEVEL X Y Z" >&2; exit 2; }

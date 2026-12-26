@@ -18,6 +18,40 @@ VERSION = "36028797018963968"
 MODULE = "2451e408-0897-41e1-927f-f26ca4e63522"
 
 
+# Locations in the lighting comparisons. Coordinates are level-space XYZ,
+# independent of the party, save name and resolution. A waypoint is
+# preferable where the arrival trigger itself is part of the test.
+SCENES = {
+    "wreck": ("Nautiloid wreck", "WLD_Main_A:179.4:11.9:320.0"),
+    "forest": ("Forest", "WLD_Main_A:50.5:11.1:321.0"),
+    "wetlands": ("Sunlit Wetlands", "WLD_Main_A:46.7:7.2:304.4"),
+    "cove": ("Secluded Cove", "WLD_Main_A:317.3:2.3:551.0"),
+    "grove": ("Sacred Pool", "WLD_Main_A:234.8:14.3:517.3"),
+    "crypt": ("Dank Crypt", "WLD_Main_A:-291.7:17.0:-299.4"),
+    "myconid": ("Myconid Colony", "WAYP_UND_Myconid"),
+    "tower": ("Arcane Tower", "WLD_Main_A:-39.4:32.0:-275.9"),
+    "grymforge": ("Grymforge", "WLD_Main_A:-625.4:14.8:345.3"),
+    "monastery": ("Rosymorn Monastery", "WAYP_CRE_Monastery"),
+    "pass": ("Mountain Pass", "CRE_Main_A:-54.4:56.7:-125.0"),
+    "astral": ("Astral Plane", "CRE_Main_A:1791.3:28.1:321.9"),
+    "inn": ("Last Light Inn", "SCL_Main_A:-13.9:27.4:124.1"),
+    "shar": ("Gauntlet of Shar", "SCL_Main_A:-717.0:9.2:-918.1"),
+    "moonrise": ("Moonrise Towers", "SCL_Main_A:-164.6:22.1:-170.5"),
+    "rivington": ("Rivington", "BGO_Main_A:4.7:45.1:-33.3"),
+    "city": ("Lower City", "CTY_Main_A:68.9:40.1:23.2"),
+    "park": ("Bloomridge Park", "CTY_Main_A:-99.2:29.9:-48.8"),
+    "docks": ("Lower City docks", "CTY_Main_A:-230.3:4.6:-180.4"),
+    "hope": ("House of Hope", "CTY_Main_A:-6529.0:5.5:2920.5"),
+    "undercity": ("Undercity Ruins", "CTY_Main_A:-140.2:17.2:940.2"),
+}
+
+
+def scene_destination(name):
+    if name not in SCENES:
+        raise ValueError("unknown scene, see tools/test-linux --list-scenes")
+    return SCENES[name][1]
+
+
 def destinations(game):
     """Use only the waypoint keys and act names from the installed game."""
     import lz4.block
@@ -181,7 +215,17 @@ def main():
     parser.add_argument("game", type=Path)
     parser.add_argument("waypoint", nargs="?")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--list-scenes", action="store_true")
     args = parser.parse_args()
+    if args.list_scenes:
+        for key, (title, target) in SCENES.items():
+            print(f"{key:12} {title:24} {target}")
+        return
+    if args.waypoint and args.waypoint.startswith("@"):
+        try:
+            args.waypoint = scene_destination(args.waypoint[1:])
+        except ValueError as exc:
+            parser.error(str(exc))
     try:
         import lz4.block
     except ImportError:

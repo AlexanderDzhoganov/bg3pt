@@ -122,6 +122,23 @@ class Locator(unittest.TestCase):
             self.assertEqual(waypoint.destinations(Path(root)),
                              {"WAYP_TST_0": "Act2", "WAYP_TST_1": "Act2"})
 
+    def test_lighting_scenes(self):
+        ids = {"WAYP_UND_Myconid": "Act1", "WAYP_CRE_Monastery": "Act1b"}
+        levels = set()
+        for key, (title, target) in waypoint.SCENES.items():
+            self.assertRegex(key, r"^[a-z][a-z0-9-]*$")
+            self.assertTrue(title)
+            self.assertEqual(waypoint.scene_destination(key), target)
+            story = waypoint.route(target, ids)
+            self.assertIn("GetHostCharacter(_Avatar)", story)
+            levels.update(level for level in waypoint.LEVELS.values() if f'"{level}"' in story)
+        self.assertEqual(levels, set(waypoint.LEVELS.values()))
+        park = waypoint.route(waypoint.scene_destination("park"), ids)
+        self.assertIn("TeleportToPosition(_Avatar, -99.200000, 29.900000, -48.800000", park)
+        for key in ("", "park:", "../park", "CTY_Main_A:0:1:0"):
+            with self.assertRaisesRegex(ValueError, "--list-scenes"):
+                waypoint.scene_destination(key)
+
     def test_position(self):
         story = waypoint.route("TST_Level:200.125:32:-50", {})
         self.assertIn('TeleportPartiesToLevelWithMovie("TST_Level",', story)
