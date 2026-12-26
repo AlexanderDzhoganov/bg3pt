@@ -127,12 +127,10 @@ void main(uint2 t:SV_DispatchThreadID) {
             uint base=triangleBase(q.CommittedInstanceID())+q.CommittedGeometryIndex()*params.alphaBase;
             uint primitive=q.CommittedPrimitiveIndex();
             // Map the auxiliary feedback instances into their parent stream.
-            if(index==1 && (params.flags&64)){
-                primitive+=base-params.alphaBase;
-                base=params.alphaBase;
-            }else if((params.flags&128) && index==1+uint((params.flags&64)!=0)){
-                primitive+=base;
-                base=0;
+            if(feedbackInstance(q.CommittedInstanceID())){
+                uint start=base>=params.alphaBase?params.alphaBase:0;
+                primitive+=base-start;
+                base=start;
             }
             blocker=float4(index,base,primitive,q.CommittedRayT());
         }
@@ -166,7 +164,7 @@ void main(uint2 t:SV_DispatchThreadID) {
                 // The auxiliary streams share the main unpack order, including
                 // any holes left by culled objects. A local primitive number
                 // alone would identify the wrong draw when visibility changes.
-                if(hit.instance<=countbits(params.flags&192u)){
+                if(hit.feedback){
                     flags|=8;
                     uint cutout=uint(hit.index>=params.alphaBase);
                     owner=float4(1+cutout,hit.index-cutout*params.alphaBase,hit.instance,header>>20);

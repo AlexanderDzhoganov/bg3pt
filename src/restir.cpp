@@ -915,10 +915,6 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
              std::abs(camera.position[1] - 44.f) < 56.f && std::abs(camera.position[2] + 113.f) < 56.f)
         rig = colonyLights << 10;
     p.flags |= rig;
-    if (geo.transientTriangles || geo.layout.entered[1])
-        p.flags |= 64u;
-    if (geo.layout.entered[0])
-        p.flags |= 128u;
     if (sampleGlossy)
         p.flags |= 256u;
     if (glossyRoulette && mode != 10)
