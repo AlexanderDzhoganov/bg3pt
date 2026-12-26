@@ -2320,6 +2320,77 @@ struct SceneTest {
                 "inverse red transmission");
         require((pixel[4] >> 24) == 0 && (pixel[5] >> 24) == 254, "scaled opacity coordinates");
         std::cout << "single alpha, channel selection, glass transmission and opacity ramps passed\n";
+        // The animated effect gets new mesh addresses every frame. Simulate
+        // a colour worker arriving before this frame's matching depth draw.
+        {
+            Command early;
+            auto& view = early.raster;
+            view.masks = std::make_shared<Command::Cutouts>();
+            view.alphaSource = Source::Scrolling;
+            early.vertices[0] = early.indices = material.buffer;
+            early.gfxSets.slots[1] = c.gfxSets.slots[1];
+            auto depth = reinterpret_cast<VkPipeline>(uintptr_t(361));
+            auto colour = reinterpret_cast<VkPipeline>(uintptr_t(362));
+            auto shader = d.pipelines[depth].fs = std::make_shared<Shader>();
+            shader->hash = 0x67004afd4389e1c0ull;
+            shader->code.push_back(1); // only testing material matching
+            d.pipelines[colour].fs = std::make_shared<Shader>();
+            d.pipelines[colour].fs->hash = 0xaae364e8f41422e6ull;
+            auto& bindings = d.sets[set].bindings;
+            bindings = {{1, {UBO, {}, material.descriptor()}},
+                        {2, {ReadImage, noise.descriptor()}},
+                        {3, {ReadImage, mask.descriptor()}},
+                        {4, {ReadImage, mask.descriptor()}}};
+            auto record = [&](float channel) {
+                early.graphics = depth;
+                float controls[8] = {.25f, .5f, .4f, -.4f, 1, .2f, channel, 0};
+                std::copy_n(controls, 8, values);
+                geo.textures.rememberAlpha(early, 818);
+                std::fill_n(values, 20, 0.f);
+                std::copy_n(controls, 4, values + 8);
+                values[3] = controls[4];
+                values[7] = controls[5];
+                early.graphics = colour;
+            };
+            record(0);
+            ++d.frame;
+            view.capture = true;
+            view.drawKey = 819;
+            geo.textures.matchAlpha(early);
+            require(view.alphaInput && view.alphaInput->function->shader == shader &&
+                        view.alphaInput->images[1].imageView == mask.view,
+                    "animated coverage lost when mesh changes");
+            values[7] = 0;
+            geo.textures.matchAlpha(early);
+            require(!view.alphaInput, "different distortion reused opacity");
+            values[7] = .2f;
+            ++d.images[mask.image].serial;
+            geo.textures.matchAlpha(early);
+            require(!view.alphaInput, "expired scrolling mask image");
+            --d.images[mask.image].serial;
+            record(1);
+            geo.textures.matchAlpha(early);
+            require(!view.alphaInput, "ambiguous animated opacity channel");
+            d.frame += 2;
+            geo.textures.matchAlpha(early);
+            require(!view.alphaInput, "stale animated opacity channel");
+            auto flow = d.pipelines[depth].fs = std::make_shared<Shader>();
+            flow->hash = 0xaf0954630eaeefb0ull;
+            flow->code.push_back(1);
+            record(0);
+            values[3] = .4f;
+            geo.textures.matchAlpha(early);
+            require(!view.alphaInput, "different effect with shared opacity textures");
+            d.pipelines[colour].fs->hash = 0xe2db78e20f31be3bull;
+            geo.textures.matchAlpha(early);
+            require(view.alphaInput && view.alphaInput->function->shader == flow,
+                    "short flow material not paired");
+            values[3] = 0.f;
+            geo.textures.matchAlpha(early);
+            require(!view.alphaInput, "flow mask ignored time multiplier");
+            d.pipelines.erase(depth);
+            d.pipelines.erase(colour);
+        }
         // Two copies of one mesh have distinct depth materials. Record
         // their transforms in a different order than the colour draws.
         r.vertexLayout.kind = VertexLayout::Instances;

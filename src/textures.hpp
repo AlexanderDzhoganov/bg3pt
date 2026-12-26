@@ -205,6 +205,8 @@ struct TextureCache {
     static constexpr u64 coverageLifetime = 240;
     Map<u64, FoliageInput> leaves;
     Map<u64, Command::AlphaInput> depthMaterials, transmissionMasks;
+    std::vector<Command::AlphaInput> scrollingMasks;
+    void matchScrolling(Command&);
     void transmission(Command&, u64 mesh);
     Map<u64, Command::SheetInput> sheetInputs;
     std::unordered_set<Hash> reportedMasks;

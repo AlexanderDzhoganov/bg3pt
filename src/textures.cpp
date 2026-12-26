@@ -565,6 +565,14 @@ void TextureCache::rememberAlpha(Command& c, u64 mesh, u32 copies, u32 first) {
         save(r.masks->placedAlpha, keys.group);
     if (keys.mesh) {
         std::lock_guard lock(mutex);
+        if (in.source == Source::Scrolling) {
+            // Generated geometry can have a new buffer and offset on every
+            // frame. Keep the last frame's material independently of the mesh.
+            std::erase_if(scrollingMasks,
+                          [&](const auto& old) { return old.frame + 1 < in.frame || sameCoverage(old, in); });
+            if (scrollingMasks.size() < 64)
+                scrollingMasks.push_back(in);
+        }
         if (traceMasks && !pendingMasks.empty()) {
             auto mark = pendingMasks.find(mesh);
             if (mark != pendingMasks.end()) {
@@ -639,6 +647,55 @@ void TextureCache::transmission(Command& c, u64 mesh) {
     r.alphaInput = &r.alphaCopy;
     r.masked = true;
 }
+void TextureCache::matchScrolling(Command& c) {
+    // When the colour worker records first, the scrolling effect still
+    // provides the same noise and opacity images, UV scale, velocity,
+    // time multiplier and distortion. Only the depth pass knows which
+    // channel to test. Require a unique recent match for the entire set.
+    auto& r = c.raster;
+    std::shared_lock tracker(d.mutex);
+    auto pipeline = lookup(d.pipelines, c.graphics);
+    if (!pipeline)
+        return;
+    bool flow = pipeline->fragment() == 0xe2db78e20f31be3bull;
+    if (!flow && pipeline->fragment() != 0xaae364e8f41422e6ull)
+        return;
+    const auto depth = flow ? 0xaf0954630eaeefb0ull : 0x67004afd4389e1c0ull;
+    auto params = d.mapped(c.gfxSets.read(d, 1, 1).buffer, 48);
+    if (!params)
+        return;
+    const auto noise = c.gfxSets.read(d, 1, 2);
+    const auto mask = c.gfxSets.read(d, 1, 4);
+    if (noise.type != ReadImage || mask.type != ReadImage)
+        return;
+    auto a = sampledImage(d, noise.image), b = sampledImage(d, mask.image);
+    if (!a || !b)
+        return;
+    auto frame = d.frame.load();
+    std::lock_guard lock(mutex);
+    const Command::AlphaInput* match = nullptr;
+    for (const auto& prior : scrollingMasks) {
+        if (prior.frame + 1 < frame || prior.function->shader->hash != depth || prior.serial[0] != a ||
+            prior.serial[1] != b || prior.images[0].imageView != noise.image.imageView ||
+            prior.images[1].imageView != mask.image.imageView)
+            continue;
+        const auto* p = prior.function->params.data();
+        const unsigned n = flow ? 2 : 4;
+        if (std::memcmp(p, params + 32, n * 4) || std::memcmp(p + n, params + 12, 4) ||
+            (!flow && std::memcmp(p + 5, params + 28, 4)))
+            continue;
+        if (match && !sameCoverage(*match, prior))
+            return;
+        match = &prior;
+    }
+    if (match) {
+        r.alphaCopy = *match;
+        r.alphaCopy.images[0] = noise.image;
+        r.alphaCopy.images[1] = mask.image;
+        r.alphaInput = &r.alphaCopy;
+    }
+}
+
 void TextureCache::matchAlpha(Command& c, u32 copies, u32 first) {
     auto& r = c.raster;
     r.transparent = false;
@@ -704,6 +761,8 @@ void TextureCache::matchAlpha(Command& c, u32 copies, u32 first) {
             log("coverage match group=%016llx copies=%u image=%llu cached=%u", id(keys.group), copies,
                 in && !in->ambiguous ? id(in->serial[0]) : 0ull, in == &r.alphaCopy);
     }
+    if (!in && r.capture && r.alphaSource == Command::AlphaSource::Scrolling)
+        return matchScrolling(c);
     if (!in || in->ambiguous)
         return;
     // The position-only colour pass is shared by meshes with genuine
