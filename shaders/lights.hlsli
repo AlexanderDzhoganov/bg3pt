@@ -124,9 +124,52 @@ float lampShadowWeight(Light l,float invR2,bool volume) {
     if(l.bias==0)return 1;
     return lerp(1,linked,l.bias/(4*invR2+l.bias));
 }
+#ifdef BG3PT_FIBER
+// Cards approximate a continuous bundle of strands. Treat nearby layers
+// in the same visible lock as a single attenuating medium. The deepest
+// covered layer sets the path length independently of triangle order.
+float strandVisibility(Surface s,float3 l,float lengthToLight) {
+    const float extent=.08;
+    float offset=offsetFor(s.p);
+    RayDesc ray;
+    ray.Origin=pathOrigin(s,l);
+    ray.Direction=l;
+    ray.TMin=offset*.5;
+    ray.TMax=max(offset,lengthToLight-2*offset);
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+    q.TraceRayInline(scene,RAY_FLAG_NONE,params.mode==11?3:7,ray);
+    float span=0;
+    while(q.Proceed()){
+        if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
+        float t=q.CandidateTriangleRayT();
+        float3 p=ray.Origin+l*t;
+        uint tri=triangleBase(q.CandidateInstanceID())+q.CandidatePrimitiveIndex()
+                 +q.CandidateGeometryIndex()*params.alphaBase;
+        if(!covered(p,params.size,tri,q.CandidateTriangleBarycentrics()))continue;
+        uint2 px;
+        if(t<extent && project(p,px) &&
+           abs(viewDepth(p)-depth[px]*cam.row[12].y)<extent &&
+           (uint(round(material[px].w*255))&7)==5){
+            span=max(span,t);
+            continue;
+        }
+        q.CommitNonOpaqueTriangleHit();
+    }
+    if(q.CommittedStatus()!=COMMITTED_NOTHING)return 0;
+    if(span==0)return 1;
+    float tint=sqrt(saturate(luminance(s.diffuse)));
+    return tint*(1-smoothstep(.01,extent,span));
+}
+#endif
+float localVisibility(Surface s,float3 l,float distance) {
+#ifdef BG3PT_FIBER
+    [branch] if(s.kind==5 && params.mode!=12)return strandVisibility(s,l,distance);
+#endif
+    return unblocked(s,l,distance)?1:0;
+}
 float visibility(Surface s, Incident e) {
     if(e.shadowWeight<=0)return 1;
-    return unblocked(s,e.l,e.distance)?1:1-e.shadowWeight;
+    return lerp(1,localVisibility(s,e.l,e.distance),e.shadowWeight);
 }
 Incident evaluateLight(Surface s,uint key,float minDistance2,bool volume=false) {
     Incident e=(Incident)0;

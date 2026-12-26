@@ -114,7 +114,7 @@ Lobes areaLighting(Surface s,bool medium,float3 forward,float g,inout uint rng) 
         }
     }
     float weight=finalize(sample.stream);
-    if(weight<=0 || !unblocked(s,sample.l,sample.distance))return dark;
-    return weighted(sample.light,weight);
+    if(weight<=0)return dark;
+    return weighted(sample.light,weight*localVisibility(s,sample.l,sample.distance));
 }
 #endif

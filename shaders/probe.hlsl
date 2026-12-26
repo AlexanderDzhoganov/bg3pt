@@ -210,11 +210,11 @@ void main(uint2 t:SV_DispatchThreadID) {
             float f=target(s,e);
             if(f<=0)continue;
             cellInfo.y+=1;
-            float ray=unblocked(s,e.l,e.distance)?1:0;
+            float ray=localVisibility(s,e.l,e.distance);
             reference+=f*float4(1,ray,lerp(1,ray,e.shadowWeight),e.shadowWeight==0?1:0);
             // Capture only. Separate close self-shadowing from an emitter
             // inside an opaque fixture without changing live visibility.
-            float lost=ray==0?f*e.shadowWeight:0;
+            float lost=(1-ray)*f*e.shadowWeight;
             if(lost>0) {
                 cards+=lost*cardRecovery(s,e);
                 if(lost>blockedLamp.y) {

@@ -971,7 +971,7 @@ struct SceneTest {
             d.images.erase(i->image);
         }
     }
-    void plane(float z, float edge, bool cutout = false, float back = 0) {
+    void plane(float z, float edge, bool cutout = false, float back = 0, float cutoutZ = 3.f) {
         f.begin();
         auto cb = f.c.handle;
         Vec A = {-100, -100, 0.1f, z}, B = {edge, -100, 0.1f, z}, C = {edge, 100, 0.1f, z},
@@ -985,7 +985,7 @@ struct SceneTest {
         }
         if (cutout) {
             for (auto& v : triangle)
-                v[3] = 3.f;
+                v[3] = cutoutZ;
             vkCmdUpdateBuffer(cb, geo.stream.buffer, geo.maxTriangles * 48ull, sizeof(triangle), triangle);
         }
         barrier(d, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -5139,6 +5139,28 @@ struct SceneTest {
         setup(false, 0, 1);
         render(7, 3);
         require(average() == 0, "fiber multiple scattering weight ignored");
+        if (geo.maxCutouts) {
+            auto direct = world[1];
+            auto old = cell[1];
+            world[1] = {};
+            cell[1] = 1;
+            setup(true, 1, 1);
+            plane(4, 100);
+            render(6);
+            float open = center();
+            plane(4, 100, true, 0, 3.995f);
+            render(6);
+            float through = center();
+            std::cout << "strand visibility " << through << "/" << open << "\n";
+            require(open > 0 && through > open * .6f && through < open * .8f,
+                    "nearby strand layers blocked all local light");
+            plane(3.995f, 100);
+            render(6);
+            require(center() == 0, "strand visibility skipped solid geometry");
+            world[1] = direct;
+            cell[1] = old;
+            plane(4, 100);
+        }
         // Keep the GGX inputs identical. Changing only the red/green
         // sheen must tint specular light on velvet and mixed embroidery.
         world[0] = {.8f, 0, -.6f, 0};
