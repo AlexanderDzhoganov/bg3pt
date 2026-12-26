@@ -504,6 +504,7 @@ bool Restir::create(u32 w, u32 h, bool performance) {
         !scatter.create("scatter", {UBO, UBO, SSBO}, 0) ||
         !atmosphere.create(
             "atmosphere", {UBO, UBO, SSBO, ReadImage, ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER, SSBO, UBO}, 4) ||
+        !solarMask.create("solar_mask", {UBO, ReadImage, ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER, SSBO}, 0) ||
         !cloudFilter.create("cloud_filter", {SSBO, SSBO, WriteImage, UBO, SSBO, ReadImage}, 8) ||
         !clouds.create("cloud",
                        {UBO, UBO, SSBO, ReadImage, ReadImage, ReadImage, ReadImage, ReadImage,
@@ -691,6 +692,14 @@ bool Restir::cloud(Command& c, Geometry& geo, u32 mode) {
     cloudSerial = serial;
     cloudMode = mode;
     return true;
+}
+void Restir::projectSun(VkCommandBuffer cb, Geometry& geo, const Inputs& v) {
+    auto offset = TextureCache::offset(TextureCache::skyTile);
+    VkDescriptorBufferInfo field{geo.textures.atlas.buffer, offset, 16384 * 4};
+    VkDescriptorImageInfo wrap{linearRepeat, {}, {}};
+    computeBarrier(d, cb);
+    solarMask.run(cb, 8, 8, {v.lighting, v.solarMask[0], v.solarMask[1], wrap, field}, nullptr);
+    computeBarrier(d, cb);
 }
 bool Restir::assign(Command& c) {
     if (!emitters.pipeline || !width)
@@ -884,6 +893,14 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
         c.stats.lateCloud += lateCloud;
         if (timing)
             d.trace.stamp(d, c, GpuPass::Aerial, true);
+        if (authoredClouds && v.solarMask[0].image.imageView && v.solarMask[1].image.imageView &&
+            mode != 14) {
+            if (c.trace)
+                d.trace.begin(d, c, "pt-solar-mask", "64x64");
+            projectSun(cb, geo, v);
+            if (c.trace)
+                d.trace.end(d, c);
+        }
         if (c.trace)
             d.trace.begin(d, c, "pt-aerial", "64x36x32");
         aerial.run(cb, 32, 36,

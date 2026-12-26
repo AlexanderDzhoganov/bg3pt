@@ -2783,6 +2783,12 @@ struct SceneTest {
             clear(cloud, {});
             require(restir.cloud(c, geo, mode), "cloud dispatch");
             auto cb = c.handle;
+            if (v.solarMask[0].image.imageView) {
+                restir.projectSun(cb, geo, v);
+                // The same cloud frame can be reused while the next one is
+                // being recorded. Projection must not compound attenuation.
+                restir.projectSun(cb, geo, v);
+            }
             barrier(d, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
             VkBufferImageCopy copy{};
@@ -2813,6 +2819,30 @@ struct SceneTest {
             return std::array<u32, 11>{pix[0],  pix[3],  bits[2], bits[3], bits[4],       bits[5],
                                        bits[6], bits[7], bits[8], bits[9], bits[10] >> 24};
         };
+        {
+            std::array<Vec, 10> saved;
+            std::copy_n(world + 13, saved.size(), saved.begin());
+            v.solarMask[0] = {ReadImage, field.descriptor()};
+            v.solarMask[1] = {ReadImage, depth.descriptor()};
+            world[13] = {0, 0, .25f, .8f};
+            world[15][2] = 0;
+            world[17] = world[18] = {0, 1, 0, 0};
+            world[19] = world[21] = {0, 0, 900000, .0001f};
+            world[20] = world[22] = {};
+            auto transmission = [&](float cover) { return std::bit_cast<float>(run(cover, 1, 8)[3]); };
+            require(std::abs(transmission(0) - .8f) < .001f, "directional mask blend");
+            world[13][2] = 1;
+            require(std::abs(transmission(0) - .2f) < .001f, "second mask independent of cloud volume");
+            world[21][2] = 0;
+            require(std::abs(transmission(0) - 1) < .001f, "invalid projection must retain traced cloud");
+            world[21][2] = 900000;
+            world[15][2] = .5f;
+            auto projected = transmission(1);
+            v.solarMask[0] = v.solarMask[1] = {};
+            auto raw = transmission(1);
+            require(std::abs(projected - (.1f + .1f * raw)) < .001f, "double-applied cloud shadow");
+            std::copy(saved.begin(), saved.end(), world + 13);
+        }
         auto empty = run(0, 1, 8);
         auto lit = run(1, 1, 8);
         auto again = run(1, 1, 8, true);

@@ -32,7 +32,7 @@ void main(uint2 t:SV_DispatchThreadID) {
         data[solar+8]=world.row[12];
         data[solar+9]=world.row[14];
         data[solar+10]=world.row[16];
-        data[solar+11]=world.row[18];
+        data[solar+11]=float4(world.row[18].xyz,(params.flags&8)!=0?cloudShadow(0,RAW_CLOUD_SHADOW):1);
         data[1]=float4(global.points,global.spots,global.count,params.frame);
         data[2]=float4(skyRadiance(float3(0,1,0)),params.history);
         data[3]=float4(params.mode,params.size,params.flags&255);

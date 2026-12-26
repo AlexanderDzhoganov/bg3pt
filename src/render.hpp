@@ -74,6 +74,7 @@ struct Inputs {
     u64 diffuseSerial{}, specularSerial{};
     Descriptor lighting, camera, viewport, params, scale, clusters, indices, lights, projectors;
     Descriptor normal, base, material, fiber, depth, diffuse, specular;
+    Descriptor solarMask[2];
     bool ambiguousFiber{};
     bool resolve(Device& d, const BoundSets& bound, const BoundSets* next = nullptr);
 };
@@ -145,7 +146,9 @@ struct Restir {
     Kernel indirect{d}, resolve{d}, refine{d}, continuation{d}, volume{d}, volumeFilter{d}, emitters{d};
     std::shared_ptr<MediumField> fogField;
     Kernel volumeGI{d}, volumeSmooth{d};
-    Kernel scatter{d}, atmosphere{d}, clouds{d}, cloudFilter{d}, aerial{d};
+    Kernel scatter{d}, atmosphere{d}, clouds{d}, cloudFilter{d}, aerial{d}, solarMask{d};
+    bool authoredClouds = envInt("BG3PT_AUTHORED_CLOUDS", 1) != 0;
+    void projectSun(VkCommandBuffer cb, Geometry& geo, const Inputs& v);
     GpuImage viewAir{d};
     struct Backdrop {
         VkDescriptorImageInfo image{};

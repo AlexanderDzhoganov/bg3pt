@@ -57,10 +57,10 @@ float3 skyRadiance(float3 direction) {
     // contains pre-exposed scattered light plus transmitted sky, no sun disk.
     return unpackRGBE(materialAtlas[SKY_START+skyIndex(direction)]);
 }
-float cloudTransmission(uint2 p) {
-    return asfloat(materialAtlas[SKY_START+CLOUD_SHADOW+p.y*SHADOW_WIDTH+p.x]);
+float cloudTransmission(uint2 p,uint start) {
+    return asfloat(materialAtlas[SKY_START+start+p.y*SHADOW_WIDTH+p.x]);
 }
-float cloudShadow(float3 position){
+float cloudShadow(float3 position,uint start=CLOUD_SHADOW){
     float3 d=world.row[0].xyz;
     const float cell=SHADOW_SPAN/SHADOW_WIDTH;
     float2 residual=world.row[6].xz-round(world.row[6].xz/cell)*cell;
@@ -68,8 +68,8 @@ float cloudShadow(float3 position){
     float2 xy=clamp((ground/SHADOW_SPAN+0.5)*SHADOW_WIDTH-0.5,0,SHADOW_WIDTH-1);
     uint2 lo=uint2(xy),hi=min(lo+1,SHADOW_WIDTH-1);
     float2 f=frac(xy);
-    float top=lerp(cloudTransmission(lo),cloudTransmission(uint2(hi.x,lo.y)),f.x);
-    float bottom=lerp(cloudTransmission(uint2(lo.x,hi.y)),cloudTransmission(hi),f.x);
+    float top=lerp(cloudTransmission(lo,start),cloudTransmission(uint2(hi.x,lo.y),start),f.x);
+    float bottom=lerp(cloudTransmission(uint2(lo.x,hi.y),start),cloudTransmission(hi,start),f.x);
     return lerp(top,bottom,f.y);
 }
 float3 clearSolarPower(){

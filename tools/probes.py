@@ -469,6 +469,7 @@ def summarize(directory, emitters, sample, require_dark=False, baseline=None, pe
         print("clear sun RGB and cloud transmission", show(data[SOLAR]))
         print("direct and atmospheric directions", show(data[SOLAR+1][:3]), show(data[SOLAR+6][:3]))
         print("atmosphere and cloud controls", show(data[SOLAR+4]))
+        print("cloud transmission before projection", show([data[SOLAR+11][3]]))
         print("solar tint and override", show(data[SOLAR+5]))
     print("zenith RGB and history flag", show(data[2]))
     print("point, spot, total, frame", show(data[1]))

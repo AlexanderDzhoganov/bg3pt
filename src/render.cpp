@@ -1,5 +1,6 @@
 #include "render.hpp"
 #include "affinity.hpp"
+#include <cmath>
 #include <thread>
 #ifdef _WIN32
 #include "ngx.hpp"
@@ -102,6 +103,32 @@ bool Inputs::resolve(Device& d, const BoundSets& bound, const BoundSets* next) {
         return x.buffer.buffer && x.buffer.range >= bytes &&
                (x.type == UBO || x.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC);
     };
+    // Optional sky masks are authored textures in the lighting set. A
+    // missing or placeholder-only pair keeps the traced volume column.
+    solarMask[0] = solarMask[1] = {};
+    if (uniform(lighting, 400)) {
+        if (auto rows = d.mapped(lighting.buffer, 400)) {
+            float mix[2];
+            std::memcpy(mix, rows + 13 * 16 + 8, sizeof(mix));
+            if (mix[1] > 0 && std::isfinite(mix[0]) && std::isfinite(mix[1])) {
+                bool populated = false;
+                for (u32 j = 0; j < 2; ++j) {
+                    const auto value = at(42 + j);
+                    auto view = lookup(d.views, value.image.imageView);
+                    auto img = view ? lookup(d.images, view->image) : nullptr;
+                    if (value.type != ReadImage || !img || view->type != VK_IMAGE_VIEW_TYPE_2D ||
+                        view->range.aspectMask != VK_IMAGE_ASPECT_COLOR_BIT ||
+                        !(img->usage & VK_IMAGE_USAGE_SAMPLED_BIT))
+                        break;
+                    solarMask[j] = value;
+                    if ((j ? mix[0] > 0 : mix[0] < 1) && img->size.width > 16 && img->size.height > 16)
+                        populated = true;
+                }
+                if (!populated || !solarMask[1].image.imageView)
+                    solarMask[0] = solarMask[1] = {};
+            }
+        }
+    }
     return image(normal, VK_FORMAT_R16G16_SFLOAT) && image(base, VK_FORMAT_R8G8B8A8_UNORM) &&
            image(material, VK_FORMAT_R8G8B8A8_UNORM) && image(fiber, VK_FORMAT_R8G8B8A8_UNORM) &&
            image(depth, VK_FORMAT_R32_SFLOAT) &&
@@ -774,6 +801,7 @@ void Renderer::present() {
                 option("glossy_roulette", &Restir::glossyRoulette);
                 option("compact", &Restir::compact);
                 option("queue_gi", &Restir::queueGI);
+                option("authored_clouds", &Restir::authoredClouds);
                 std::ifstream stride(dataDir() / "gi_stride");
                 u32 x, y;
                 if (stride >> x >> y && x >= 1 && x <= 3 && y >= 1 && y <= 3) {

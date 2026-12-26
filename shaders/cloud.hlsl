@@ -294,8 +294,12 @@ void main(uint2 xy:SV_DispatchThreadID) {
     if(xy.y>=frame.size.y) {
         xy.y-=frame.size.y;
         if(any(xy>=SKY_SIZE))return;
-        if(all(xy<SHADOW_WIDTH))
-            skyBuffer[CLOUD_SHADOW+xy.y*SHADOW_WIDTH+xy.x]=asuint(shadowColumn(xy));
+        if(all(xy<SHADOW_WIDTH)) {
+            uint col=xy.y*SHADOW_WIDTH+xy.x;
+            uint transmission=asuint(shadowColumn(xy));
+            skyBuffer[RAW_CLOUD_SHADOW+col]=transmission;
+            skyBuffer[CLOUD_SHADOW+col]=transmission;
+        }
         float3 view=skyDirection((xy+0.5)/SKY_SIZE);
         float4 cloud=traceCloud(view,xy,SKY_SIZE,frame.size.x*frame.size.y);
         uint cell=xy.y*SKY_SIZE.x+xy.x;
