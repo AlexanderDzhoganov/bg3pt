@@ -335,6 +335,13 @@ void checkMeshEviction() {
     auto* b = pool.acquire(geo, patch, 150, true);
     require(a && b && a != b && pool.find(first) == a && pool.find(patch) == b,
             "independent shadow casters displaced one another");
+    // All remaining large pages are cold. The 128-triangle page is live.
+    small->seen = 150;
+    patch.count = 2;
+    patch.vertex = 41;
+    auto* prop = pool.acquire(geo, patch, 150, true);
+    require(prop && prop != small && prop->capacity == 8192 && pool.find(first) == a,
+            "small caster declined despite idle room in retired pages");
 }
 void checkMaterialReuse() {
     Device device{};

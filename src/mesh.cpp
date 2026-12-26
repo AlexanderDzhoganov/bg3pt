@@ -834,8 +834,10 @@ RigidPool::Slot* RigidPool::acquire(Geometry& g, const Shape& s, u64 frame, bool
         // idle geometry first. Keep duplicates available under pressure.
         auto take = [&](Buckets& buckets, bool spare) {
             for (u32 size = count / 64; size < buckets.size(); ++size) {
-                if ((!pressure && size * 64 > count + count / 8) ||
-                    (caster && size * 64 > std::max(512u, 2 * count)))
+                // After a level change most idle pages can be much larger than
+                // the new props. Under pressure use the smallest available
+                // fit, including a large retired page for a small caster.
+                if (!pressure && size * 64 > count + count / 8)
                     return;
                 auto& bin = buckets[size];
                 while (!bin.empty()) {
