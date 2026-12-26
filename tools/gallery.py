@@ -12,6 +12,7 @@ import subprocess
 import time
 from pathlib import Path
 import re
+import statistics
 import struct
 import tempfile
 import zlib
@@ -223,6 +224,67 @@ def check_view(reference, candidate, name):
             f"and {matching} surfaces match. Retake the pair with the same camera.")
 
 
+def patch_colors(path, indices):
+    """Average a 15 × 15 display-space neighbourhood around each probe pixel."""
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise ValueError("Install Pillow to compare the displayed images") from exc
+    colors = {}
+    with Image.open(path) as image:
+        require(image.size == SIZE, f"Wrong image resolution in {path}")
+        rgb = image.convert("RGB")
+        for i in indices:
+            v, u = divmod(i, probes.WIDTH)
+            x = (2*u+1)*SIZE[0] // (2*probes.WIDTH)
+            y = (2*v+1)*SIZE[1] // (2*probes.HEIGHT)
+            patch = rgb.crop((x-7, y-7, x+8, y+8))
+            colors[i] = patch.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
+    return colors
+
+
+def compare_display(stock_path, stock, traced_path, traced):
+    """Compare final SDR images only around the same camera-visible surfaces."""
+    check_view(stock, traced, traced_path.name)
+    labels = {i: (kind, groups) for i, kind, groups, _ in probes.receiver_groups(traced, stock)}
+    require(labels, "No matched surfaces for display comparison")
+    reference = patch_colors(stock_path, labels)
+    candidate = patch_colors(traced_path, labels)
+
+    def luma(rgb):
+        r, g, b = rgb
+        return .2126*r + .7152*g + .0722*b
+
+    groups = {}
+    for i, (kind, names) in labels.items():
+        if kind == 5:
+            names.append("hair")
+        a, b = reference[i], candidate[i]
+        value = (luma(a), luma(b), *(y-x for x, y in zip(a, b)))
+        for key in ("all", *names):
+            groups.setdefault(key, []).append(value)
+    report = {}
+    for key, values in groups.items():
+        stock_y, traced_y, *rgb = zip(*values)
+        absolute = sorted(abs(x-y) for x, y in zip(stock_y, traced_y))
+        report[key] = dict(samples=len(values), stock_luma=round(statistics.fmean(stock_y), 2),
+                           traced_luma=round(statistics.fmean(traced_y), 2),
+                           mean_absolute=round(statistics.fmean(absolute), 2),
+                           p90_absolute=round(absolute[math.ceil(.9*len(values))-1], 2),
+                           rgb_change=[round(statistics.fmean(channel), 2) for channel in rgb])
+    return report
+
+
+def compare(images, evidence, reference, candidate):
+    def load(stem, mode):
+        require(re.fullmatch("[a-z0-9][a-z0-9-]*", stem), "Invalid capture name")
+        path = images / (stem + ".png")
+        check(path, evidence / stem, mode)
+        return path, probes.read(evidence / stem)
+
+    return compare_display(*load(reference, 0), *load(candidate, 8))
+
+
 def build(scenes, folder, evidence):
     """Only publish a complete set. Never remove unrelated output files."""
     result = []
@@ -278,9 +340,14 @@ if __name__ == "__main__":
             save.add_argument("--sections", action="store_true",
                               help="Save and verify fog depth profiles from BG3PT_PROBE_VOLUME=1")
     commands.add_parser("build").add_argument("scenes", type=Path)
+    report = commands.add_parser("compare", help="Compare final 4K DLAA images at matched surfaces")
+    report.add_argument("stock")
+    report.add_argument("traced")
     args = cli.parse_args()
     if args.action == "capture":
         capture(args.session, args.images, args.evidence, args.stem, args.mode, sections=args.sections)
+    elif args.action == "compare":
+        print(json.dumps(compare(args.images, args.evidence, args.stock, args.traced), indent=2))
     elif args.action == "record":
         require(re.fullmatch("[a-z0-9][a-z0-9-]*", args.stem), "Invalid capture name")
         check(args.images / (args.stem + ".png"), args.evidence / args.stem, args.mode, True)

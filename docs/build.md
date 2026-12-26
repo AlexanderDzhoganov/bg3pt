@@ -308,6 +308,14 @@ python3 tools/gallery.py build .local/scenes.json
 xdg-open out/screenshots/index.html
 ```
 
+To check what reaches the display after reconstruction and tone mapping, install Pillow and compare two recorded captures. Give the stock stem first, followed by the mode 8 stem.
+
+```bash
+python3 tools/gallery.py compare forest-dlaa-stock forest-dlaa
+```
+
+This checks both receipts and the camera before matching surface probes. Around each match it averages a 15 × 15 pixel patch in the final 8-bit RGB image. `stock_luma` and `traced_luma` use the Rec. 709 luma coefficients on those display values. `mean_absolute` and `p90_absolute` describe absolute luma differences. `rgb_change` is the mean traced value minus stock for each channel. Sunlight and material groups can overlap. Hair is also counted in the broader `thin` group. Check the sample counts before drawing conclusions about small objects. Use `tools/surface.py` for dense hair measurements. Use the result to locate differences, then inspect the slider and the linear lighting and fog reports. Poses, exposure, the interface and particles can change between captures. Keep the HUD hidden.
+
 In the gallery, select a location or use the arrow buttons to move between scenes. The `[` and `]` keys also switch scenes when the dropdown is closed and unfocused. Drag the divider to compare lighting at the same spot. At **1:1**, drag the image to pan and the gold handle to move the divider.
 
 A minimal `.local/scenes.json` contains an array of scenes.

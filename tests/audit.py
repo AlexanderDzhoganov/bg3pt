@@ -226,6 +226,44 @@ class TestGallery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "nonfinite"):
             gallery.verify(self.image, self.directory, 8)
 
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow compares displayed images")
+    def test_compare_after_reconstruction(self):
+        from PIL import Image
+
+        p = gallery.probes
+        baseline = [(0.,) * 4] * p.OFFSET + [
+            (0., 0., 10., 0.), (0., 1., 0., 1.), (.5, .2, .25, .6),
+            (1., 1., 1., 0.), (0.,) * 4, (1., .9, 10., 0.)
+        ] * (p.WIDTH * p.HEIGHT)
+        baseline[0] = (1, 1, 1, .5)
+        traced = baseline.copy()
+        # One matched sunlit surface and a matched shadow at opposite corners.
+        # Exclude every other sample via the material comparison alone.
+        for i in range(1, p.WIDTH * p.HEIGHT - 1):
+            traced[p.OFFSET + 6*i + 2] = (1.,) * 4
+        traced[p.OFFSET + 5] = (0.,) * 4
+        traced[-1] = (1., 0., 0., 2.)
+        baseline[-1] = (0., .9, 10., 0.)
+        baseline[-6] = traced[-6] = (0., 0., 10., 5.)
+        path = self.directory / "result.png"
+        patch = Image.new("RGB", gallery.SIZE)
+        patch.paste((74, 74, 74), (23, 23, 38, 38))
+        patch.paste((44, 44, 44), (3803, 2123, 3818, 2138))
+        patch.save(path)
+        result = gallery.compare_display(self.image, baseline, path, traced)
+        self.assertEqual(result["all"], dict(samples=2, stock_luma=64, traced_luma=59,
+                                            mean_absolute=15, p90_absolute=20, rgb_change=[-5]*3))
+        self.assertEqual(result["sunlit"]["rgb_change"], [10]*3)
+        self.assertEqual(result["shade"]["rgb_change"], [-20]*3)
+        self.assertEqual(result["hair"], result["thin"])
+        patch.paste((50, 64, 86), (3803, 2123, 3818, 2138))
+        patch.save(path)
+        colored = gallery.compare_display(self.image, baseline, path, traced)
+        self.assertEqual(colored["hair"]["rgb_change"], [-14, 0, 22])
+        traced[p.OFFSET+2] = traced[-4] = (1.,) * 4
+        with self.assertRaisesRegex(ValueError, "No matched surfaces"):
+            gallery.compare_display(self.image, baseline, path, traced)
+
     def test_compare_camera(self):
         def samples(x, z, kind=0):
             n = gallery.probes.WIDTH * gallery.probes.HEIGHT

@@ -419,6 +419,30 @@ def short_shadows(data, baseline):
     return sorted(result, key=lambda row: row[3])
 
 
+def receiver_groups(data, baseline):
+    """Classify matched surfaces using visibility in both captures."""
+    daylight = has_sun(data)
+    for i, ray, original, lit, reference, total, stock_total in _matched_receivers(data, baseline):
+        kind = ray[0][3]
+        visibility, ndotl, _, _ = original[5]
+        labels = []
+        # The exact sun direction can fall on either side of a moving
+        # shadow boundary. Require both captures to agree in each group.
+        if not daylight:
+            labels.append("no_sun")
+        elif visibility < 0:
+            labels.append("no_sun_mask")
+        elif visibility > .95 and ndotl > .2 and not ray[5][3]:
+            labels.append("sunlit")
+        elif (visibility < .05 and ray[5][3]) or (ndotl <= 0 and kind not in (4, 5)):
+            labels.append("shade")
+        if kind == 3:
+            labels.append("skin")
+        elif kind in (4, 5):
+            labels.append("thin")
+        yield i, kind, labels, (lit, reference, total, stock_total)
+
+
 def matched_lighting(data, baseline, *, aggregate=False):
     """Compare linear diffuse and total radiance on the same receivers.
 
@@ -432,25 +456,11 @@ def matched_lighting(data, baseline, *, aggregate=False):
     little or nothing while the surviving paths carry extra weight.
     """
     groups = collections.defaultdict(list)
-    daylight = has_sun(data)
-    for _, ray, original, lit, reference, total, stock_total in _matched_receivers(data, baseline):
-        kind = ray[0][3]
-        visibility, ndotl, _, _ = original[5]
-        ratio = (lit, reference, total, stock_total) if aggregate else (lit / reference, total / stock_total)
-        # The exact sun direction can fall on either side of a moving
-        # shadow boundary. Require both captures to agree in each group.
-        if not daylight:
-            groups["no_sun"].append(ratio)
-        elif visibility < 0:
-            groups["no_sun_mask"].append(ratio)
-        elif visibility > .95 and ndotl > .2 and not ray[5][3]:
-            groups["sunlit"].append(ratio)
-        elif (visibility < .05 and ray[5][3]) or (ndotl <= 0 and kind not in (4, 5)):
-            groups["shade"].append(ratio)
-        if kind == 3:
-            groups["skin"].append(ratio)
-        elif kind in (4, 5):
-            groups["thin"].append(ratio)
+    for _, _, names, values in receiver_groups(data, baseline):
+        lit, reference, total, stock_total = values
+        ratio = values if aggregate else (lit / reference, total / stock_total)
+        for name in names:
+            groups[name].append(ratio)
     if aggregate:
         result = {}
         for name, values in groups.items():
