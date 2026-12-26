@@ -39,10 +39,12 @@ SCENES = {
     "moonrise": ("Moonrise Towers", "SCL_Main_A:-164.6:22.1:-170.5"),
     "rivington": ("Rivington", "BGO_Main_A:4.7:45.1:-33.3"),
     "city": ("Lower City", "CTY_Main_A:68.9:40.1:23.2"),
+    "stairs": ("Lower City stairs", "CTY_Main_A:27.3:26.3:-76.1"),
     "park": ("Bloomridge Park", "CTY_Main_A:-99.2:29.9:-48.8"),
     "docks": ("Lower City docks", "CTY_Main_A:-230.3:4.6:-180.4"),
     "hope": ("House of Hope", "CTY_Main_A:-6529.0:5.5:2920.5"),
     "undercity": ("Undercity Ruins", "CTY_Main_A:-140.2:17.2:940.2"),
+    "pier": ("Undercity Ruins pier", "CTY_Main_A:-90.3:-31.1:1160.5"),
 }
 
 

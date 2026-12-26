@@ -162,6 +162,10 @@ class Locator(unittest.TestCase):
         self.assertEqual(levels, set(waypoint.LEVELS.values()))
         park = waypoint.route(waypoint.scene_destination("park"), ids)
         self.assertIn("TeleportToPosition(_Avatar, -99.200000, 29.900000, -48.800000", park)
+        for key, xyz in (("stairs", "27.300000, 26.300000, -76.100000"),
+                         ("pier", "-90.300000, -31.100000, 1160.500000")):
+            story = waypoint.route(waypoint.scene_destination(key), ids)
+            self.assertIn(f"TeleportToPosition(_Avatar, {xyz}", story)
         for key in ("", "park:", "../park", "CTY_Main_A:0:1:0"):
             with self.assertRaisesRegex(ValueError, "--list-scenes"):
                 waypoint.scene_destination(key)
