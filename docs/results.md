@@ -168,6 +168,14 @@ The table uses fresh pairs at native 3840 × 2160 with DLAA. Each measurement av
 
 For the throne room, one zoom step cleared a foreground beam in both views. The room remains too bright, particularly around the throne and pillars.
 
+### Cutaway trees in Blighted Village
+
+The cut end of a trunk looked almost black. The camera saw the stump, but many rays leaving it hit the inside of a complete tree supplied for shadows. For that pair of shadow shaders, first bounces and connections to reused GI samples now ignore the back faces of the hidden mesh. Direct shadows, visible geometry and other casters still work from both sides. A Vulkan test reverses the winding of a half plane and checks those cases separately.
+
+At 3840 × 2160 with DLAA, the 20 matched patches in columns 27–31 and rows 29–32 had mean display luma 13.77 before the change and 52.59 afterwards. The two stock captures measured 74.59 and 74.46. Against the latter, mean absolute error in this region fell from 62.97 to 24.58. All 16 matched probes on the cut surface still found a blocker towards the sun in both versions.
+
+This is a local improvement. Across 2,114 matched patches in the full view, mean absolute error changed from 15.75 to 15.89. The two stock captures differed by 0.56 on average. The stump remains darker than stock.
+
 ### Instance counts in diagnostic captures
 
 Of 47 frame traces with matching lighting probes, 24 had an instance count that differed from the recorded acceleration structure build. A draw worker could replace the CPU list before the probe read its size. In the village frame, for example, the trace showed 5,471 instances while the probe reported 5,722. This can assign blockers to the wrong group and affects earlier instance counts. The lighting rays themselves traversed the GPU scene.

@@ -104,6 +104,8 @@ Use `--scene monastery` for the waypoint outside Rosymorn and `--scene cloister`
 
 Use `--at-save` to take your test party to the first character's coordinates in another save. Only the destination comes from that file. Your starting save supplies the characters and story state. This is useful when comparing the same hair and armour across locations. `--file` alone loads the other party and story as well.
 
+For an indoor check in the Lower City, use `diabolist` to reach the room above Devil’s Fee and face the stairs. For daylight on hair, use `lodge` and turn the camera to see the party in profile against the woodwork on the balcony. Both locations can trigger encounters. The saved position does not include camera direction or zoom.
+
 For `--position`, supply the internal level ID and the three world coordinates from `tools/areas.py` in order. **Y is elevation**. The map shows only two coordinates. A location can be inaccessible or unsafe without the right quest state, and a scripted transition can redirect the party. Use a scene save for exact lighting, time of day, party and camera.
 
 The locator uses [level start events](https://docs.baldursgate3.game/index.php?title=LevelGameplayStarted), [party transfer](https://docs.baldursgate3.game/index.php?title=TeleportPartiesToLevelWithMovie), [waypoint targets](https://docs.baldursgate3.game/index.php?title=TeleportTo) and [world positions](https://docs.baldursgate3.game/index.php?title=TeleportToPosition). The waypoint list comes from the local game installation.
