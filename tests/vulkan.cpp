@@ -392,11 +392,18 @@ void checkDepthCoverage() {
     DepthCoverage history;
     auto first = history.begin(19);
     first->meshes.insert(10);
+    using Coverage = Command::Cutouts;
+    constexpr u64 sheet = Coverage::materialKey(12, true, false);
+    first->meshes.insert(sheet);
     require(!history.read(19), "incomplete depth record published");
     history.finish(first);
     auto next = history.begin(20);
     next->meshes.insert(20);
     require(history.read(19) == first && history.read(20) == first, "previous depth unavailable");
+    auto& masks = history.read(20)->meshes;
+    require(masks.contains(sheet) && !masks.contains(Coverage::materialKey(12, false, false)) &&
+                !masks.contains(Coverage::materialKey(12, true, true)),
+            "shared emitter mesh leaked its coverage into a different material");
     require(history.read(20, 50us) == first, "incomplete masks published on timeout");
     std::thread worker([&] {
         std::this_thread::sleep_for(1ms);

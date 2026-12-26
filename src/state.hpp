@@ -304,6 +304,12 @@ struct Command {
         }
     };
     struct Cutouts {
+        // Several effects share the same 96-index mesh. Their depth passes
+        // bind different UV and opacity controls. Do not carry a sheet's
+        // alpha test into another effect, even when it reuses that mesh.
+        static constexpr u64 materialKey(u64 key, bool sheet, bool dissolve) {
+            return key ^ (dissolve ? 0xf6725aa3a0b83aa3ull : sheet ? 0x3f98d7a38ad95ea1ull : 0ull);
+        }
         u64 frame{};
         struct Programs {
             std::shared_ptr<Shader> vs, fs;

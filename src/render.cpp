@@ -338,6 +338,7 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
         if (pair(0x99ec1fc85d14e593ull, 0x1308712ce8f72b67ull) ||
             pair(0xd243be1870c9851dull, 0x70970bd37fe57de3ull) ||
             pair(0x72cdf3494e529e56ull, 0xe9901924adae00d0ull) ||
+            pair(0x72cdf3494e529e56ull, 0xf4f7404816294b9bull) ||
             pair(0x72cdf3494e529e56ull, 0xe126cf7366915451ull))
             c.raster.alphaSource = Source::Albedo;
         else if (pair(0x2285e12bbe434fd2ull, 0x66af33c30a5e2f14ull) ||
@@ -346,7 +347,8 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
         else if (pair(0x8044841f04d01e8cull, 0x235b414c67412f63ull) ||
                  pair(0x48c0323ce1a0241aull, 0x7778b9d0631350c9ull))
             c.raster.alphaSource = Source::SkinnedProduct;
-        else if (pair(0x2285e12bbe434fd2ull, 0xf967a217ba8cdd7eull))
+        else if (pair(0x2285e12bbe434fd2ull, 0xf967a217ba8cdd7eull) ||
+                 pair(0xc7ad2ab8b9094cbaull, 0x1618c6cd8a10d0c2ull))
             c.raster.alphaSource = Source::Single;
         else if (pair(0xdaac07376f23119eull, 0xdf09306b830397eeull) ||
                  pair(0xc5ea9c07b02c6188ull, 0xedbd362d1ae864a7ull))
@@ -441,7 +443,7 @@ bool Renderer::beginDraw(Command& c, u32 vertices, u32 instances, u32 first, int
         if (indexed)
             key ^= (id(c.indices) + c.indexOffset) * 0x94d049bb133111ebull;
         key ^= (u64(first) << 32) ^ u32(offset) ^ (u64(vertices) * 1099511628211ull);
-        r.drawKey = key;
+        r.drawKey = key = Command::Cutouts::materialKey(key, r.particles, r.dissolve);
         if (r.prepass) {
             r.masks->meshes.insert(key);
             if (geo.textures.traceMasks) {
