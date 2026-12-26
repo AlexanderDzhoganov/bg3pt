@@ -9,7 +9,7 @@
 #include <fstream>
 
 namespace pt {
-bool Inputs::resolve(Device& d, const BoundSets& bound, const BoundSets* next) {
+bool Inputs::resolve(Device& d, const BoundSets& bound, const BoundSets* next, const BoundSets* third) {
     std::shared_lock lock(d.mutex);
     auto at = [&](u32 binding) { return bound.read(d, 1, binding); };
     lighting = bound.read(d, 0, 1);
@@ -25,23 +25,45 @@ bool Inputs::resolve(Device& d, const BoundSets& bound, const BoundSets* next) {
     base = at(2);
     material = at(3);
     fiber = at(4);
+    profiles = {};
     if (next) {
-        // Variant 1 supplies an explicit strand view. It must light exactly
-        // the same inputs into the same targets as the deferred variant 0.
-        for (u32 slot : {1u, 2u, 3u, 5u, 10u, 11u}) {
-            auto a = at(slot), b = next->read(d, 1, slot);
-            if (a.image.imageView != b.image.imageView || a.image.imageLayout != b.image.imageLayout)
+        // The postponed variants must use the same camera and light
+        // targets. Check the actual views, including the strand attachment
+        // supplied by variant 1, before trusting variant 2's material table.
+        auto matches = [&](const BoundSets& other, u32 slot) {
+            auto a = slot == 4 ? fiber : at(slot), b = other.read(d, 1, slot);
+            return a.type == b.type && a.image.imageView == b.image.imageView &&
+                   a.image.imageLayout == b.image.imageLayout;
+        };
+        auto sameTarget = [&](const BoundSets& other) {
+            auto b = other.read(d, 0, 2).buffer;
+            if (camera.buffer.buffer != b.buffer || camera.buffer.offset != b.offset ||
+                camera.buffer.range != b.range)
                 return false;
-        }
+            for (u32 slot : {1u, 2u, 3u, 4u, 5u, 10u, 11u})
+                if (!matches(other, slot))
+                    return false;
+            return true;
+        };
         fiber = next->read(d, 1, 4);
         if (!fiber.image.imageView || fiber.image.imageLayout != material.image.imageLayout ||
             fiber.image.imageView == base.image.imageView ||
-            fiber.image.imageView == material.image.imageView)
+            fiber.image.imageView == material.image.imageView || !sameTarget(*next) ||
+            (third && !sameTarget(*third)))
             return false;
+        if (third) {
+            auto candidate = third->read(d, 1, 28);
+            auto b = lookup(d.buffers, candidate.buffer.buffer);
+            constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+            if (candidate.type == SSBO && candidate.buffer.offset == 0 &&
+                candidate.buffer.range == profileBytes && b && b->size == profileBytes &&
+                (b->usage & usage) == usage)
+                profiles = candidate;
+        }
     }
     // The first indirect dispatch (offset zero) omits set 1 binding 4.
     // Later variants bind the fourth colour attachment of the same G-buffer
-    // there. The replacement runs once, before any of those variants. Match
+    // there. For diagnostic paths without a later variant match
     // the three *actual* sibling views, never just the extent or format.
     if (!fiber.image.imageView && normal.image.imageView && base.image.imageView &&
         material.image.imageView && material.image.imageLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
@@ -73,10 +95,8 @@ bool Inputs::resolve(Device& d, const BoundSets& bound, const BoundSets* next) {
             fiber.type = ReadImage;
             fiber.image = {VK_NULL_HANDLE, g[3], material.image.imageLayout};
         }
-        if (ambiguous) {
-            ambiguousFiber = true;
+        if (ambiguous)
             return false;
-        }
     }
     depth = at(5);
     diffuse = at(10);
@@ -584,26 +604,36 @@ bool Renderer::replacesFill(VkBuffer buffer) const {
     auto b = lookup(d.buffers, buffer);
     return b && b->size == 4 && b->serial && b->serial == assignmentCounter.load();
 }
+void Command::deferCluster(VkBuffer arguments) {
+    if (!deferred) {
+        deferred = std::make_unique<Cluster>();
+        deferred->arguments = arguments;
+    }
+    deferred->pending[deferred->count++] = {compute, csSets};
+}
+
 void Command::flushCluster(Device& d) {
     if (!deferred)
         return;
-    // Unrecognized sequence or rejected replacement. Replay the postponed
-    // stock dispatch with its own dynamic offsets, then restore the caller.
-    std::swap(compute, deferred->pipeline);
-    std::swap(csSets, deferred->sets);
-    restoreCompute(d, *this);
-    d.vk.CmdDispatchIndirect(handle, deferred->arguments, 0);
-    ++stats.stock;
-    std::swap(compute, deferred->pipeline);
-    std::swap(csSets, deferred->sets);
+    // Unrecognized sequence or rejected replacement. Replay in order,
+    // with each dispatch's dynamic offsets, then restore the caller.
+    for (u32 j = 0; j < deferred->count; ++j) {
+        auto& pending = deferred->pending[j];
+        std::swap(compute, pending.pipeline);
+        std::swap(csSets, pending.sets);
+        restoreCompute(d, *this);
+        d.vk.CmdDispatchIndirect(handle, deferred->arguments, j * sizeof(VkDispatchIndirectCommand));
+        ++stats.stock;
+        std::swap(compute, pending.pipeline);
+        std::swap(csSets, pending.sets);
+    }
     restoreCompute(d, *this);
     deferred.reset();
 }
 
 bool Renderer::dispatch(Command& c, bool indirect, VkDeviceSize offset, VkBuffer arguments,
                         VkExtent3D counts) {
-    if (c.deferred &&
-        (!indirect || offset != 12 || c.program != Program::Cluster || c.deferred->arguments != arguments))
+    if (c.deferred && (!indirect || c.program != Program::Cluster || !c.deferred->accepts(arguments, offset)))
         c.flushCluster(d);
     if (failed.load())
         return false;
@@ -672,15 +702,20 @@ bool Renderer::dispatch(Command& c, bool indirect, VkDeviceSize offset, VkBuffer
         c.replaced = false;
         if (!mode.load() || (!raw && !geo.ready.load()))
             return false;
-        Inputs v{};
-        bool complete = c.deferred ? v.resolve(d, c.deferred->sets, &c.csSets) : v.resolve(d, c.csSets);
-        if (!complete && v.ambiguousFiber && arguments && c.compute && !c.deferred && !raw) {
-            // The cluster worker can get here before the G-buffer worker
-            // even begins its pass. Use the very next dispatch's binding,
-            // without a CPU wait or guessing from last frame's camera.
-            c.deferred = std::make_unique<Command::Cluster>(Command::Cluster{c.compute, arguments, c.csSets});
+        // The three consecutive variants supply the target views, strand
+        // attachment and material table respectively. Keep the original
+        // bindings for replay until we can replace all three together.
+        if (!raw && arguments && c.compute &&
+            (!c.deferred || c.deferred->count < c.deferred->pending.size())) {
+            c.deferCluster(arguments);
             return true;
         }
+        Inputs v{};
+        if (c.deferred && c.deferred->count != c.deferred->pending.size())
+            return false;
+        bool complete =
+            c.deferred ? v.resolve(d, c.deferred->pending[0].sets, &c.deferred->pending[1].sets, &c.csSets)
+                       : v.resolve(d, c.csSets);
         if (raw && complete && !matches(v.width, v.height)) {
             log("diagnostic input %ux%u without reconstruction", v.width, v.height);
             resolution(v.width, v.height, false);
@@ -709,11 +744,9 @@ bool Renderer::dispatch(Command& c, bool indirect, VkDeviceSize offset, VkBuffer
             specularSerial.store(v.specularSerial);
         }
         if (c.deferred) {
+            drops += c.deferred->count;
+            c.stats.skips += c.deferred->count;
             c.deferred.reset();
-            ++drops;
-            ++c.stats.skips;
-            if (c.trace || shouldReportInputs(c))
-                log("resolved competing strand views from cluster 1 frame=%llu", id(d.frame.load()));
         }
         c.replaced = true;
         c.stats.mode = mode.load();

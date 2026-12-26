@@ -17,10 +17,11 @@ static const uint CLOUD_TRANSMISSION=CLOUD_FRONT+8192;
 static const uint CLOUD_SKY=CLOUD_TRANSMISSION+8192;
 static const uint SHADOW_WIDTH=64;
 static const float SHADOW_SPAN=4096;
-// The last 8K words of the sky tile are unused by the environment.
-// Reserve one grid for local detail in authored sunlight masks.
+// The last 8K words hold one fine shadow grid and 256 material
+// profiles of four float4 rows each.
 static const uint NEAR_CLOUD_SHADOW=CLEAR_START+CLOUD_SKY+8192;
 static const float NEAR_SHADOW_SPAN=256;
+static const uint PROFILE_START=SKY_START+NEAR_CLOUD_SHADOW+SHADOW_WIDTH*SHADOW_WIDTH;
 float2 shadowAnchor(float2 eye,float span){
     const float cell=span/SHADOW_WIDTH;
     return round(eye/cell)*cell;

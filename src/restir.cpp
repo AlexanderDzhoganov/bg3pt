@@ -978,6 +978,16 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
                 VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
     p.cookieCount = cookieCount = geo.textures.uploadCookies(c, linearClamp);
+    // Keep the 32-descriptor resolve within the Vulkan push-descriptor
+    // budget. The tail of the reserved sky tile is outside both shadow
+    // grids. Copy this frame's raw material coefficients, never light.
+    static_assert(TextureCache::skyTile <= TextureCache::large);
+    const auto tableEnd = TextureCache::offset(TextureCache::skyTile + 1);
+    auto& atlas = geo.textures.atlas;
+    if (v.profiles.buffer.buffer && atlas.size >= tableEnd)
+        p.flags |= 128u;
+    if (c.trace)
+        log("transmission profiles=%u frame=%llu", u32((p.flags & 128u) != 0), id(frame - 1));
     // The forward command buffer can be recorded before this one on a
     // different thread. Submit the frame index and dimensions in GPU order.
     constexpr auto queueStages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
@@ -985,7 +995,11 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
         VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
     barrier(d, cb, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | queueStages,
             VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_ACCESS_TRANSFER_WRITE_BIT);
+            VK_ACCESS_TRANSFER_WRITE_BIT | ((p.flags & 128u) ? VK_ACCESS_TRANSFER_READ_BIT : 0));
+    if (p.flags & 128u) {
+        const VkBufferCopy copy{0, tableEnd - Inputs::profileBytes, Inputs::profileBytes};
+        d.vk.CmdCopyBuffer(cb, v.profiles.buffer.buffer, atlas.buffer, 1, &copy);
+    }
     d.vk.CmdUpdateBuffer(cb, parameters.buffer, 0, sizeof(p), &p);
     // Keep Y in sync with workRows() for images above 4,194,304 pixels.
     const u32 rows = groups(width * height, 128 * 32768);

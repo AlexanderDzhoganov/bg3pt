@@ -372,6 +372,11 @@ VkResult VKAPI_CALL onCreateBuffer(VkDevice device, const VkBufferCreateInfo* pC
         if (info.usage & VK_BUFFER_USAGE_INDEX_BUFFER_BIT)
             info.size = (info.size + 3) & ~VkDeviceSize(3);
     }
+    // A material profile holds four float4 rows. Make a GPU-only copy
+    // possible for the exact table shape. Keep stock usage on failure.
+    if (d.renderer && !info.flags && !info.pNext && info.size == Inputs::profileBytes &&
+        info.usage == (VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT))
+        info.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     auto r = d.vk.CreateBuffer(device, &info, pAllocator, pBuffer);
     if (r != VK_SUCCESS && info.usage != pCreateInfo->usage) {
         info = *pCreateInfo;

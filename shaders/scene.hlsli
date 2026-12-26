@@ -74,6 +74,43 @@ bool project(float3 p,out uint2 pixel) {
     pixel=min(uint2(saturate(uv)*params.size),params.size-1);
     return d>cam.row[12].x && all(uv>=0) && all(uv<1);
 }
+// A thin surface receives light on either side. Keep the same response
+// for direct lighting, primary GI and diffuse paths continued at a hit.
+static const float thinTransmission=0.43;
+#ifdef BG3PT_FIBER
+#include "sky_layout.hlsli"
+float4 profileRow(uint i){
+    return asfloat(uint4(materialAtlas[i],materialAtlas[i+1],materialAtlas[i+2],materialAtlas[i+3]));
+}
+float3 sheetTransmission(float4 layer,float3 albedo) {
+    uint i=PROFILE_START+16u*uint(round(saturate(layer.r)*255));
+    float4 radius=profileRow(i);
+    float3 tint=profileRow(i+4).rgb;
+    float2 range=profileRow(i+8).xy;
+    // Unused entries can contain NaNs. Never turn a missing material
+    // into an opaque leaf or poison a reservoir with its coefficients.
+    if(!all(isfinite(radius)) || !all(isfinite(tint)) || !all(isfinite(range)) ||
+       radius.w<=0 || any(radius.xyz<0) || any(tint<0))return thinTransmission;
+    // Integral of the normalized Burley diffusion profile outside a
+    // disk of radius t. The texture describes thickness within an
+    // authored interval. The table stores a radius of about ten
+    // diffusion lengths in each channel, and a quarter-strength tint.
+    float t=max(0,range.x+range.y*layer.b);
+    float3 lengthScale=radius.xyz*(0.1*radius.w);
+    float3 tail=exp(-t/max(1e-4,3*lengthScale));
+    float3 through=saturate(tint*tail*(3+tail*tail));
+    // The diffuse albedo modulates both hemispheres. Reserve the front
+    // reflectance first so their sum cannot exceed the available flux.
+    return min(through,(1-albedo)/max(1e-4,albedo));
+}
+#endif
+float3 throughSheet(Surface s){
+#ifdef BG3PT_FIBER
+    if(s.kind==4)return float3(f16tof32(s.fiber&65535),f16tof32(s.fiber>>16),s.scatter);
+#endif
+    return thinTransmission;
+}
+
 Surface surfaceAt(uint2 pixel) {
     Surface s;
     float z=depth[pixel];
@@ -85,17 +122,23 @@ Surface surfaceAt(uint2 pixel) {
     s.v=safeNormal(-s.p);
     s.channel=(tags>>4)&7;
     s.kind=tags&7;
+    float3 color=base[pixel].rgb;
 #ifdef BG3PT_FIBER
     s.fiber=0;
     s.scatter=0;
-    [branch] if(s.kind>=5){
+    [branch] if(s.kind==4){
+        float3 through=thinTransmission;
+        [branch] if(params.flags&128u)through=sheetTransmission(fiberData[pixel],color);
+        // Share the two strand registers. A hit is either a sheet or a fiber.
+        s.fiber=f32tof16(through.r)|(f32tof16(through.g)<<16);
+        s.scatter=through.b;
+    }else if(s.kind>=5){
         uint4 bytes=uint4(round(saturate(fiberData[pixel])*255));
         s.fiber=bytes.r|(bytes.g<<8)|(bytes.b<<16)|(bytes.a<<24);
         s.scatter=m.z;
     }
 #endif
     float metal=s.kind==5?0:m.z;
-    float3 color=base[pixel].rgb;
     s.diffuse=color*(1-metal);
     s.f0=lerp(0.16*m.y*m.y,color,metal);
     s.rough=clamp(m.x,0.07,1);
@@ -119,10 +162,10 @@ bool consistent(Surface s, float z,uint oct,uint kind,bool temporal){
 }
 float offsetFor(float3 p){return clamp(0.00016*length(p),0.002,0.055);}
 
-// The same thin-sheet lobe is available to direct, primary GI and
-// continuation samples. Offset a transmitted ray onto its outgoing side.
-static const float thinTransmission=0.43;
+// A reprojected pilot only stores the surface class. Preserve the same
+// proposal support there, even when the new leaf has a different thickness.
 float backProbability(Surface s){return (s.kind==4||s.kind==5)?0.3:0;}
+// Offset a transmitted ray onto its outgoing side.
 float3 pathOrigin(Surface s,float3 direction){
     float side=dot(direction,s.n)<0?-1:1;
     return s.p+s.n*(offsetFor(s.p)*side);
@@ -229,7 +272,7 @@ Lobes bsdf(Surface s,float3 l) {
     float a=s.rough*s.rough;
     float3 fresnel=s.f0+(1-s.f0)*fifth(1-vH);
     float scatter=diffuseResponse(s.rough,nV,nl,sq(vH));
-    float trans=(s.kind==4||s.kind==5)?max(0,-nL)*thinTransmission:0;
+    float3 trans=(s.kind==4||s.kind==5)?max(0,-nL)*throughSheet(s):0;
     float lambdaL=nV*sqrt(lerp(nl*nl,1,a*a));
     float lambdaV=nl*sqrt(lerp(nV*nV,1,a*a));
     float visibility=0.5/max(0.00001,lambdaL+lambdaV);

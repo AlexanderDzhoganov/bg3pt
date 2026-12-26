@@ -100,8 +100,10 @@ struct Inputs {
     Descriptor lighting, camera, viewport, params, scale, clusters, indices, lights, projectors;
     Descriptor normal, base, material, fiber, depth, diffuse, specular;
     Descriptor solarMask[2];
-    bool ambiguousFiber{};
-    bool resolve(Device& d, const BoundSets& bound, const BoundSets* next = nullptr);
+    static constexpr u32 profileBytes = 256 * 64;
+    Descriptor profiles;
+    bool resolve(Device& d, const BoundSets& bound, const BoundSets* next = nullptr,
+                 const BoundSets* third = nullptr);
 };
 
 struct Guides {

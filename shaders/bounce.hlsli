@@ -89,7 +89,10 @@ bool sampleContinuation(Surface bounce,inout uint rng,float importance,out Conti
 #endif
         float response=diffuseResponse(bounce.rough,max(0.035,dot(bounce.n,bounce.v)),
                                        saturate(dot(l,bounce.n)),saturate(0.5+0.5*dot(l,bounce.v)));
-        response=transmitted?thinTransmission/max(1e-6,back):response/(1-back);
+        if(transmitted){
+            albedo*=throughSheet(bounce);
+            response=rcp(max(1e-6,back));
+        }else response/=1-back;
 #ifdef BG3PT_FIBER
         if(bounce.kind==5){
             albedo=fiberResponse(bounce,l).diffuse;

@@ -407,11 +407,20 @@ struct Command {
     Program program{};
     bool replaced{};
     struct Cluster {
-        VkPipeline pipeline;
-        VkBuffer arguments;
-        BoundSets sets;
+        struct Binding {
+            VkPipeline pipeline{};
+            BoundSets sets;
+        };
+        VkBuffer arguments{};
+        std::array<Binding, 2> pending;
+        u32 count{};
+
+        bool accepts(VkBuffer buffer, VkDeviceSize offset) const {
+            return buffer == arguments && offset == count * sizeof(VkDispatchIndirectCommand);
+        }
     };
     std::unique_ptr<Cluster> deferred;
+    void deferCluster(VkBuffer);
     void flushCluster(Device&);
     FrameCounts stats;
     // Retain every resolution referenced by this recording until a legal

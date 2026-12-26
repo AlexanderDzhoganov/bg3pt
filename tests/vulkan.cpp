@@ -22,6 +22,63 @@ void VKAPI_CALL beginExpectedPass(VkCommandBuffer, const VkRenderPassBeginInfo* 
             "delayed pass lost its original clear");
     ++forwardedClears;
 }
+// A failed signature must restore both the ordering and the dynamic offsets
+// of every skipped dispatch, even if a different pipeline is active now.
+void checkClusterReplay() {
+    struct Record {
+        VkPipeline pipeline{};
+        u32 offset{};
+        std::vector<std::array<uintptr_t, 3>> calls;
+    } record;
+    auto d = std::make_unique<Device>();
+    d->vk.CmdBindPipeline = [](VkCommandBuffer cb, VkPipelineBindPoint, VkPipeline pipeline) {
+        reinterpret_cast<Record*>(cb)->pipeline = pipeline;
+    };
+    d->vk.CmdBindDescriptorSets = [](VkCommandBuffer cb, VkPipelineBindPoint, VkPipelineLayout, u32, u32,
+                                     const VkDescriptorSet*, u32 n, const u32* offsets) {
+        require(n == 1, "cluster replay lost dynamic offsets");
+        reinterpret_cast<Record*>(cb)->offset = *offsets;
+    };
+    d->vk.CmdDispatchIndirect = [](VkCommandBuffer cb, VkBuffer buffer, VkDeviceSize offset) {
+        auto& r = *reinterpret_cast<Record*>(cb);
+        require(buffer == reinterpret_cast<VkBuffer>(uintptr_t(19)),
+                "cluster replay used the wrong argument buffer");
+        r.calls.push_back({uintptr_t(r.pipeline), r.offset, uintptr_t(offset)});
+    };
+    auto renderer = std::make_unique<Renderer>(*d);
+    renderer->raw = false;
+    renderer->mode = 8;
+    renderer->geo.ready = 1;
+    Command c{};
+    c.program = Program::Cluster;
+    c.handle = reinterpret_cast<VkCommandBuffer>(&record);
+    auto bind = [&](uintptr_t id) {
+        c.compute = reinterpret_cast<VkPipeline>(id);
+        auto& slot = c.csSets.slots[0];
+        slot.handle = reinterpret_cast<VkDescriptorSet>(id);
+        slot.layout = reinterpret_cast<VkPipelineLayout>(id);
+        slot.offsets = {u32(id * 256)};
+    };
+    auto arguments = reinterpret_cast<VkBuffer>(uintptr_t(19));
+    bind(1);
+    require(renderer->dispatch(c, true, 0, arguments), "cluster 0 not postponed");
+    bind(2);
+    require(renderer->dispatch(c, true, 12, arguments), "cluster 1 not postponed");
+    bind(3);
+    require(!renderer->dispatch(c, true, 24, arguments), "invalid G-buffer accepted");
+    c.flushCluster(*d);
+    require(record.calls == decltype(record.calls){{1, 256, 0}, {2, 512, 12}} && c.stats.stock == 2 &&
+                !c.deferred && uintptr_t(record.pipeline) == 3 && record.offset == 768 &&
+                c.compute == record.pipeline,
+            "cluster replay changed the caller or order");
+    bind(4);
+    require(renderer->dispatch(c, true, 0, arguments), "second cluster 0 not postponed");
+    bind(5);
+    require(!renderer->dispatch(c, true, 12, reinterpret_cast<VkBuffer>(uintptr_t(20))) && !c.deferred &&
+                c.stats.stock == 3 && record.calls.back() == std::array<uintptr_t, 3>{4, 1024, 0} &&
+                record.offset == 1280,
+            "different indirect buffer did not interrupt the sequence");
+}
 void checkPacing() {
     using namespace std::chrono_literals;
     FramePacer p;
@@ -1032,6 +1089,29 @@ struct SceneTest {
             return input.resolve(d, sets, &next) && input.fiber.image.imageView == primaryFiber->view;
         };
         require(resolveNext(), "next cluster did not disambiguate strand views");
+        BoundSets third = next;
+        auto setThird = reinterpret_cast<VkDescriptorSet>(uintptr_t(156));
+        auto table = reinterpret_cast<VkBuffer>(uintptr_t(157));
+        third.slots[1].handle = setThird;
+        auto& finalBindings = d.sets[setThird].bindings;
+        finalBindings = nextBindings;
+        auto& source = d.buffers[table];
+        source.size = Inputs::profileBytes;
+        source.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        Inputs resolved{};
+        auto readProfiles = [&] { return resolved.resolve(d, sets, &next, &third); };
+        require(readProfiles() && !resolved.profiles.buffer.buffer, "missing table must retain the default");
+        finalBindings[28] = {SSBO, {}, {table, 0, Inputs::profileBytes}};
+        require(readProfiles() && resolved.profiles.buffer.buffer == table, "material table missing");
+        finalBindings[28].buffer.range -= 4;
+        require(readProfiles() && !resolved.profiles.buffer.buffer, "short material table accepted");
+        finalBindings[28].buffer.range += 4;
+        source.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        require(readProfiles() && !resolved.profiles.buffer.buffer, "unsupported table copy");
+        finalBindings[4].image.imageView = primaryMaterial->view;
+        require(!readProfiles(), "table on an unrelated strand view accepted");
+        d.buffers.erase(table);
+        d.sets.erase(setThird);
         std::swap(nextBindings[10], nextBindings[11]);
         require(!resolveNext(), "deferred cluster accepted different lighting targets");
         std::swap(nextBindings[10], nextBindings[11]);
@@ -5865,6 +5945,61 @@ struct SceneTest {
         clear(*primaryMaterial, {128.f / 255, 0, 0, 0});
         f.submit();
     }
+    // The highest valid profile abuts the end of the sky tile. Vary the
+    // thickness, tint and table contents at a fixed surface and sun.
+    void sheetScene(double opaqueSky, double thinSky) {
+        GpuBuffer profiles{d};
+        require(profiles.create(Inputs::profileBytes,
+                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true),
+                "profile staging");
+        auto data = static_cast<Vec*>(profiles.ptr);
+        std::memset(data, 0xff, Inputs::profileBytes); // Unused entries contain NaNs.
+        auto sun = world[0];
+        world[0] = {0, 0, 1, 0};
+        auto setup = [&](float thickness, float selector = 1) {
+            f.begin();
+            clear(*primaryMaterial, {128.f / 255, 0, 0, 4.f / 255});
+            clear(*primaryFiber, {selector, 0, thickness, 0});
+            f.submit();
+        };
+        auto center = [&] {
+            render(6);
+            auto pixel = static_cast<u32*>(readback.ptr)[(h / 2) * w + w / 2];
+            return std::pair{red(pixel), red(pixel >> 11)};
+        };
+        setup(0);
+        auto fallback = center();
+        require(fallback.first > .01 && fallback.second == fallback.first, "sheet fallback missing");
+        v.profiles = {SSBO, {}, profiles.descriptor()};
+        require(center() == fallback, "NaN profile did not use the fallback");
+        auto last = data + 255 * 4;
+        last[0] = {1, 1, .5f, 10};
+        last[1] = {.2f, .1f, .05f, 0};
+        last[2] = {0, 3, 0, 0};
+        auto open = center();
+        require(std::abs(open.first / fallback.first - .8 / .43) < .04 &&
+                    std::abs(open.second / open.first - .5) < .01,
+                "sheet profile tint");
+        setup(1);
+        auto thick = center();
+        auto target = .25 * (std::exp(-3.) + 3 * std::exp(-1.));
+        std::cout << "profile transmission " << open.first << " thick " << thick.first << " reference ratio "
+                  << target << "\n";
+        require(std::abs(thick.first / open.first - target) < .01, "thickness outside diffusion profile");
+        setup(0);
+        last[1] = {};
+        require(center().first == 0, "table update retained transmission");
+        render(7, 8);
+        require(std::abs(average() - opaqueSky) < .08 * opaqueSky, "opaque profile GI");
+        last[1] = {.2f, .1f, .05f, 0};
+        render(7, 8);
+        double expected = opaqueSky + (thinSky - opaqueSky) * .8 / .43;
+        require(std::abs(average() - expected) < .08 * expected, "profile tint missing from sky GI");
+        setup(0, 0);
+        require(center() == fallback, "unrelated material read the last profile");
+        v.profiles = {};
+        world[0] = sun;
+    }
     // The effect of rotating a strand must survive compilation, push
     // descriptors, reservoir selection and output conversion. The card
     // itself stays fixed, so an isotropic response cannot pass.
@@ -6227,6 +6362,7 @@ double reference(int count) {
 } // namespace
 int main() try {
     checkPacing();
+    checkClusterReplay();
     checkTriangleOrder();
     checkWindInputs();
     checkWindOrder();
@@ -6375,6 +6511,8 @@ int main() try {
                       << "\n";
             require(std::abs(result - target) < 0.07 * target, "thin receiver indirect light");
         }
+        if (scene.geo.textures.enabled)
+            scene.sheetScene(expectedSky, skyReference(true));
         scene.fiberScene();
         scene.skySlats(expectedSky);
         scene.stripeScene();
