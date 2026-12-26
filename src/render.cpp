@@ -337,7 +337,8 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
         c.raster.alphaSource = Source::None;
         if (pair(0x99ec1fc85d14e593ull, 0x1308712ce8f72b67ull) ||
             pair(0xd243be1870c9851dull, 0x70970bd37fe57de3ull) ||
-            pair(0x72cdf3494e529e56ull, 0xe9901924adae00d0ull))
+            pair(0x72cdf3494e529e56ull, 0xe9901924adae00d0ull) ||
+            pair(0x72cdf3494e529e56ull, 0xe126cf7366915451ull))
             c.raster.alphaSource = Source::Albedo;
         else if (pair(0x2285e12bbe434fd2ull, 0x66af33c30a5e2f14ull) ||
                  pair(0x7ae3c74d121a9aadull, 0x2b802cc9790e77a0ull))

@@ -25,6 +25,11 @@ VertexLayout::Source source(Hash hash, u32& param) {
     case 0x3d5ace3c83edef98ull:
     case 0x487f8519d5bacc24ull:
         return VertexLayout::Heightfield;
+    // The corresponding Last Light draw uses a position at location 0,
+    // a per-instance 3x4 transform at 1..3 and a UV at 4. Culling can
+    // change the entire instance list without changing the triangle count.
+    case 0x78e96a7fd7d168eaull:
+    case 0xc7ad2ab8b9094cbaull:
     case 0x488ce6c59a1d5d21ull:
     case 0x7ae3c74d121a9aadull:
     case 0x2285e12bbe434fd2ull:
@@ -49,6 +54,7 @@ VertexLayout::Source source(Hash hash, u32& param) {
     case 0x67aec1d23effdb4dull:
         param = 0;
         return VertexLayout::Translated;
+    case 0x398b6a4d5b7cf62bull:
     case 0x8044841f04d01e8cull: // depth variant has UV at location 1
     case 0x48c0323ce1a0241aull:
     case 0x5b76d061f4ce7633ull:
@@ -85,6 +91,7 @@ WindInput windInput(Hash hash) {
     case 0xf3c7fc8a8509c18bull:
     case 0x5f34bc72c4d5e3e2ull:
         return {4, 0, 5};
+    case 0x30814b14e2ea52ccull:
     case 0x5baf143898c38983ull:
     case 0xbfa2a4ed38fbb5dcull:
         return {4, 1, 5};
@@ -93,6 +100,10 @@ WindInput windInput(Hash hash) {
     case 0xe7104c216b25cf7full:
     case 0x52594ba5b4d0dc8dull:
         return {3, 0, 4};
+    case 0xd94e0511dec7a414ull:
+    case 0xac2a7657ea925ae7ull:
+        return {0, 1, 5};
+    case 0xca9b042801992b90ull:
     case 0x84566665cfb73089ull:
     case 0x11b8a7e5d76e8320ull:
         return {0, 1, 4};

@@ -112,10 +112,12 @@ void checkWindInputs() {
     for (u32 j = 0; j < 3; ++j)
         attributes[j].location = j + 1;
     attributes[3].location = 0;
-    auto secondary = rigidLayout(ci, 0x5baf143898c38983ull);
-    require(secondary.kind == VertexLayout::Instances && secondary.wind && secondary.matrices == 1 &&
-                secondary.matrixOffset == 0 && secondary.uvFormat == 1,
-            "wind rows after controls");
+    for (auto hash : {0x5baf143898c38983ull, 0x30814b14e2ea52ccull}) {
+        auto secondary = rigidLayout(ci, hash);
+        require(secondary.kind == VertexLayout::Instances && secondary.wind && secondary.matrices == 1 &&
+                    secondary.matrixOffset == 0 && secondary.uvFormat == 1,
+                "wind rows after controls");
+    }
     for (u32 j = 0; j < 3; ++j)
         attributes[j].location = j;
     attributes[4] = {3, 0, VK_FORMAT_R32G32B32_SFLOAT, 0};
@@ -127,12 +129,22 @@ void checkWindInputs() {
     attributes[4].location = 0;
     for (u32 j = 0; j < 3; ++j)
         attributes[j].location = j + 1;
-    auto fixed = rigidLayout(ci, 0x488ce6c59a1d5d21ull);
-    auto translated = rigidLayout(ci, 0xce60e6d2b3982244ull);
-    require(fixed.kind == VertexLayout::Instances && translated.kind == VertexLayout::Translated &&
-                !fixed.wind && !translated.wind && translated.parameter == 32 && fixed.matrices == 1 &&
-                translated.matrices == 1 && fixed.uvFormat == 1 && translated.uvFormat == 1,
-            "affine forest instance layouts");
+    for (auto hash : {0xd94e0511dec7a414ull, 0xac2a7657ea925ae7ull, 0xca9b042801992b90ull}) {
+        attributes[3].location = hash == 0xca9b042801992b90ull ? 4u : 5u;
+        auto willow = rigidLayout(ci, hash);
+        require(willow.wind && willow.kind == VertexLayout::Instances && willow.position == 0 &&
+                    willow.matrices == 1 && willow.uvFormat == 1,
+                "instanced animated coverage with varying UV location");
+    }
+    attributes[3].location = 4;
+    for (auto hash : {0x488ce6c59a1d5d21ull, 0x78e96a7fd7d168eaull, 0xc7ad2ab8b9094cbaull}) {
+        auto fixed = rigidLayout(ci, hash);
+        auto translated = rigidLayout(ci, 0xce60e6d2b3982244ull);
+        require(fixed.kind == VertexLayout::Instances && translated.kind == VertexLayout::Translated &&
+                    !fixed.wind && !translated.wind && translated.parameter == 32 && fixed.matrices == 1 &&
+                    translated.matrices == 1 && fixed.uvFormat == 1 && translated.uvFormat == 1,
+                "affine forest instance layouts");
+    }
     for (u32 j = 0; j < 3; ++j)
         attributes[j].location = j;
     for (const auto& [hash, loc] : std::initializer_list<std::pair<Hash, u32>>{{0x3e54034ae387c1beull, 1},
