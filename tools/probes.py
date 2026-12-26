@@ -75,6 +75,15 @@ def draw_ranges(directory):
                 # An input offset alone cannot identify the owner's material.
                 return
             ordered = [[int(n) for n in group.split(",") if n] for group in order.groups()]
+        if " geom=wind " in line:
+            # Persistent wind BLAS offsets are relative to the same alpha
+            # base as the main cutout stream and bypass its permutation.
+            draw = re.search(r"DrawIndexed (\d+) (\d+) .* wind_base=(\d+) ", line)
+            if not draw:
+                raise ValueError("Incomplete wind draw")
+            vertices, instances, start = map(int, draw.groups())
+            name = line.split(" vs=")[1].split(" vb=")[0]
+            yield 1, start, start + vertices // 3 * instances, name
         if " geom=stream " not in line:
             continue
         end = [int(x) for x in re.search(r"ends=(\d+):(\d+)", line).groups()]
@@ -112,14 +121,28 @@ def draw_ranges(directory):
             start += size
 
 
-def missing_streams(data, ranges):
+def feedback_count(directory, data):
+    """Count the camera BLASes that use unpacked feedback before the rigid instances."""
+    trace = directory / "trace.txt"
+    if trace.exists():
+        text = trace.read_text()
+        # The opaque and masked tails are optional. Cloud and material
+        # flags in recent captures no longer indicate their presence.
+        build = re.search(r" pt-(?:build|refit) .* newMasked=(\d+) newOpaque=(\d+)", text)
+        if build:
+            return 1 + sum(int(n) > 0 for n in build.groups()) + text.count(" geom=wind ")
+    # Legacy captures predate the separate geometry counts in the trace.
+    return 1 + (int(data[3][3]) & 192).bit_count()
+
+
+def missing_streams(data, ranges, count=3):
     """Count fallback samples by the draw that supplied the deformed triangle."""
     missing = collections.Counter()
     for hit, (stream, triangle, instance, tile) in zip(data[BOUNCES:TERRAIN], data[OWNERS:CELLS]):
         if hit[0] != 4 or not int(hit[3]) & 8:
             continue
         if (stream not in (1, 2) or not 0 <= triangle < 2 ** 24 or int(triangle) != triangle
-                or instance not in (0, 1, 2) or not 0 <= tile < 4096 or int(tile) != tile):
+                or not 0 <= instance < count or int(instance) != instance or not 0 <= tile < 4096 or int(tile) != tile):
             raise ValueError("Invalid secondary triangle ownership")
         name = next((name for kind, a, b, name in ranges
                      if kind == stream - 1 and a <= triangle < b), "unmapped")
@@ -592,12 +615,12 @@ def summarize(directory, emitters, sample, require_dark=False, baseline=None, pe
     print("sun occluder by instance", collections.Counter(int(p[5][0]) for p in q if p[5][3]).most_common(10))
     ranges = list(draw_ranges(directory))
     blockers = collections.Counter()
-    missing = missing_streams(data, ranges)
+    feedback = feedback_count(directory, data)
+    missing = missing_streams(data, ranges, feedback)
     if missing:
         print("Unresolved stream materials", missing.most_common(12))
-    last_stream = (int(data[3][3]) & 192).bit_count()
     for pos, norm, base, diff, spec, hit in q:
-        if hit[0] > last_stream or not hit[3]:
+        if hit[0] >= feedback or not hit[3]:
             continue
         for kind, a, b, name in ranges:
             if kind == bool(hit[1]) and a <= hit[2] < b:

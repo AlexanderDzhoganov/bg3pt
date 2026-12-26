@@ -646,6 +646,29 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
                         batch.instanceBlock =
                             (placementKey(s, {}) ^ (b->serial * 0x9e3779b97f4a7c15ull) ^ desc.offset) | 1ull;
                     }
+                    // The camera still registers every instance to reject duplicate
+                    // offscreen casters, even when its last wind deformation can be used.
+                    if (g.wind.period && !r.casterPass && item.wind && s.tile &&
+                        r.vertexHash == 0xeb475ec69ad93357ull && layout.kind == VertexLayout::Translated &&
+                        (s.count == 329 || s.count == 443) && s.count * copies >= 12000 && pages == 1) {
+                        auto uv = lookup(d.buffers, item.uv);
+                        auto& w = batch.wind;
+                        WindSource source{s, b->serial, desc.offset, layout.matrixStride};
+                        const Buffer* inputs[] = {vb, ib, uv, b};
+                        bool valid = uv && uv->serial == s.uv;
+                        for (u32 j = 0; valid && j < 4; ++j) {
+                            const auto& input = *inputs[j];
+                            auto memory = lookup(d.memories, input.memory);
+                            valid = memory && !memory->ptr && !input.writable;
+                            if (valid)
+                                source.versions[j] = input.writes + memory->mappings;
+                        }
+                        if (valid) {
+                            w.source = source;
+                            for (u32 i = 0; i < 3; i++)
+                                w.anchor[i] = bias[i] + batch.origin[i];
+                        }
+                    }
                     batch.deviceVertices.insert(s.vertex);
                     stream.copies.push_back({desc.buffer, b->serial, {desc.offset, stream.size, bytes}});
                     item.matrix = stream.size + 1;
@@ -1261,7 +1284,13 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, std::option
         append(transientBase, g.transient.address);
     if (opaqueBase)
         append(*opaqueBase, g.newOpaque.address);
-    const auto instanceCapacity = maxInstances + u32(transientBase != 0) + u32(opaqueBase.has_value());
+    if (c.raster.rigid)
+        for (const auto& job : c.raster.rigid->wind.jobs) {
+            append(job.base, g.wind.slots[job.slot].tree->address);
+            for (u32 i = 0; i < 3; ++i)
+                instances.back().transform.matrix[i][3] = job.translation[i];
+        }
+    const auto instanceCapacity = maxInstances + u32(instances.size()) - 1;
     offscreen = offscreenTris = firstMiss = 0;
     auto& r = c.raster;
     if (limit && r.rigid && r.rigid->cameraRead) {

@@ -276,6 +276,28 @@ All 16,932 frames had one RR evaluation, direct and indirect lighting enabled, c
 
 Two earlier profiling runs at the wreck on the same machine averaged 69.05 and 64.48 FPS. The slowest seconds fell to 37 and 29 frames during spikes in CPU scheduling delays. In the first run, one 61.27 ms interval contained 10.23 ms of timed renderer and RR work. The rest includes game work and scheduling. We cannot assign all of that time to one cause. With the same settings, the torchlit crypt averaged 69.99 FPS with the 70 FPS cap and 119.32 FPS with it off. Its slowest seconds delivered 69 and 114 frames respectively. The uncapped crypt run passed both p99 checks.
 
+### Grass in Bloomridge Park
+
+The RTX 4090 profile separates two kinds of instanced grass from the shared geometry that changes every frame. In a stationary view these accounted for 2,339,854 triangles across 37 draws. Each group keeps its own ray-tracing acceleration structure. A camera move translates the saved vertices into the new view. A change to a tracked input, a gap in visibility or more than 42 ms since capture requires a fresh copy. At most two frames of grass motion are reused. The game still draws the current blades every frame.
+
+To measure the error from this delay, a diagnostic build compared the saved vertices with the **current** deformed positions during a camera turn. It sampled all three corners of every 64th triangle over a wider set of large wind draws, testing delays of one to six frames. All 162,202,722 samples had valid positions and unchanged encoded texture coordinates. At two frames, 15,557,424 samples projected inside the 2560 × 1440 input. The 99th percentile fell in the 0.08–0.12 pixel bin and 180 moved more than one pixel, up to 1.82. This measures vertex motion before occlusion. It does not bound shadow movement on a distant receiver.
+
+The separate structures and their vertex data reserve about 427 MiB on the 4090. Set `BG3PT_WIND_FRAMES=1` to update all these structures every frame or `0` to use the original shared geometry. A separate GPU test moves the camera by 300 units, reverses the order of the draws and culls one group. It checks the resulting shadows and the transparent portions of each card.
+
+These 60-second camera turns used 4K DLSS Quality, RR and no frame limiter. The first run used the shared path because the initial eligibility check excluded all grass groups. The two geometry columns give median GPU times for frames that rebuilt or refitted the main structure. The gap is the mean interval between the previous RR completion and the first timed GPU stage. It includes game work and scheduling delays.
+
+| Geometry | Frames | Average FPS | Lowest 1 s | Host / GPU p99 | Rebuild | Refit | Gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shared geometry | 3,043 | 50.71 | 31 | 35.29 / 34.96 ms | 5.22 ms | 2.03 ms | 3.54 ms |
+| Separate groups, fast build | 2,998 | 49.97 | 17 | 69.95 / 69.88 ms | 2.17 ms | 1.51 ms | 4.17 ms |
+| Fast build, repeat | 3,335 | 55.57 | 17 | 57.90 / 54.95 ms | 2.11 ms | 1.48 ms | 2.38 ms |
+| Fast build, repeat | 3,569 | 59.47 | 33 | 42.26 / 40.45 ms | 2.09 ms | 1.47 ms | 1.23 ms |
+| Separate groups, fast trace | 3,461 | 57.67 | 34 | 30.67 / 30.94 ms | 2.27 ms | 1.57 ms | 1.55 ms |
+
+Geometry updates cost less with separate groups. The stages that trace rays took longer in this sample. In the first three runs with separate groups the median GI stage took 1.64–1.66 ms compared with 1.48 ms in the shared run. Vulkan’s fast-trace hint increased both median geometry times without a consistent reduction in tracing time. The default keeps the fast-build hint. The machine was under varying load, which makes the difference in overall FPS hard to attribute to the geometry change. None of these runs held 60 FPS throughout.
+
+All 16,406 frames had both lighting stages, RR, volume history and aerial perspective. The counters showed no missing opacity masks, dropped camera draws, rejected casters or known stock lighting passes. In 253 frames the cloud pass was late and the renderer used the preceding cloud field.
+
 ### Geometry reuse during camera turns
 
 For each run the camera turned left for 5.85 seconds and right for 5.85 seconds, with a second between turns. It repeated this sequence four times during a 60-second sample. All runs used the 70 FPS limiter, a warm shader cache, the 3 × 3 GI grid and per-stage GPU timestamps. Other applications shared the machine. The two p99 columns are milliseconds between frames. The last column counts frames where the direct lighting and resolve stage alone exceeded 4 ms.

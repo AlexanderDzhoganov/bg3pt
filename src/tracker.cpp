@@ -379,7 +379,10 @@ VkResult VKAPI_CALL onCreateBuffer(VkDevice device, const VkBufferCreateInfo* pC
     }
     if (r == VK_SUCCESS) {
         std::unique_lock lock(d.mutex);
-        d.buffers[*pBuffer] = {++d.serial, info.size, info.usage};
+        auto& b = d.buffers[*pBuffer];
+        b = {++d.serial, info.size, info.usage};
+        b.writable = (pCreateInfo->usage & (VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |
+                                            VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT)) != 0;
     }
     return r;
 }
@@ -400,6 +403,7 @@ VkResult VKAPI_CALL onMapMemory(VkDevice device, VkDeviceMemory memory, VkDevice
     if (r == VK_SUCCESS) {
         std::unique_lock lock(d.mutex);
         auto& m = d.memories[memory];
+        ++m.mappings;
         m.ptr = (std::byte*)*ppData;
         m.mapOffset = offset;
         m.mapSize = size == VK_WHOLE_SIZE ? m.size - offset : size;
@@ -595,6 +599,15 @@ void VKAPI_CALL onUpdateDescriptorSets(VkDevice device, uint32_t descriptorWrite
     std::unique_lock lock(d.mutex);
     for (u32 i = 0; i < descriptorWriteCount; i++) {
         const auto& w = pDescriptorWrites[i];
+        // BG3 can request storage usage for an entire group of buffers.
+        // Exclude the ones it actually supplies as storage descriptors,
+        // including every element of arrays and dynamic bindings.
+        if (w.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
+            w.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
+            for (u32 j = 0; j < w.descriptorCount; j++) {
+                if (auto it = d.buffers.find(w.pBufferInfo[j].buffer); it != d.buffers.end())
+                    it->second.writable = true;
+            }
         if (w.dstBinding == Set::materialBinding && w.descriptorType == ReadImage)
             d.sets[w.dstSet].writeMaterials(w.dstArrayElement, w.descriptorCount, w.pImageInfo);
         if (w.dstBinding == ProjectorImages::binding && w.descriptorType == ReadImage &&
@@ -958,6 +971,13 @@ struct Transfer {
                 c = &cmd;
         }
     }
+    void changed(VkBuffer buffer) const {
+        if (!d.trackWind.load(std::memory_order_relaxed))
+            return;
+        std::unique_lock lock(d.mutex);
+        if (auto it = d.buffers.find(buffer); it != d.buffers.end())
+            ++it->second.writes;
+    }
     std::string image(VkImage handle) const {
         std::shared_lock tracker(d.mutex);
         auto img = lookup(d.images, handle);
@@ -1024,6 +1044,7 @@ void VKAPI_CALL onCmdCopyBuffer(VkCommandBuffer cb, VkBuffer from, VkBuffer to, 
                 t.buffer(from) + t.range(regions[0].srcOffset, regions[0].size) + " -> " + t.buffer(to) +
                     t.range(regions[0].dstOffset, regions[0].size),
                 n);
+    t.changed(to);
     d.vk.CmdCopyBuffer(cb, from, to, n, regions);
 }
 void VKAPI_CALL onCmdCopyBufferToImage(VkCommandBuffer cb, VkBuffer from, VkImage to, VkImageLayout dst,
@@ -1042,6 +1063,7 @@ void VKAPI_CALL onCmdCopyImageToBuffer(VkCommandBuffer cb, VkImage from, VkImage
     if (t.c)
         t.begin("CopyImageToBuffer",
                 t.image(from) + " -> " + t.buffer(to) + " " + t.extent(regions[0].imageExtent), n);
+    t.changed(to);
     d.vk.CmdCopyImageToBuffer(cb, from, src, to, n, regions);
 }
 void VKAPI_CALL onCmdClearColorImage(VkCommandBuffer cb, VkImage img, VkImageLayout layout,
@@ -1081,6 +1103,7 @@ void VKAPI_CALL onCmdFillBuffer(VkCommandBuffer cb, VkBuffer dst, VkDeviceSize f
     }
     if (t.c)
         t.begin("FillBuffer", t.buffer(dst) + t.range(first, size), 1);
+    t.changed(dst);
     d.vk.CmdFillBuffer(cb, dst, first, size, data);
 }
 void VKAPI_CALL onCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dst, VkDeviceSize first, VkDeviceSize size,
@@ -1089,6 +1112,7 @@ void VKAPI_CALL onCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dst, VkDeviceSize
     Transfer t(d, cb);
     if (t.c)
         t.begin("UpdateBuffer", t.buffer(dst) + t.range(first, size), 1);
+    t.changed(dst);
     d.vk.CmdUpdateBuffer(cb, dst, first, size, data);
 }
 void VKAPI_CALL onCmdPipelineBarrier(VkCommandBuffer commandBuffer, VkPipelineStageFlags srcStageMask,

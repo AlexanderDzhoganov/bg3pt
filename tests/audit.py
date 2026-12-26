@@ -30,6 +30,24 @@ submit 5 cmd 20 frame 44 stock=0 missed=0 missing_masks=0 rr=1 sr=0 replaced=1 s
 
 
 class TestAudit(unittest.TestCase):
+    def test_wind_feedback_ownership(self):
+        # The reused draw writes no new main feedback. Its ray hits must
+        # still resolve to the original shader, on refresh and in between.
+        ordinary = ("  DrawIndexed 6 1 0 vs=001 fs=002 vb=4 geom=stream"
+                    " ends=0:2 mask=1 uv=1 tile=4\n")
+        wind = ("  DrawIndexed 987 42 0 vs=003 fs=004 vb=5 geom=wind"
+                " ends=0:2 mask=1 uv=1 tile=8 wind_base=4096 wind_update={update}\n")
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            for update in (0, 1):
+                (folder / "trace.txt").write_text(
+                    ordinary + wind.format(update=update) + "3 pt-unpack 0 ordered=1 order=|0\n"
+                    "4 pt-refit 0 0 newMasked=1200 newOpaque=36\n")
+                self.assertEqual(gallery.probes.feedback_count(folder, []), 4)
+                self.assertCountEqual(gallery.probes.draw_ranges(folder),
+                                      [(1, 0, 2, "001 fs=002"),
+                                       (1, 4096, 4096 + 329 * 42, "003 fs=004")])
+
     def problems(self, text):
         with tempfile.TemporaryDirectory() as name, redirect_stdout(io.StringIO()):
             path = Path(name)

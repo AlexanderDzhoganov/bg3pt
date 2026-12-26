@@ -42,6 +42,34 @@ struct Placement {
     VkTransformMatrixKHR transform{}; // camera relative for view draws, absolute for caster observations
 };
 
+// Only the two large grass meshes with verified GPU instance blocks use
+// short-lived feedback reuse. Keep the source identity independent of draw
+// order, camera position and the order in which the game binds descriptors.
+struct WindSource {
+    Shape shape;
+    u64 matrices{};
+    VkDeviceSize offset{};
+    u32 stride{};
+    std::array<u64, 4> versions{};
+    bool operator==(const WindSource&) const = default;
+};
+struct WindBatch {
+    struct Job {
+        u32 slot, base, count, tile;
+        // A missing input denotes an unchanged BLAS. The transform then
+        // places its previous camera-relative origin into the current view.
+        std::optional<u32> input;
+        std::array<float, 3> translation{};
+        bool refit{};
+    };
+    WindSource source{};
+    std::array<float, 3> anchor{};
+    std::vector<Job> jobs;
+    u64 frame{};
+    Clock::time_point time{};
+    u32 queued{}, triangles{};
+};
+
 struct MeshBatch {
     std::vector<Placement> entries;
     std::vector<InstanceMatrices::Job> markers;
@@ -52,9 +80,9 @@ struct MeshBatch {
     // The primary view keeps deformed positions from transform feedback.
     // These identities prevent duplicate rest-pose shadows in that view.
     std::vector<u64> animated;
-    // The camera feedback stream is still deformed every frame. Preserve
-    // ownership of its BLAS ranges across culling and draw reordering.
+    // Preserve feedback ownership across culling and draw reordering.
     u64 instanceBlock{};
+    WindBatch wind;
     std::vector<u64> windPlacements;
     std::unordered_set<u64> unknownPose;
     std::array<float, 3> origin{};

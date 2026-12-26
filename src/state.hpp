@@ -124,11 +124,14 @@ struct Buffer {
     VkBufferUsageFlags usage{};
     VkDeviceMemory memory{};
     VkDeviceSize offset{};
+    u64 writes{};
+    bool writable{};
 };
 struct Memory {
     VkDeviceSize size{};
     std::byte* ptr{};
     VkDeviceSize mapOffset{}, mapSize{};
+    u64 mappings{};
 };
 struct RenderPass {
     std::vector<VkAttachmentDescription> attachments;
@@ -396,7 +399,7 @@ struct Command {
         bool forwardTarget{}, forwardBound{}, graphicsReady{}, litForward{};
         std::shared_ptr<ForwardVariant> forward;
         u32 width{}, height{};
-        u32 triangles{}, draws{}, missed{};
+        u32 triangles{}, draws{}, missed{}, windBase{};
         u64 signature{};
         VkDescriptorBufferInfo light{}, camera{};
         Program program{};
@@ -501,6 +504,7 @@ struct Device {
     std::shared_ptr<Renderer> renderer;
     std::atomic<u64> frame{};
     std::atomic<u64> commandEpoch{};
+    std::atomic<bool> trackWind{};
     u64 serial{};
     std::shared_mutex mutex;
     Map<VkShaderModule, std::shared_ptr<Shader>> shaders;

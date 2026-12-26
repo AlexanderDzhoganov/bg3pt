@@ -9,26 +9,29 @@
 // Four counters followed by the world position and validity of one
 // vertex per group, recorded when the hierarchy was last rebuilt.
 [[vk::binding(6)]] RWByteAddressBuffer anchors;
-struct Bounds {uint triangles,capacity,masked,extra,base,count,monitor,stableEnd,stableOpaque,traceSlots;};
+struct Bounds {uint triangles,capacity,masked,extra,base,count,monitor,stableEnd,stableOpaque,traceSlots,windTriangles,allRanges;};
 [[vk::push_constant]] ConstantBuffer<Bounds> limit;
 
 [numthreads(128,1,1)]
 void main(uint3 tid:SV_DispatchThreadID) {
     uint t=tid.x+tid.y*(32768*128);
-    if(t>=limit.capacity+limit.extra)return;
+    uint primary=limit.capacity+limit.extra;
+    if(t>=primary+limit.windTriangles)return;
+    bool wind=t>=primary;
     bool cutout=t>=limit.capacity;
-    bool valid=cutout?t-limit.capacity<limit.masked:t<limit.triangles;
-    if(cutout)t=limit.base+t-limit.capacity;
+    bool valid=wind || (cutout?t-limit.capacity<limit.masked:t<limit.triangles);
+    if(wind)t-=primary;
+    else if(cutout)t=limit.base+t-limit.capacity;
     uint3 tex=0;
     uint source=t;
-    if(valid && limit.count>0){
-        uint lo=0,hi=limit.count;
+    if(valid && (wind || limit.count>0)){
+        uint lo=wind?limit.count:0,end=wind?limit.allRanges:limit.count,hi=end;
         while(lo<hi){
             uint m=(lo+hi)>>1;
             if(t<ranges[m].x)hi=m;
             else lo=m+1;
         }
-        if(lo<limit.count){
+        if(lo<end){
             uint4 range=ranges[lo];
             if(range.y==0xffffffffu){
                 // Removed since this BLAS was built. Collapse in place, so
@@ -39,7 +42,10 @@ void main(uint3 tid:SV_DispatchThreadID) {
                 return;
             }
             source+=range.z;
-            valid=t<range.w;
+            // The final word of a wind interval shifts its entire range
+            // into a persistent BLAS. These intervals have no padding.
+            if(wind)t+=range.w;
+            else valid=t<range.w;
             if(valid && range.y==MAP_TILE)
                 tex=uint3(asuint(coords[source*3]),asuint(coords[source*3+1].x));
             else if(valid && range.y!=0)tex=encodeUV(range.y,coords[source*3],coords[source*3+1],coords[source*3+2]);
@@ -64,7 +70,7 @@ void main(uint3 tid:SV_DispatchThreadID) {
     // Detailed diagnostic sampling includes narrow ranges between the
     // normal anchors. Compare centroids so long edges are visible too.
     bool dense=(limit.monitor&4u)!=0;
-    if(limit.monitor!=0 && (cutout?t<limit.stableEnd:t<limit.stableOpaque) && (t&(dense?7u:127u))==0){
+    if(!wind && limit.monitor!=0 && (cutout?t<limit.stableEnd:t<limit.stableOpaque) && (t&(dense?7u:127u))==0){
         uint slot=t>>(dense?3u:7u);
         uint address=16+limit.traceSlots*4+slot*16;
         float3 samplePos=dense?(pos[0]+pos[1]+pos[2])*(1.0/3.0):pos[0];

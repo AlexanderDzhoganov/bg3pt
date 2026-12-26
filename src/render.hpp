@@ -36,6 +36,28 @@ struct RefitMonitor {
     u32 prepare(bool refit);
     void record(VkCommandBuffer);
 };
+// Independent BLAS ranges keep a visibility change in one grass patch
+// from forcing a rebuild of every other visible patch.
+struct WindPool {
+    static constexpr u32 maxSlots = 56;
+    struct Slot {
+        u32 base{}, capacity{}, phase{}, count{};
+        u64 seen{}, captured{};
+        Clock::time_point time{};
+        WindSource source;
+        std::array<float, 3> anchor{}, origin{};
+        bool ready{};
+        VkDeviceSize buildBytes{}, updateBytes{};
+        std::unique_ptr<Acceleration> tree;
+    };
+    std::array<Slot, maxSlots> slots;
+    std::mutex mutex;
+    u32 size{}, limit{}, period{};
+    void init(Device&, u32 start, u32 budget, u32 interval, VkDeviceSize maxScratch, bool small);
+    bool schedule(MeshBatch&, u32 triangles, u32 end, u32 available);
+    void recorded(const WindBatch&);
+};
+
 struct Geometry {
     Device& d;
     TextureCache textures{d};
@@ -45,6 +67,7 @@ struct Geometry {
     Kernel unpack{d}, coverageUV{d};
     RefitMonitor monitor{d};
     RigidPool pool{d};
+    WindPool wind;
     u32 maxTriangles{}, maxCutouts{}, lastCutouts{}, maxTransient{}, transientTriangles{};
     FeedbackLayout layout;
     u32 maxNewOpaque{}, changedFrames{}, bottomCommands{};

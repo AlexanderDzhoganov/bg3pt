@@ -515,6 +515,71 @@ void checkDepthCoverage() {
             "static mesh workers did not accumulate");
     std::cout << "independent depth worker and coverage lifetime passed\n";
 }
+void checkWindLayout() {
+    WindPool pool;
+    pool.period = 3;
+    pool.size = 2;
+    for (u32 i = 0; i < 2; ++i) {
+        pool.slots[i].base = 1000 + i * 128;
+        pool.slots[i].capacity = 128;
+    }
+    MeshBatch mesh;
+    mesh.cameraRead = true;
+    auto& w = mesh.wind;
+    w.source.matrices = 1;
+    auto plan = [&](u32 n, u32 ms, bool capture, bool update = false) {
+        w.frame = n;
+        w.time = Clock::time_point{} + std::chrono::milliseconds(ms);
+        w.jobs.clear();
+        w.queued = w.triangles = 0;
+        require(!pool.schedule(mesh, 129, 256, 256), "oversized wind group accepted");
+        require(pool.schedule(mesh, 123, 256, 256), "eligible wind group declined");
+        const auto& job = w.jobs[0];
+        require(job.input.has_value() == capture && job.refit == update, "wind lifetime");
+        pool.recorded(w);
+    };
+    w.frame = 2;
+    require(!pool.schedule(mesh, 123, 256, 122) && w.jobs.empty() && w.queued == 0,
+            "wind group overlapped main capture");
+    plan(3, 0, true);
+    plan(4, 16, false);
+    plan(5, 50, true, true);
+    plan(6, 66, true, true);
+    ++w.source.versions[0];
+    plan(7, 82, true);
+    w.anchor[1] = 2;
+    plan(8, 98, true);
+    plan(10, 115, true);
+    w.source.offset = 300;
+    w.jobs.clear();
+    w.queued = w.triangles = 0;
+    w.frame = 11;
+    require(pool.schedule(mesh, 123, 256, 256), "second wind slot");
+    ++w.source.matrices;
+    require(!pool.schedule(mesh, 123, 256, 256), "evicted a visible wind slot");
+    w.jobs.clear();
+    w.queued = w.triangles = 0;
+    --w.source.matrices;
+    // The command buffer was discarded before the job was built.
+    plan(12, 155, true);
+    // Full-rate captures should still refit a group with stable inputs.
+    pool.period = 1;
+    plan(13, 165, true, true);
+    plan(14, 176, true, true);
+    w.jobs.clear();
+    w.queued = w.triangles = 0;
+    w.frame = 15;
+    auto skipped = [&] { return !pool.schedule(mesh, 123, 256, 256) && w.jobs.empty() && !w.queued; };
+    mesh.cameraRead = false;
+    require(skipped(), "wind group without a camera");
+    mesh.cameraRead = true;
+    mesh.origin[2] = std::numeric_limits<float>::quiet_NaN();
+    require(skipped(), "wind group with a non-finite origin");
+    mesh.origin[2] = 0;
+    pool.period = 0;
+    require(skipped(), "disabled wind pool accepted a draw");
+}
+
 void checkPassSelection() {
     Set array;
     array.layout = std::make_shared<Layout>();
@@ -1750,7 +1815,90 @@ struct SceneTest {
         if (geo.ordered) {
             reorderedCutouts();
             visibilityRefit();
+            windFeedback();
         }
+    }
+    void windFeedback() {
+        auto& c = f.c;
+        auto& r = c.raster;
+        auto& pool = geo.wind;
+        require(pool.period == 3 && pool.size == 2, "test wind BLAS unavailable");
+        const auto end = geo.maxTriangles + geo.maxCutouts;
+        auto frame = [&](u32 tick, float x, bool front, bool refresh, bool update, bool reversed = false) {
+            c.stats = {};
+            r.textures = std::make_shared<TextureBatch>();
+            r.rigid = std::make_shared<MeshBatch>();
+            auto& m = *r.rigid;
+            auto& wind = m.wind;
+            m.cameraRead = true;
+            m.origin = {x, 0, 0};
+            if (tick == 0)
+                geo.age = 180;
+            wind.frame = 30 + tick;
+            wind.time = Clock::time_point{} + std::chrono::milliseconds(16 * tick);
+            f.begin();
+            auto put = [&](u32 start, float pos, float z, bool textured) {
+                Vec a = {-100 - pos, -100, .1f, z}, b = {100 - pos, -100, .1f, z};
+                Vec e = {100 - pos, 100, .1f, z}, h = {-100 - pos, 100, .1f, z};
+                Vec face[] = {a, b, e, a, e, h};
+                vkCmdUpdateBuffer(c.handle, geo.scratch.buffer, geo.clipOffset() + start * 48ull,
+                                  sizeof(face), face);
+                if (textured) {
+                    float uv[][2] = {{-12, 0}, {13, 0}, {13, 0}, {-12, 0}, {13, 0}, {-12, 0}};
+                    vkCmdUpdateBuffer(c.handle, geo.scratch.buffer, start * 24ull, sizeof(uv), uv);
+                }
+            };
+            put(0, 0, 4, false);
+            r.textures->input[0].push_back({0, 2, 2, 6, 0, 0, 6});
+            r.textures->track(0, 2, false, 0);
+            r.triangles = 2;
+            r.cutoutTriangles = 0;
+            r.draws = 1;
+            for (u32 j = 0; j < 2; j++) {
+                const bool closer = (j == 0) != reversed;
+                if (closer && !front)
+                    continue;
+                wind.source.matrices = closer ? 51 : 52;
+                wind.source.shape.tile = 1;
+                require(pool.schedule(m, 2, end, geo.maxCutouts), "failed to schedule wind group");
+                const auto& job = wind.jobs.back();
+                if (closer) {
+                    require(job.input.has_value() == refresh && job.refit == update,
+                            "wrong wind update mode");
+                    if (!refresh)
+                        require(job.translation[0] == -x, "wrong camera translation");
+                }
+                if (job.input) {
+                    require(*job.input == end - wind.queued, "overlapping wind feedback ranges");
+                    put(*job.input, x, closer ? 3.f : 8.f, true);
+                }
+                ++r.draws;
+            }
+            geo.build(c);
+            f.submit();
+            require(c.stats.cameraTriangles == 2 + wind.triangles &&
+                        c.stats.maskedTriangles == wind.triangles,
+                    "wind triangle accounting");
+            require(geo.pool.instances.size() == 1 + wind.jobs.size(), "wind instance accounting");
+            for (u32 j = 0; j < wind.jobs.size(); ++j)
+                require(geo.pool.instances[j + 1].instanceCustomIndex == wind.jobs[j].base,
+                        "wind material lost its primitive offset");
+            r.rigid.reset();
+            r.textures.reset();
+            render(6);
+            const auto left = average(0, w / 2), right = average(w / 2, w);
+            require(fullyLit(left) && (front && !x ? right < .003f : fullyLit(right)),
+                    "incorrect wind coverage");
+        };
+        // The first slot is on phase zero. A camera move must carry its
+        // old geometry offscreen, with the original UVs when we return.
+        frame(0, 0, true, true, false);
+        frame(1, 300, true, false, false, true);
+        frame(2, 0, true, false, false);
+        frame(3, 0, true, true, true, true);
+        frame(4, 0, false, false, false);
+        frame(5, 0, true, true, false);
+        std::cout << "wind feedback camera, coverage and culling passed\n";
     }
     void visibilityRefit() {
         if (!geo.maxNewOpaque)
@@ -6087,6 +6235,7 @@ int main() try {
     checkMaterialReuse();
     checkDepthCoverage();
     checkPassSelection();
+    checkWindLayout();
     {
         Fixture fixture;
         if (!fixture.open())

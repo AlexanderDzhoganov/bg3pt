@@ -102,13 +102,15 @@ The number persists between launches. Restore `8` before measuring performance. 
 
 Two settings let you compare the lighting at launch. In the title cave, four additional spherical lights illuminate the set through ray-traced visibility and indirect bounces. Set `BG3PT_MENU_LIGHTS=0` to remove them. In levels with atmospheric daylight, `BG3PT_HAZE_PERCENT` sets an upper limit on the percentage of sunlight redirected into the sky. It defaults to 12 and accepts 0 to 50. The amount varies with the atmosphere and the sun’s angle. Lower values give stronger directional light. Occluders still block sky illumination.
 
+On cards with at least 20 GB of VRAM, BG3PT spreads ray-traced grass updates across three frames. The blades you see still animate every frame. If shadows lag behind the grass, try `BG3PT_WIND_FRAMES=1`. Set it to `0` to free the extra grass buffers on the next launch.
+
 An optional frame limiter is available when replacement is active. Set `BG3PT_FRAME_LIMIT` to a positive integer in FPS before launch, or put a rate in a file named `limit` next to `mode`. Use 0 for uncapped rendering, the default. The file overrides the launch setting and persists until you remove it. Changes take effect after up to 32 frames outside timed runs.
 
 On Linux the launcher checks the CPU affinity it inherited. When all CPUs are available and the processor has a distinct high-capacity L3 cache, BG3PT lets the game threads share the cores attached to that cache. Look for `CPU affinity policy=cache` in the log. This helped with contention on our Ryzen 9 9950X3D. Set `BG3PT_CPU_AFFINITY=game` to leave BG3's assignments alone. Set it to `inherit` to let the workers use the launcher's original CPU set. These options only affect threads of the launched game.
 
 ### Try the 4K performance settings
 
-The latest Linux tests used **3840 × 2160**, **DLSS Quality**, no frame generation and a **70 FPS limit**. At the wreck and in the forest, the test camera turned left and right for a minute. Some frames took longer than 16.67 ms even when the average stayed above 60 FPS.
+The capped Linux tests used **3840 × 2160**, **DLSS Quality**, no frame generation and a **70 FPS limit**. At the wreck and in the forest, the test camera turned left and right for a minute. Some frames took longer than 16.67 ms even when the average stayed above 60 FPS.
 
 For Steam, add `BG3PT_FRAME_LIMIT=70` at the beginning of the launch option. From a Linux terminal, use the same `game` path as before.
 

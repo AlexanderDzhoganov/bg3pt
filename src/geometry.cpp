@@ -1,5 +1,6 @@
 #include "render.hpp"
 #include "spirv.hpp"
+#include <cmath>
 
 namespace pt {
 namespace {
@@ -17,12 +18,13 @@ struct Build {
     VkAccelerationStructureBuildGeometryInfoKHR info{
         VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
     VkAccelerationStructureBuildRangeInfoKHR ranges[2]{};
-    enum Kind { Scene, Transient, NewOpaque, Instances };
+    enum Kind { Scene, Transient, NewOpaque, Wind, Instances };
     Build(Kind kind, VkDeviceAddress input, u32 count, u32 alphaCount = 0, u32 alphaBase = 0) {
         const bool tlas = kind == Instances;
         auto& geometry = geometries[0];
         geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
-        geometry.flags = kind == Transient ? 0u : VkGeometryFlagsKHR(VK_GEOMETRY_OPAQUE_BIT_KHR);
+        geometry.flags =
+            (kind == Transient || kind == Wind) ? 0u : VkGeometryFlagsKHR(VK_GEOMETRY_OPAQUE_BIT_KHR);
         if (tlas) {
             geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
             auto& desc = geometry.geometry.instances;
@@ -41,7 +43,7 @@ struct Build {
             desc.indexType = VK_INDEX_TYPE_NONE_KHR;
             info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
             info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
-            if (kind == Scene)
+            if (kind == Scene || kind == Wind)
                 info.flags |= VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
         }
         ranges[0].primitiveCount = count;
@@ -80,6 +82,130 @@ struct Build {
     }
 };
 } // namespace
+
+void WindPool::init(Device& d, u32 start, u32 budget, u32 interval, VkDeviceSize maxScratch, bool small) {
+    // Triangle counts are bucketed so each device allocation can be reused
+    // when the game culls one instance group and reveals another.
+    struct Bucket {
+        u32 triangles, slots;
+    };
+    constexpr Bucket full[] = {{24 * 1024, 12}, {48 * 1024, 10}, {64 * 1024, 12}, {96 * 1024, 6},
+                               {128 * 1024, 4}, {160 * 1024, 5}, {256 * 1024, 2}};
+    constexpr Bucket tiny[] = {{128, 2}};
+    std::span<const Bucket> bins = small ? std::span<const Bucket>(tiny) : std::span<const Bucket>(full);
+    u32 count = 0, total = 0;
+    for (auto bin : bins) {
+        count += bin.slots;
+        total += bin.triangles * bin.slots;
+    }
+    if (!interval || interval > 3 || count > maxSlots || budget < total)
+        return;
+    VkDeviceSize bytes = u64(total) * triangleStride;
+    auto reserve = [&] {
+        for (auto bin : bins) {
+            const auto sizes = Build(Build::Wind, 0, bin.triangles).sizes(d);
+            if (std::max(sizes.buildScratchSize, sizes.updateScratchSize) > maxScratch)
+                return false;
+            for (u32 j = 0; j < bin.slots; ++j) {
+                auto& slot = slots[size++];
+                slot.tree = std::make_unique<Acceleration>(d);
+                if (!slot.tree->create(sizes.accelerationStructureSize,
+                                       VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR))
+                    return false;
+                slot.base = start + limit;
+                slot.capacity = bin.triangles;
+                slot.buildBytes = sizes.buildScratchSize;
+                slot.updateBytes = sizes.updateScratchSize;
+                limit += bin.triangles;
+                bytes += sizes.accelerationStructureSize;
+            }
+        }
+        return true;
+    };
+    if (!reserve()) {
+        for (auto& slot : slots)
+            slot.tree.reset();
+        size = limit = 0;
+        log("wind BLAS allocation unavailable, using per-frame feedback");
+        return;
+    }
+    period = interval;
+    d.trackWind.store(true, std::memory_order_relaxed);
+    log("wind BLAS slots=%u capacity=%u interval=%u memory=%llu MiB", size, limit, period, id(bytes >> 20));
+}
+
+bool WindPool::schedule(MeshBatch& batch, u32 triangles, u32 end, u32 available) {
+    auto& w = batch.wind;
+    if (!period || !w.frame || !triangles || !w.source.matrices || !batch.cameraRead || w.queued > available)
+        return false;
+    for (u32 i = 0; i < 3; i++)
+        if (!(std::abs(w.anchor[i]) < 1.e7f) || !(std::abs(batch.origin[i]) < 1.e7f))
+            return false;
+    std::lock_guard lock(mutex);
+    u32 best = size;
+    std::array<u32, 3> costs{};
+    for (u32 i = 0; i < size; ++i) {
+        auto& slot = slots[i];
+        if (slot.seen && slot.seen + 1 >= w.frame)
+            costs[slot.phase] += slot.count;
+        if (slot.capacity < triangles || slot.seen >= w.frame)
+            continue;
+        if (slot.count == triangles && slot.source == w.source) {
+            best = i;
+            break;
+        }
+        // Never evict a group from the last frame before it can claim
+        // its slot. An oversubscribed view uses ordinary transform feedback.
+        if (slot.seen && slot.seen + 1 >= w.frame)
+            continue;
+        if (best == size || slot.capacity < slots[best].capacity ||
+            (slot.capacity == slots[best].capacity && slot.seen < slots[best].seen))
+            best = i;
+    }
+    if (best == size)
+        return false;
+    auto& slot = slots[best];
+    bool refit = slot.ready && slot.seen + 1 == w.frame && slot.count == triangles && slot.source == w.source;
+    for (u32 i = 0; i < 3; i++)
+        refit = refit && std::abs(w.anchor[i] - slot.anchor[i]) < .001f;
+    // Keep a hard time limit as well as a frame limit, including after
+    // loading, suspension or a long frame on a busy machine.
+    bool refresh = !refit || w.frame % period == slot.phase || w.frame - slot.captured >= period ||
+                   w.time < slot.time || w.time - slot.time > std::chrono::milliseconds(42);
+    if (refresh && triangles > available - w.queued)
+        return false;
+    WindBatch::Job job{best, slot.base, triangles, w.source.shape.tile, {}};
+    if (refresh) {
+        if (!refit)
+            slot.phase = u32(std::min_element(costs.begin(), costs.begin() + period) - costs.begin());
+        w.queued += triangles;
+        job.input = end - w.queued;
+        job.refit = refit;
+        slot.count = triangles;
+        slot.source = w.source;
+        slot.anchor = w.anchor;
+        slot.origin = batch.origin;
+        slot.time = w.time;
+        slot.captured = w.frame;
+    } else {
+        for (u32 i = 0; i < 3; i++)
+            job.translation[i] = slot.origin[i] - batch.origin[i];
+    }
+    slot.seen = w.frame;
+    slot.ready = false;
+    w.jobs.push_back(job);
+    w.triangles += triangles;
+    return true;
+}
+
+void WindPool::recorded(const WindBatch& w) {
+    std::lock_guard lock(mutex);
+    for (const auto& job : w.jobs) {
+        auto& slot = slots[job.slot];
+        if (slot.seen == w.frame)
+            slot.ready = true;
+    }
+}
 
 bool RenderPass::gbuffer() const {
     if (colors.size() != 5 || depth >= attachments.size() ||
@@ -356,18 +482,25 @@ bool Geometry::init(u32 capacity) {
         const u32 opaque = splitOpaque ? (large ? 1024u : 512u) : 128u;
         maxNewOpaque = std::min(maxTriangles, opaque * 1024);
     }
-    const u32 instanceCapacity = limit + u32(maxTransient != 0) + u32(maxNewOpaque != 0);
-    if (!pool.init(start, count, limit))
+    const bool small = capacity < 65536;
+    if ((large || small) && ordered && stableWind && count && maxCutouts && start < RigidPool::blockTag &&
+        clipOffset() * 3 > d.scratchAlignment) {
+        u32 period = small ? 3u : u32(std::clamp(envInt("BG3PT_WIND_FRAMES", 3), 0, 3));
+        wind.init(d, start, std::min(budget - count, RigidPool::blockTag - start), period,
+                  clipOffset() * 3 - d.scratchAlignment, small);
+    }
+    const u32 instanceCapacity = limit + u32(maxTransient != 0) + u32(maxNewOpaque != 0) + wind.size;
+    if (!pool.init(start + wind.limit, count, limit))
         return false;
     constexpr u32 asInput = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
                             VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     if (!textures.init(capacity < 65536) ||
-        !ranges.create(8192 * sizeof(TextureBatch::Interval),
+        !ranges.create((8192 + wind.size) * sizeof(TextureBatch::Interval),
                        VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) ||
         !monitor.init(start) ||
         !coverageUV.create("coverage_uv", {SSBO, SSBO, SSBO}, sizeof(TextureBatch::Coordinates::Layout)) ||
-        !unpack.create("unpack", {SSBO, UBO, UBO, SSBO, SSBO, SSBO, SSBO}, 40) ||
-        !stream.create(VkDeviceSize(start + pool.limit) * triangleStride,
+        !unpack.create("unpack", {SSBO, UBO, UBO, SSBO, SSBO, SSBO, SSBO}, 48) ||
+        !stream.create(VkDeviceSize(start + wind.limit + pool.limit) * triangleStride,
                        asInput | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                            (capacity < 65536 ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0) |
                            VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT |
@@ -587,7 +720,10 @@ void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int o
     if (r.rigid) {
         r.rigid->windPlacements.clear();
         r.rigid->instanceBlock = 0;
+        r.rigid->wind.source.matrices = 0;
     }
+    r.windBase = 0;
+    const auto remaining = maxCutouts - r.cutoutTriangles - (r.rigid ? r.rigid->wind.queued : 0u);
     textures.matchAlpha(c, instances, firstInstance);
     if (r.transparent) {
         r.tile = 0;
@@ -598,8 +734,7 @@ void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int o
     if (mapped) {
         // This feedback variant writes UVs, per-corner control and a
         // normal together. Never bind its 36-byte stride to an 8-byte slot.
-        if (!r.hasUV || !r.feedback || !tris || !textures.attributes.buffer ||
-            tris > maxCutouts - r.cutoutTriangles ||
+        if (!r.hasUV || !r.feedback || !tris || !textures.attributes.buffer || tris > remaining ||
             tris + batch.attributeCount > textures.attributes.size / TextureCache::mapBytes) {
             ++r.missed;
             textures.missingMask(c, false);
@@ -617,7 +752,7 @@ void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int o
     // Keep an untextured cutout out of the rigid cache while the depth
     // worker is still recording. Capture its positions once in this draw.
     const bool retry = needsMask && !r.tile && textures.enabled && tris && r.feedback &&
-                       (r.hasUV || indexed) && tris <= maxCutouts - r.cutoutTriangles &&
+                       (r.hasUV || indexed) && tris <= remaining &&
                        (r.particles || r.foliage || r.alphaSource != Command::AlphaSource::None) &&
                        batch.pending.size() < 256;
     if (!mapped && !retry && indexed && r.rigid &&
@@ -635,11 +770,38 @@ void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int o
         ++r.draws;
         return;
     }
+    if (!mapped && !retry && indexed && r.rigid && r.rigid->wind.source.matrices && r.masked && r.hasUV &&
+        r.feedback && !r.particles && r.tile && r.tile <= 1280 && r.stone < 3 && tris <= maxCutouts) {
+        auto& w = r.rigid->wind;
+        if (w.jobs.empty()) {
+            w.frame = d.frame.load();
+            w.time = Clock::now();
+        }
+        // Pack newly captured clip positions and UVs from the far end of
+        // the cutout buffer. The base stream and its padding grow forwards.
+        if (wind.schedule(*r.rigid, u32(tris), maxTriangles + maxCutouts, maxCutouts - r.cutoutTriangles)) {
+            const auto& job = w.jobs.back();
+            if (job.input) {
+                VkDeviceSize firstByte = VkDeviceSize(*job.input) * triangleStride;
+                VkDeviceSize offsets[] = {clipOffset() + firstByte, firstByte / 2};
+                VkDeviceSize sizes[] = {tris * triangleStride, tris * triangleStride / 2};
+                VkBuffer buffers[] = {scratch.buffer, scratch.buffer};
+                d.vk.CmdBindTransformFeedbackBuffersEXT(c.handle, 0, 2, buffers, offsets, sizes);
+                d.vk.CmdBeginTransformFeedbackEXT(c.handle, 0, 0, nullptr, nullptr);
+                r.recording = true;
+            }
+            r.windBase = job.base - maxTriangles;
+            batch.mapped += u32(tris);
+            batch.alpha += u32(tris);
+            ++r.draws;
+            return;
+        }
+    }
     // Transform feedback only carries clip position and UV. Do not claim
     // valid coverage for a painted mesh without vertex weights.
     if (r.stone >= 3 && !mapped)
         r.tile = 0;
-    bool cutout = r.masked && tris <= maxCutouts - r.cutoutTriangles;
+    bool cutout = r.masked && tris <= remaining;
     if (r.masked && !cutout)
         c.stats.overflowTriangles += u32(tris);
     if (!tris || !r.feedback || (!cutout && tris > maxTriangles - r.triangles)) {
@@ -692,7 +854,7 @@ void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int o
         // Capture their transformed triangles in a stable span so spawning
         // or retiring a particle cannot shift the rest of the scene.
         u32 padded = r.particles ? groups(allocated, 4096) * 4096 : 128;
-        u32 space = cutout ? maxCutouts - r.cutoutTriangles : maxTriangles - r.triangles;
+        u32 space = cutout ? remaining : maxTriangles - r.triangles;
         if (padded <= space && padded != allocated) {
             r.padding.push_back({offset + size, VkDeviceSize(padded - allocated) * triangleStride});
             allocated = padded;
@@ -735,8 +897,9 @@ void Geometry::build(Command& c) {
     auto cb = c.handle;
     auto& r = c.raster;
     auto frame = d.frame.load();
-    if ((!r.triangles && !r.cutoutTriangles && (!r.rigid || r.rigid->entries.empty())) || !r.light.buffer ||
-        !r.camera.buffer || r.light.range < 160 || r.camera.range < 224) {
+    if ((!r.triangles && !r.cutoutTriangles &&
+         (!r.rigid || (r.rigid->entries.empty() && r.rigid->wind.jobs.empty()))) ||
+        !r.light.buffer || !r.camera.buffer || r.light.range < 160 || r.camera.range < 224) {
         if (!ready.load() || frame % 240 == 0)
             log("cannot build scene tris=%u draws=%u missed=%u uniform ranges=%llu/%llu", r.triangles,
                 r.draws, r.missed, id(r.light.range), id(r.camera.range));
@@ -753,8 +916,9 @@ void Geometry::build(Command& c) {
     const u32 roundedOpaque = std::max(batch, groups(r.triangles, batch) * batch);
     const u32 roundedMasked = groups(r.cutoutTriangles, batch) * batch;
     u32 primitives = roundedOpaque, cutouts = roundedMasked;
-    const bool separate =
-        ordered && r.textures && (!r.textures->input[0].empty() || !r.textures->input[1].empty());
+    const auto windWrites = r.rigid ? r.rigid->wind.queued : 0u;
+    const bool separate = ordered && r.textures &&
+                          (!r.textures->input[0].empty() || !r.textures->input[1].empty() || windWrites);
     bool sort = separate;
     // The sorted tail occupies the same stream and uses its original UV
     // addressing. Only the stable prefix participates in refit and monitoring.
@@ -792,6 +956,10 @@ void Geometry::build(Command& c) {
     c.stats.cameraTriangles = r.triangles + r.cutoutTriangles;
     c.stats.opaqueTriangles = r.triangles;
     c.stats.maskedTriangles = r.cutoutTriangles;
+    if (r.rigid) {
+        c.stats.maskedTriangles += r.rigid->wind.triangles;
+        c.stats.cameraTriangles += r.rigid->wind.triangles;
+    }
     layout.failure = RebuildCause::Layout;
     if (displaced) {
         c.stats.moved = monitor.latest.moved;
@@ -819,7 +987,7 @@ void Geometry::build(Command& c) {
     std::vector<TextureBatch::Interval> table;
     if (r.textures && (separate || r.textures->mapped || r.textures->recovered || c.trace)) {
         table = r.textures->intervals(maxTriangles, sort);
-        if (table.size() > ranges.size / sizeof(table[0])) {
+        if (table.size() > ranges.size / sizeof(table[0]) - wind.size) {
             // Pathological draw counts retain the original contiguous
             // order. No partial permutation may leave old triangles live.
             sort = refit = changed = split = ownOpaque = false;
@@ -829,7 +997,7 @@ void Geometry::build(Command& c) {
             primitives = roundedOpaque;
             cutouts = roundedMasked;
             layout.entered[0] = layout.entered[1] = layout.hidden = transientTriangles = 0;
-            if (table.size() > ranges.size / sizeof(table[0]))
+            if (table.size() > ranges.size / sizeof(table[0]) - wind.size)
                 table.clear();
         }
     }
@@ -908,6 +1076,17 @@ void Geometry::build(Command& c) {
             d.vk.CmdFillBuffer(cb, separate ? scratch.buffer : stream.buffer,
                                span.offset + (separate ? clipOffset() : 0), span.bytes, 0);
     }
+    // Append the wind jobs in their own index space. Each interval maps
+    // consecutive unpack threads to independent input and output offsets.
+    u32 mainIntervals = u32(table.size());
+    if (windWrites) {
+        u32 t = 0;
+        for (const auto& job : r.rigid->wind.jobs)
+            if (job.input) {
+                table.push_back({t + job.count, job.tile, *job.input - t, job.base - t});
+                t += job.count;
+            }
+    }
     if (check == 2 || !table.empty()) {
         barrier(d, cb, compute | VK_PIPELINE_STAGE_TRANSFER_BIT,
                 VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -922,17 +1101,19 @@ void Geometry::build(Command& c) {
     barrier(d, cb, compute | xfb | VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_ACCESS_SHADER_WRITE_BIT | writeXfb | VK_ACCESS_TRANSFER_WRITE_BIT, compute,
             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-    u32 push[10] = {changed ? totalOpaque : r.triangles,
+    u32 push[12] = {changed ? totalOpaque : r.triangles,
                     totalOpaque,
                     changed ? totalMasked : r.cutoutTriangles,
                     totalMasked,
                     maxTriangles,
-                    u32(table.size()),
+                    mainIntervals,
                     check && monitor.sampleStride == 8 ? check | 4u : check,
                     maxTriangles + cutouts,
                     primitives,
-                    monitor.traceSlots};
-    const u32 n = groups(totalOpaque + totalMasked, 128);
+                    monitor.traceSlots,
+                    windWrites,
+                    u32(table.size())};
+    const u32 n = groups(totalOpaque + totalMasked + windWrites, 128);
     VkDescriptorBufferInfo uv{scratch.buffer, 0, clipOffset()};
     VkDescriptorBufferInfo clip{separate ? scratch.buffer : stream.buffer, separate ? clipOffset() : 0,
                                 clipOffset() * 2};
@@ -965,8 +1146,8 @@ void Geometry::build(Command& c) {
     Build primary(Build::Scene, stream.address, primitives, cutouts, maxTriangles);
     Build masked(Build::Transient, stream.address + u64(maxTriangles + cutouts) * triangleStride, newMasked);
     Build opaque(Build::NewOpaque, stream.address + u64(primitives) * triangleStride, extra);
-    VkAccelerationStructureBuildGeometryInfoKHR infos[3];
-    const VkAccelerationStructureBuildRangeInfoKHR* buildRanges[3];
+    VkAccelerationStructureBuildGeometryInfoKHR infos[3 + WindPool::maxSlots];
+    const VkAccelerationStructureBuildRangeInfoKHR* buildRanges[3 + WindPool::maxSlots];
     u32 pending = 0;
     auto cursor = temp;
     bottomCommands = 0;
@@ -990,7 +1171,29 @@ void Geometry::build(Command& c) {
         append(masked, transient, maskedBuildBytes);
     if (extra)
         append(opaque, newOpaque, opaqueBuildBytes);
+    // Each Build owns the geometry and range arrays pointed to by the
+    // pending Vulkan commands. Never move a builder before its submission.
+    std::vector<Build> grass;
+    if (r.rigid && !r.rigid->wind.jobs.empty()) {
+        const auto& w = r.rigid->wind;
+        grass.reserve(w.jobs.size());
+        for (const auto& job : w.jobs) {
+            if (!job.input)
+                continue;
+            auto& slot = wind.slots[job.slot];
+            auto& b =
+                grass.emplace_back(Build::Wind, stream.address + u64(job.base) * triangleStride, job.count);
+            append(b, *slot.tree, job.refit ? slot.updateBytes : slot.buildBytes, job.refit);
+        }
+    }
     submit();
+    if (r.rigid && !r.rigid->wind.jobs.empty()) {
+        const auto& w = r.rigid->wind;
+        wind.recorded(w);
+        if (c.trace || frame % 240 == 0)
+            log("wind frame=%llu jobs=%u triangles=%u captured=%u", id(frame), u32(w.jobs.size()),
+                w.triangles, w.queued);
+    }
     c.stats.transientTriangles += transientTriangles;
     if (c.trace) {
         d.trace.end(d, c);

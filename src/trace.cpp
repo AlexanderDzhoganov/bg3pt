@@ -122,6 +122,7 @@ void Trace::draw(Device& d, Command& c, const char* op, u32 count, u32 instances
         auto& r = c.raster;
         e.detail += fmt(" geom=%s ends=%u:%u mask=%u ",
                         r.transparent ? "empty"
+                        : r.windBase  ? "wind"
                         : r.recording ? "stream"
                                       : "rigid",
                         r.triangles, r.cutoutTriangles, r.masked);
@@ -129,7 +130,9 @@ void Trace::draw(Device& d, Command& c, const char* op, u32 count, u32 instances
         e.detail += fmt("uv=%u tile=%u", r.hasUV || r.extraUV, r.tile);
         if (r.cameraFade)
             e.detail += " camera_fade=1";
-        if (!r.recording && !r.transparent && r.rigid && !r.rigid->entries.empty() &&
+        if (r.windBase)
+            e.detail += fmt(" wind_base=%u wind_update=%u", r.windBase, u32(r.recording));
+        if (!r.windBase && !r.recording && !r.transparent && r.rigid && !r.rigid->entries.empty() &&
             r.rigid->entries.back().shape.unlitBlack)
             e.detail += " unlit=1";
         if (r.recording && r.textures && !r.textures->pending.empty()) {

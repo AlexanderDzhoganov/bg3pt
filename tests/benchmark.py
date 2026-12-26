@@ -375,6 +375,12 @@ class Benchmark(unittest.TestCase):
         self.assertEqual(missing_streams(data, ordered), {"leaves": 1, "last": 1})
         data[OWNERS] = (1, 12, 0, 0)
         self.assertEqual(missing_streams(data, ordered), {"unmapped": 1, "last": 1})
+        data[OWNERS] = (2, 4, 13, 0)
+        self.assertEqual(missing_streams(data, ordered, 14), {"leaves": 1, "last": 1})
+        for instance in (14, 1.5, -1):
+            data[OWNERS] = (2, 4, instance, 0)
+            with self.assertRaises(ValueError):
+                missing_streams(data, ordered, 14)
         data[OWNERS] = (2, -1, 1, 0)
         with self.assertRaises(ValueError):
             missing_streams(data, ordered)
