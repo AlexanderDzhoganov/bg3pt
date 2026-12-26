@@ -4,7 +4,7 @@ This is a work in progress. The test target is the native Linux Vulkan game on a
 
 ## Startup
 
-One launch of the portable Linux build stopped at the title screen before loading the save. The last layer entry recorded the first successful RR evaluation. The crash reporter identified a fault inside the game executable. An older report from the same isolated profile had the same instruction offset. This does not establish whether the mod contributed. A retry loaded the forest and completed both timing passes. Four more launches reached the menu and exited normally. The cause remains unresolved.
+One launch of the portable Linux build stopped at the title screen before loading the save. The last layer entry recorded the first successful RR evaluation. The crash reporter identified a fault inside the game executable. In the same second the kernel logged two [NVIDIA Xid 32 events](https://docs.nvidia.com/deploy/xid-errors/archive/index.html#xid-32-pbdma-error) for the BG3 process. This code indicates a fault in communication between the driver and GPU. An older report from the same isolated profile had the same game instruction offset with no corresponding Xid in the available log. These observations do not establish the cause. A retry loaded the forest and completed both timing passes. Four more launches reached the menu and exited normally.
 
 ## Lighting and removal checks
 
