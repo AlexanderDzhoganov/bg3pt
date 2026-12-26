@@ -163,12 +163,14 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/launcher.py" "$<TARGET_FILE_DIR:bg3pt>" "$<TARGET_FILE:test_ngx_paths>")
       set_tests_properties(linux_launcher PROPERTIES TIMEOUT 20)
     endif()
+    # The layer and both address modes run the entire renderer suite,
+    # including pipeline creation on a cold driver cache.
     add_test(NAME layer COMMAND test_renderer)
-    set_tests_properties(layer PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90
+    set_tests_properties(layer PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
       ENVIRONMENT "BG3PT_BIN=$<TARGET_FILE_DIR:bg3pt>;BG3PT_DATA=${CMAKE_CURRENT_BINARY_DIR}/testlayer;BG3PT_RT=1;BG3PT_SELFTEST=1;BG3PT_TEST_LAYER=1;BG3PT_PROBE=1")
     foreach(kind 1 2)
       add_test(NAME layer_bda_${kind} COMMAND test_renderer)
-      set_tests_properties(layer_bda_${kind} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90
+      set_tests_properties(layer_bda_${kind} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
         ENVIRONMENT "BG3PT_BIN=$<TARGET_FILE_DIR:bg3pt>;BG3PT_DATA=${CMAKE_CURRENT_BINARY_DIR}/testbda${kind};BG3PT_RT=1;BG3PT_SELFTEST=1;BG3PT_TEST_LAYER=1;BG3PT_TEST_ADDRESSES=${kind};BG3PT_PROBE=1")
     endforeach()
     set_tests_properties(renderer PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
