@@ -64,19 +64,25 @@ void main(uint2 xy:SV_DispatchThreadID) {
     if(!xy.x)environment[SKY_MULTIPLE+xy.y]=packRGBE(multiple*exposure[0]);
     if(all(xy==0)){
         float3 power=defaultSun();
-        if(active && world.row[23].w==0)
-            power=towardsSun(r,dot(eye,sun))*max(0,world.row[23].rgb*world.row[15].y)*exposure[0];
+        float3 clearT=1;
+        if(active && world.row[23].w==0){
+            clearT=towardsSun(r,dot(eye,sun));
+            power=clearT*max(0,world.row[23].rgb*world.row[15].y)*exposure[0];
+        }
         power=all(isfinite(power))?power:0;
         // A thin scattering layer above the clouds redistributes a share
         // of the daylight beam into the upper hemisphere. On open level
         // ground, integral((1+g*dot(l,s))*l.y) = pi*(1+2*g*s.y/3).
         // Subtract the same projected irradiance from the beam. Leave
         // scenes with a separate directional source or no daylight alone.
-        float share=active && world.row[23].w==0 && world.row[15].w>0 && sun.y>0 ?
-                    (options.layers>>8)*0.01:0;
+        // A grey share turns the blue sky into the colour of the low
+        // sun. Scale by the fraction removed along this solar column,
+        // conserving the projected energy separately at each wavelength.
+        float strength=world.row[15].w>0 && sun.y>0 ? (options.layers>>8)*0.01:0;
+        float3 share=strength*saturate(1-clearT);
         float3 axis=sun*clamp(air.extinction.w,0,0.9);
         float3 scattered=power*(share*saturate(sun.y)*INV_PI/(1+axis.y*(2.0/3.0)));
-        environment[SKY_HAZE]=share>0?packRGBE(scattered):0;
+        environment[SKY_HAZE]=any(share>0)?packRGBE(scattered):0;
         [unroll] for(uint j=0;j<3;++j)environment[SKY_HAZE+1+j]=asuint(axis[j]);
         power*=1-share;
         environment[SOLAR_INDEX]=asuint(power.x);
@@ -86,14 +92,19 @@ void main(uint2 xy:SV_DispatchThreadID) {
         if(active && world.row[23].w==0 && height>0) {
             float altitude=clamp(air.shell.x+height,r,air.shell.y);
             float radial=dot(safeNormal(eye),sun)*altitude;
-            cloudPower=towardsSun(altitude,radial)*max(0,world.row[23].rgb*world.row[15].y)*exposure[0]*(1-share);
+            // The weather shell has its own incident solar colour.
+            // Applying the surface light tint at altitude as well makes
+            // nominally white water droplets look like amber dust.
+            float3 tint=weather.row[5].rgb;
+            if(!any(tint>0))tint=world.row[23].rgb;
+            cloudPower=towardsSun(altitude,radial)*max(0,tint*world.row[15].y)*exposure[0]*(1-share);
         }
         environment[CLOUD_SOLAR]=asuint(cloudPower.x);
         environment[CLOUD_SOLAR+1]=asuint(cloudPower.y);
         environment[CLOUD_SOLAR+2]=asuint(cloudPower.z);
         // Share the live air profile with camera paths. The solar
         // irradiance for scattering has a separate authored scale.
-        float3 incident=active?towardsSun(r,dot(eye,sun))*(world.row[15].x*10*exposure[0]):0;
+        float3 incident=active?(world.row[23].w==0 ? clearT:towardsSun(r,dot(eye,sun)))*(world.row[15].x*10*exposure[0]):0;
         float4 data[4]={float4(incident,active?r-air.shell.x:-1),air.molecules,air.aerosols,air.extinction};
         [unroll] for(uint j=0;j<4;++j)
             [unroll] for(uint k=0;k<4;++k)environment[AIR_INDEX+4*j+k]=asuint(data[j][k]);

@@ -100,7 +100,7 @@ The number persists between launches. Restore `8` before measuring performance. 
 
 ### Optional settings
 
-Two settings let you compare the lighting at launch. In the title cave, four additional spherical lights illuminate the set through ray-traced visibility and indirect bounces. Set `BG3PT_MENU_LIGHTS=0` to remove them. In levels with atmospheric daylight, `BG3PT_HAZE_PERCENT` controls how much of the sun's energy is scattered into the sky. It defaults to 12 and accepts 0 to 50. Lower values give stronger directional light. Occluders still block sky illumination.
+Two settings let you compare the lighting at launch. In the title cave, four additional spherical lights illuminate the set through ray-traced visibility and indirect bounces. Set `BG3PT_MENU_LIGHTS=0` to remove them. In levels with atmospheric daylight, `BG3PT_HAZE_PERCENT` sets an upper limit on the percentage of sunlight redirected into the sky. It defaults to 12 and accepts 0 to 50. The amount varies with the atmosphere and the sun’s angle. Lower values give stronger directional light. Occluders still block sky illumination.
 
 An optional frame limiter is available when replacement is active. Set `BG3PT_FRAME_LIMIT` to a positive integer in FPS before launch, or put a rate in a file named `limit` next to `mode`. Use 0 for uncapped rendering, the default. The file overrides the launch setting and persists until you remove it. Changes take effect after up to 32 frames outside timed runs.
 

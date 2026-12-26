@@ -3567,6 +3567,7 @@ struct SceneTest {
         double original[] = {skyPower(0), skyPower(1), skyPower(2)};
         restir.hazePercent = 12;
         auto hazyDay = run(0, 1, 8);
+        double lastShare = 0;
         for (u32 j = 0; j < 3; ++j) {
             double beam = std::bit_cast<float>(clearDay[4 + j]);
             double reduced = std::bit_cast<float>(hazyDay[4 + j]);
@@ -3574,7 +3575,9 @@ struct SceneTest {
             double loss = (beam - reduced) * world[0][1];
             std::cout << "solar balance channel=" << j << " sky gain=" << gain << " beam loss=" << loss
                       << "\n";
-            require(beam > 0 && std::abs(reduced / beam - 0.88) < 1e-5, "solar beam share");
+            double share = 1 - reduced / beam;
+            require(beam > 0 && share > lastShare && share < 0.12, "spectral beam share");
+            lastShare = share;
             require(gain > 0 && std::abs(gain - loss) < loss * 0.012, "hemispherical energy conservation");
         }
         require(hazyDay[0] > clearDay[0], "scattered sunlight missing from visible sky");
