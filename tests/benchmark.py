@@ -265,6 +265,23 @@ class Benchmark(unittest.TestCase):
         ray[probes.SOLAR] = (1, 1, 1, 0)
         self.assertEqual(matched_lighting(ray, stock), {"sunlit": (1, 1., 1.)})
 
+    def test_short_shadows(self):
+        ray = [(0.,) * 4] * EXTRA
+        stock = ray.copy()
+        ray[0], stock[0] = (1, 1, 1, .25), (1, 1, 1, .5)
+        for i in range(6):
+            k = OFFSET + 6 * (probes.WIDTH + i)
+            ray[k] = stock[k] = (1, 2, 3, 0)
+            ray[k+1] = stock[k+1] = (0, 1, 0, 1)
+            ray[k+2] = stock[k+2] = (.5, .5, .5, .6)
+            ray[k+3] = (.75 if i == 2 else .125,) * 3 + (0,)
+            stock[k+3] = (2, 2, 2, 0)
+            stock[k+5] = (0 if i == 0 else 1, 0 if i == 1 else 1, 8, 0)
+            ray[k+5] = (0, 0, 0, [0.01, 0.01, 0.01, 0., 0.03, .006][i])
+        self.assertEqual(probes.short_shadows(ray, stock), [(5, 1, .006, .125)])
+        ray[0] = (0, 0, 0, 1)
+        self.assertEqual(probes.short_shadows(ray, stock), [])
+
     def test_lighting_regions(self):
         ray = [(0.,) * 4] * EXTRA
         stock = ray.copy()

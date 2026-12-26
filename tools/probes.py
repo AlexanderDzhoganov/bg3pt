@@ -382,6 +382,20 @@ def has_sun(data):
     return any(c > 0 for c in data[SOLAR if len(data) > SOLAR else 0][:3])
 
 
+def short_shadows(data, baseline):
+    """Find dark contact shadows on receivers in direct stock sunlight."""
+    if not has_sun(data):
+        return []
+    result = []
+    for i, ray, original, lit, reference, *_ in _matched_receivers(data, baseline):
+        visibility, cosine = original[5][:2]
+        distance = ray[5][3]
+        if (visibility > .95 and cosine > .2 and 0 < distance <= .025 and
+                lit < .25 * reference):
+            result.append((i % WIDTH, i // WIDTH, distance, lit / reference))
+    return sorted(result, key=lambda row: row[3])
+
+
 def matched_lighting(data, baseline, *, aggregate=False):
     """Compare linear diffuse and total radiance on the same receivers.
 
@@ -477,6 +491,11 @@ def compare_visibility(data, baseline):
             for x, y, n, ratio, delta in regions[:3]:
                 print(f"  near ({x}, {y}) n={n} summed ReSTIR/stock={ratio:.3f} "
                       f"mean linear difference={delta:+.3g}")
+        contacts = short_shadows(data, baseline)
+        if contacts:
+            print(f"Dark contact samples in stock sunlight = {len(contacts)}")
+            for x, y, distance, ratio in contacts[:3]:
+                print(f"  --cell {x} {y} blocker={1000*distance:.2f} mm diffuse ReSTIR/stock={ratio:.3f}")
         energy = matched_lighting(data, baseline, aggregate=True)
         for name, (n, diffuse, total) in matched_lighting(data, baseline).items():
             _, mean_diffuse, mean_total = energy[name]
