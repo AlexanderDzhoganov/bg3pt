@@ -230,9 +230,30 @@ class Benchmark(unittest.TestCase):
                 file.write(struct.pack("<4f", 10, 10, 1, 1))
                 file.seek(start + ((6*h + 11)*w + 17)*16)
                 file.write(struct.pack("<4f", 6, 8, .15, 1))
+                # Only this column has nonzero light. Peak and previous
+                # frame records must not contribute to the denominator.
+                file.seek(struct.calcsize("<IIIIQ") + ((2*6*h + 11)*w + 17)*16)
+                file.write(struct.pack("<4f", 75, 75, 75, 12))
             report = fog.reprojected(path)
-            worst = report["partial_overlap"]["5_to_20_percent"]["worst"]
+            edge = report["partial_overlap"]["5_to_20_percent"]
+            worst = edge["worst"]
+            self.assertAlmostEqual(worst["column_fraction"], .004)
+            self.assertAlmostEqual(edge["column_fraction"]["p99"], .004)
+            self.assertEqual(edge["column_fraction"]["measured"], 1)
             self.assertEqual((worst["frame"], worst["x"], worst["y"]), (first+6, 17, 11))
+
+    def test_dim_column_excluded_from_fraction(self):
+        samples = [(6, 6, 1, 1), (10, 0, .04, 1), (10, 8, .04, 1)]
+        values = [6, 0, 4]
+        report = fog.motion(samples, floor=4, column_light=values.__getitem__)
+        edge = report["partial_overlap"]["under_5_percent"]
+        self.assertEqual(edge["matched"], 2)
+        self.assertIsNone(edge["worst"]["column_fraction"])
+        self.assertEqual(edge["column_fraction"], dict(measured=0, at_or_below_floor=2))
+        for bad in (-1, float("inf"), float("nan")):
+            values[1] = bad
+            with self.assertRaises(ValueError):
+                fog.motion(samples, column_light=values.__getitem__)
 
     def test_partial_overlap(self):
         # The origin and end of the grid can become visible in a turn.

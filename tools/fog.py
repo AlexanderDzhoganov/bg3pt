@@ -38,7 +38,7 @@ def series(file):
     return frames
 
 
-def motion(columns, floor=0, minimum_motion=0):
+def motion(columns, floor=0, minimum_motion=0, column_light=None):
     """Compare integrated incident light on the same visible part of each ray."""
     if not all(math.isfinite(v) and v >= 0 for v in (floor, minimum_motion)):
         raise ValueError("Invalid light or motion threshold")
@@ -77,6 +77,22 @@ def motion(columns, floor=0, minimum_motion=0):
                           below_40_percent_of_prior=sum(a < .4*b for _, _, _, a, b in values),
                           above_250_percent_of_prior=sum(b < .4*a for _, _, _, a, b in values),
                           worst=dict(index=index, overlap=fraction, current=new, previous=old, change=change))
+        if column_light is not None:
+            # Convert the change in mean radiance over the shared segment to
+            # a change in the column mean. The rest of the ray is unknown.
+            fractions = []
+            for _, i, shared, a, b in values:
+                whole = column_light(i)
+                if not math.isfinite(whole) or whole < 0:
+                    raise ValueError("Invalid column light")
+                ratio = shared * abs(a-b) / whole if whole > floor else None
+                if i == index:
+                    edges[key]["worst"]["column_fraction"] = ratio
+                if ratio is not None:
+                    fractions.append(ratio)
+            edges[key]["column_fraction"] = dict(
+                measured=len(fractions), at_or_below_floor=len(values)-len(fractions),
+                **(percentiles(fractions) if fractions else {}))
     return dict(column_pairs=total, low_overlap=low_overlap, no_overlap=no_overlap, partial_overlap=edges,
                 matched=len(differences),
                 minimum_light=floor, minimum_motion=minimum_motion,
@@ -95,8 +111,21 @@ def reprojected(file, floor=0, minimum_motion=0):
         size = w*h*16
         if file.stat().st_size != header.size + count * size * 3:
             raise ValueError(f"Missing reprojected samples in {file}")
-        stream.seek(header.size + (2*count+1)*size)
-        report = motion(struct.iter_unpack("<4f", stream.read()), floor, minimum_motion)
+        # Each frame stores means followed by peaks, then a separate
+        # array holds the reprojected samples for the whole sequence.
+        stream.seek(2*size, 1)
+        means = stream.read((count-1)*2*size)
+        stream.seek(size, 1)
+
+        def column_light(index):
+            frame, pixel = divmod(index, w*h)
+            offset = frame*2*size + pixel*16
+            r, g, b = struct.unpack_from("<3f", means, offset)
+            if min(r, g, b) < 0:
+                raise ValueError("Negative incident light")
+            return .2126*r + .7152*g + .0722*b
+
+        report = motion(struct.iter_unpack("<4f", stream.read()), floor, minimum_motion, column_light)
         for group in report["partial_overlap"].values():
             worst = group["worst"]
             offset, pixel = divmod(worst.pop("index"), w*h)
