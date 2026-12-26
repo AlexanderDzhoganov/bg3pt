@@ -150,6 +150,19 @@ The matching Vulkan test places a two-texel card 6 mm above the receiver. Its tr
 
 At the docks, the earlier run lost up to 18 masks per frame and reported a loss on all 610 frames. The opacity of these surfaces depends on a painted vertex weight. BG3PT now interpolates that weight on the triangle and evaluates the cutout on the appropriate layer. During the new run the camera turned for 33 of the 60 seconds. Both this run and the Arcane Tower run used a Linux RTX 3090. Use the separate RTX 4090 timings below for performance.
 
+### Last Light Inn and the Rosymorn waypoint
+
+An RTX 4090 comparison used a save at the gate to Last Light Inn and a separate party sent to `WAYP_CRE_Monastery`. Both cameras ran at native 3840 × 2160 with DLAA. The first two columns compare summed diffuse and specular light on matched surfaces before reconstruction. The last two use the median along the camera rays. Lighting ratios are traced divided by stock.
+
+| View | In sunlight | In shade | Fog transmission, stock / traced | Scattered light ratio |
+| --- | ---: | ---: | ---: | ---: |
+| Inn gate | 1.29 (446 probes) | 1.06 (764) | 0.880 / 0.880 | 1.62 |
+| Monastery waypoint | 0.98 (600 probes) | 0.97 (871) | 0.938 / 0.938 | 1.10 |
+
+The Inn path and mist look brighter. Transmission agrees in both views, so changing the density everywhere would also change a property that already matches. Individual shadows can differ even when the sums are close. At the monastery the median of individual ratios in shade was 0.11. The samples include stochastic lighting before denoising.
+
+During a 984-frame turn at the Inn, every frame used fog history. A 984-frame wide turn at the monastery recorded 18 camera jumps of 5.2–6.9 metres in one frame, 18 frames without fog history and 17 reconstruction resets. Moving closer avoided the jumps in a 671-frame turn with continuous fog history and zero reconstruction resets. All three tests ran at the 24 FPS capture limit. All frames used Ray Reconstruction and had zero missed draws, missing opacity masks or stock lighting dispatches counted by the layer.
+
 ### Painted surfaces at Wyrm’s Crossing and the monastery
 
 In the market under the arches at Wyrm’s Crossing, the vertex shader reads paint weights separately for each instance. BG3PT now captures the resulting weights and UV coordinates for every triangle. With the previous code, at least one transparency mask was missing on 319 of 956 frames during a camera turn. With the fix, all 1,009 frames kept their masks, volumetric history and Ray Reconstruction. In a separate pair of stills, the sunlit surfaces had 97% of the stock combined diffuse and specular light by sum. The shaded surfaces had 80%. The stalls look darker near the left wall.
