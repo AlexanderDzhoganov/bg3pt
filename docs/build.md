@@ -257,7 +257,7 @@ Blockers 0, 1 and 2 use an open view, a partial solid occluder and an opacity ma
 
 ## Isolated geometry timing
 
-After building the test targets, use the device you want to measure and leave the main geometry capacity at its default. The following command limits the unrelated rigid mesh cache, then times 20 full builds and 140 refits per setting. It compares separate and batched Vulkan commands in a single process.
+After building the test targets, use the device you want to measure and leave the main geometry capacity at its default. The following command limits the unrelated rigid mesh cache, then times 20 full builds and 140 refits per setting. It compares separate and batched Vulkan commands in a single process. The default split layout rebuilds opaque geometry every frame. Add `BG3PT_SPLIT_OPAQUE=0` to reproduce the mixed layout in the [original measurements](results.md).
 
 ```bash
 BG3PT_BIN="$PWD/build" BG3PT_DATA="$PWD/build/testdata" \

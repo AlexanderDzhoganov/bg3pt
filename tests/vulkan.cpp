@@ -5650,6 +5650,11 @@ void benchmarkGeometry(SceneTest& scene, u32 rounds) {
     r.light = scene.v.lighting.buffer;
     r.camera = scene.v.camera.buffer;
     geo.layout.changeLimit = 125;
+    // Keep the topology fixed across a run. In the split layout each frame
+    // rebuilds the entire opaque range separately, including the first one.
+    if (geo.splitOpaque)
+        require(geo.maxNewOpaque >= opaqueMax, "insufficient space for split opaque benchmark");
+    std::cout << "geometry layout=" << (geo.splitOpaque ? "split" : "mixed") << '\n';
     std::vector<double> elapsed[2][2];
     u32 commands[2][2]{};
     for (u32 step = 0; step < 2 * (rounds + 1); ++step) {
@@ -5681,8 +5686,10 @@ void benchmarkGeometry(SceneTest& scene, u32 rounds) {
             vkCmdCopyBuffer(c.handle, vertices.buffer, geo.scratch.buffer, 2, spans);
             geo.build(c);
             f.submit();
+            u32 newOpaque = geo.splitOpaque ? r.triangles : 2 * j * unit;
             require((j ? c.stats.refits : c.stats.rebuilds) == 1 && geo.transientTriangles == moving &&
-                        c.stats.entered == 6 * j * unit && !c.stats.missed,
+                        c.stats.enteredOpaque == newOpaque && c.stats.entered == newOpaque + 4 * j * unit &&
+                        !c.stats.missed,
                     "benchmark geometry topology");
             u64 ticks[2]{};
             require(trace.nextQuery == 2 &&

@@ -340,7 +340,9 @@ A standalone Vulkan test starts with 262,144 opaque triangles, 1,310,720 masked 
 | Linux | 20 | 3.275 → 3.066 ms | 1.063 → 0.838 ms |
 | Windows | 18 | 3.218 → 3.006 ms | 1.047 → 0.824 ms |
 
-The Windows row is the middle of three runs by refit time. Both systems ran with Vulkan validation enabled. These isolated GPU timings exclude shading, RR and other game work.
+The Windows row is the middle of three runs by refit time. Both systems ran with Vulkan validation enabled, using the mixed layout. These isolated GPU timings exclude shading, RR and other game work.
+
+A repeat on the RTX 4090 under Linux with validation enabled measured 20 builds and 140 refits per setting. The default split layout rebuilds opaque geometry every frame so changes in actors need not force a full foliage build. With batched commands its median build took 1.558 ms and its median refit took 0.831 ms. The mixed layout took 1.783 and 0.711 ms. This fixture adds triangles in a regular order, so it measures the extra cost on refits but misses the benefit when a crowded view would otherwise force a rebuild.
 
 ## Windows
 
