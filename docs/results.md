@@ -83,6 +83,31 @@ A pilot behind a slat may have a neighbor with an unobstructed view of the sky. 
 
 The 3 × 3 profile previously averaged 0.445 with a peak of 4.52. In a separate test, a solid wall hid the entire sky. Changing the sky from black to bright changed the mean wall bounce from 0.2775 to 0.2779 in this profile.
 
+## Checks across acts
+
+The [isolated launcher](build.md#visiting-a-different-area) can load a scene save or take the party from one save to a location recorded in another. Jumps from the wreck reached the Myconid Colony, the Rosymorn Monastery Trail, Bloomridge Park, Moonrise Towers and the Gauntlet of Shar. In the last two cases a new test save confirmed the destination subregion and coordinates. Quest state still comes from the starting save. Use a scene save instead when the state of a location matters.
+
+The following camera turns used 3840 × 2160 DLAA with a 24 FPS capture limit. Each frame was checked for missing opacity masks, overflow in the camera geometry buffer and offscreen shadow casters rejected by the cache. None were reported in the listed runs. The counts measure coverage of recognized materials and geometry. They cannot detect a material the renderer has never classified.
+
+| Location | Frames | What the comparison showed |
+| --- | ---: | --- |
+| Rivington | 1,070 | The patterned window now transmits sunlight onto the rug. The lattice shadow is sharper than stock. |
+| Astral Plane | 576 | A nearby rock forces the camera forward and back in both modes. The renderer resets its history on those jumps. |
+| Moonrise Towers | 1,008 + 745 | After changing acts, small props can reuse larger idle cache pages. Both the first and second turns retained their shadows. |
+| Gauntlet of Shar | 816 | Repeating opacity on the temple materials is now tracked during the turn. |
+| House of Hope | 841 | Recreating the vertices each frame no longer loses the scrolling material when the colour worker arrives first. |
+| Grymforge | 1,104 | A second animated material with a shorter list of controls passed the same coverage checks. |
+
+Before the changes, Moonrise reported missing masks on 355 of 577 frames and rejected casters on 71. A second turn still had errors. The Gauntlet reported missing masks on all 768 frames. A depth-only camera fade can reveal a character to the player while the wall behind them stays solid for lighting. BG3PT now distinguishes those fades from physical openings and evaluates the opacity of repeated and animated materials separately.
+
+### Grymforge landing
+
+The view across the chasm showed a black gap after removing the baked lighting. Most of the visible rock lies outside the local lamps' range, with a black sky above. The primary and independent path estimates both showed very little indirect light. Relaxing local shadows brightened the floor by the brazier and left the gap dark.
+
+BG3PT adds four soft sources in world coordinates near the landing. They are an artistic choice. Their light is sampled on surfaces, bounced paths and in the fog, subject to traced visibility. They taper out away from the cavern and require the dark underground sky. Set `BG3PT_FORGE_LIGHTS=0` to disable them.
+
+With the same camera and pre-exposure, average incident fog light across the 64 × 36 grid went from 27.8 to 64.8 against 65.9 in stock. The ratio of summed diffuse and specular light on matched receivers without a directional source went from 0.63 to 0.96. Individual shadows, moving flames and reflections differ. Neither measurement is a target applied by the renderer.
+
 ## Timing
 
 We check average FPS and the minimum over rolling one-second windows during at least 60 seconds of uninterrupted gameplay. We also flag p99 intervals over 16.67 ms and verify per-frame light, resolution and reconstruction counters. Host timing uses presents. GPU timing uses intervals between completed RR evaluations.
