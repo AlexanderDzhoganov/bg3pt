@@ -537,9 +537,10 @@ bool Restir::create(u32 w, u32 h, bool performance) {
         !continuation.create("continuation", resolveBindings, sizeof(Push)))
         return false;
     const std::initializer_list<VkDescriptorType> fogLayout{
-        UBO,       UBO,        UBO,  UBO,       SSBO, SSBO,  SSBO, SSBO, SSBO,
-        ReadImage, WriteImage, SSBO, ReadImage, SSBO, Scene, SSBO, SSBO, WriteImage};
-    if (!volume.create("volume", fogLayout, sizeof(Push)) ||
+        UBO,        UBO,  UBO,       UBO,  SSBO,  SSBO, SSBO, SSBO,       SSBO,     ReadImage,
+        WriteImage, SSBO, ReadImage, SSBO, Scene, SSBO, SSBO, WriteImage, ReadImage};
+    if (!volumeMedium.create("volume_medium", {ReadImage, ReadImage, WriteImage}) ||
+        !volume.create("volume", fogLayout, sizeof(Push)) ||
         !volumeGI.create("volume_gi", fogLayout, sizeof(Push)))
         return false;
     if (!volumeSmooth.create("volume_smooth",
@@ -1162,6 +1163,78 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
 } // namespace pt
 
 namespace pt {
+// The setup and lighting descriptors are different. Copy just the local
+// material for a second scattering event immediately after setup. Never
+// retain an engine view past its valid layout or reuse another view's data.
+bool Restir::prepareMedium(Command& c) {
+    mediumCommand = {};
+    if (!scatterRadius || !pass || !c.replaced || !volumeLighting || lastMode == 6 || lastMode == 14 ||
+        (lastMode == 8 && (volumeMode == 6 || volumeMode == 14)))
+        return false;
+    Descriptor density, end;
+    VkExtent3D size{};
+    {
+        std::shared_lock tracker(d.mutex);
+        auto lighting = c.csSets.read(d, 0, 1);
+        if (!lighting.buffer.buffer || lighting.buffer.range < 384)
+            return false;
+        // Only a daylight environment supplies the distant sources
+        // sampled here. Lamps and closed interiors use their local paths.
+        auto rows = d.mapped(lighting.buffer, 384);
+        if (!rows)
+            return false;
+        float volumeSun, atmosphere, fixed;
+        std::memcpy(&volumeSun, rows + 15 * 16 + 12, 4);
+        std::memcpy(&atmosphere, rows + 15 * 16 + 4, 4);
+        std::memcpy(&fixed, rows + 23 * 16 + 12, 4);
+        if (!(volumeSun > 0 && atmosphere > 0 && fixed == 0))
+            return false;
+        density = c.csSets.read(d, 1, 0);
+        end = c.csSets.read(d, 1, 12);
+        auto view = lookup(d.views, density.image.imageView);
+        auto limit = lookup(d.views, end.image.imageView);
+        if (density.type != WriteImage || density.image.imageLayout != VK_IMAGE_LAYOUT_GENERAL || !view ||
+            view->type != VK_IMAGE_VIEW_TYPE_3D || view->format != VK_FORMAT_R16G16B16A16_SFLOAT ||
+            view->range.baseMipLevel || end.type != ReadImage || !limit ||
+            limit->type != VK_IMAGE_VIEW_TYPE_2D || limit->format != VK_FORMAT_R8_UNORM ||
+            limit->range.baseMipLevel)
+            return false;
+        auto src = lookup(d.images, view->image);
+        auto last = lookup(d.images, limit->image);
+        if (!src || !(src->usage & VK_IMAGE_USAGE_SAMPLED_BIT) || !last ||
+            last->size.width != src->size.width || last->size.height != src->size.height ||
+            src->size.depth <= 2)
+            return false;
+        size = src->size;
+    }
+    u32 w = groups(size.width, 4), h = groups(size.height, 4), depth = groups(size.depth, 2);
+    if (!fogMaterial || fogMaterial->size.width != w || fogMaterial->size.height != h ||
+        fogMaterial->size.depth != depth) {
+        auto image = std::make_shared<GpuImage>(d);
+        if (!image->create(w, h, VK_FORMAT_R16G16B16A16_SFLOAT, depth))
+            return false;
+        fogMaterial = std::move(image);
+    }
+    c.fogFields.push_back(fogMaterial);
+    if (d.trace.timeStages())
+        d.trace.stamp(d, c, GpuPass::Volume, true);
+    if (c.trace)
+        d.trace.begin(d, c, "pt-medium",
+                      std::to_string(w) + "x" + std::to_string(h) + "x" + std::to_string(depth));
+    fogMaterial->transition(c.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    computeBarrier(d, c.handle);
+    Arg args[] = {density, end, *fogMaterial};
+    volumeMedium.run(c.handle, groups(w, 8), groups(h, 8), depth, args);
+    if (c.trace)
+        d.trace.end(d, c);
+    restoreCompute(d, c);
+    mediumCommand = c.handle;
+    mediumPass = pass;
+    mediumLimit = end.image.imageView;
+    mediumSize = size;
+    return true;
+}
+
 bool Restir::fog(Command& c, Geometry& geo) {
     if (!width || !pass || !c.replaced)
         return false;
@@ -1251,13 +1324,18 @@ bool Restir::fog(Command& c, Geometry& geo) {
     p.tilesX = groups(w, 2);
     p.tilesY = groups(h, 2);
     p.strideX = groups(depth, 2);
+    const bool ready = mediumCommand && mediumCommand == c.handle && mediumPass == pass &&
+                       mediumLimit == maxSlice.image.imageView && mediumSize.width == size.width &&
+                       mediumSize.height == size.height && mediumSize.depth == size.depth;
+    mediumCommand = {};
+    p.strideY = ready ? scatterRadius : 0;
     p.cells = u32(cells.buffer.range / 16);
     p.listSize = u32(indices.buffer.range / 4);
     p.lightCount = u32(lights.buffer.range / 80);
     p.projectorCount = u32(projectors.buffer.range / 128);
     auto& current = history[(pass - 1) & 1];
     bool timing = d.trace.timeStages();
-    if (timing)
+    if (timing && !ready)
         d.trace.stamp(d, c, GpuPass::Volume, true);
     if (c.trace)
         d.trace.begin(d, c, "pt-volume",
@@ -1280,7 +1358,8 @@ bool Restir::fog(Command& c, Geometry& geo) {
                     geo.top,
                     geo.stream,
                     geo.textures.atlas,
-                    fogField->indirect};
+                    fogField->indirect,
+                    ready ? *fogMaterial : fogField->filtered[(p.frame + 1) & 1]};
     fogField->transition(c.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     fogField->indirect.transition(c.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     auto& filtered = fogField->filtered[p.frame & 1];

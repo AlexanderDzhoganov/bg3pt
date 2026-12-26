@@ -3797,6 +3797,8 @@ struct SceneTest {
                 a->image, a->format, {}, a == &limit ? VK_IMAGE_VIEW_TYPE_2D : VK_IMAGE_VIEW_TYPE_3D};
         }
         f.submit();
+        GpuImage* density = nullptr;
+        Vec coefficients{};
         auto run = [&](GpuImage& target, GpuImage& previous, float gain, bool reset, float expected,
                        int mode = 6) {
             src[7][3] = gain;
@@ -3804,6 +3806,14 @@ struct SceneTest {
             f.begin();
             restir.run(c, v, g, geo, camera, mode, true, reset);
             c.replaced = true;
+            if (density) {
+                clear(*density, coefficients);
+                barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                desc[0] = {WriteImage, density->descriptor()};
+                bool requested = mode == 7 || mode == 8;
+                require(restir.prepareMedium(c) == requested, "volume material preparation");
+            }
             desc[0] = {WriteImage, target.descriptor()};
             desc[1] = {ReadImage, previous.descriptor()};
             require(restir.fog(c, geo), "volume dispatch");
@@ -4082,6 +4092,62 @@ struct SceneTest {
             world[23] = old23;
             camera = oldCamera;
             restir.menuLights = oldRig;
+        }
+        {
+            // Unit isotropic illumination from the sun, no sky or lamps.
+            // Over two metres, sigma_t=.5 and albedo=.5 give a second
+            // event with probability .5*(1-exp(-1)).
+            GpuImage mist{d};
+            require(mist.create(x, y, VK_FORMAT_R16G16B16A16_SFLOAT, z), "fog material");
+            d.images[mist.image] = {serial++, mist.format, mist.size, VK_IMAGE_USAGE_SAMPLED_BIT};
+            d.views[mist.view] = {mist.image, mist.format, {}, VK_IMAGE_VIEW_TYPE_3D};
+            auto old0 = world[0], old1 = world[1], old10 = world[10], old15 = world[15], old23 = world[23];
+            auto radius = restir.scatterRadius;
+            auto interval = q[24][0];
+            // The directions here point along +Y and have length 100.
+            // Start the integration 16 metres out. Test a much shorter
+            // segment at the eye separately, with the same coefficients.
+            q[24][0] = .16f;
+            world[0] = {0, 1, 0, 0};
+            world[1] = {.39269908f, .39269908f, .39269908f, 0};
+            world[10] = {};
+            world[15] = {0, 1, 0, 1};
+            world[23] = {};
+            auto lamp = std::find_if(buffers.begin(), buffers.end(),
+                                     [&](auto& b) { return b->buffer == v.lighting.buffer.buffer; });
+            require(lamp != buffers.end(), "volume lighting buffer");
+            auto& b = **lamp;
+            d.buffers[b.buffer] = {serial++, b.size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, b.memory};
+            d.memories[b.memory] = {b.size, static_cast<std::byte*>(b.ptr), 0, b.size};
+            restir.scatterRadius = 2;
+            density = &mist;
+            coefficients = {2048, 2048, 2048, 4096};
+            float second = .5f * (1 - std::exp(-1.f));
+            run(fieldA, fieldB, 1, true, 1, 6);
+            run(fieldA, fieldB, 1, true, second, 7);
+            run(fieldA, fieldB, 1, true, 1 + second, 8);
+            q[24][0] = .0001f;
+            double byEye = run(fieldA, fieldB, 1, true, 0, 7);
+            require(byEye > 0 && byEye < .01, "multiple scattering by the eye");
+            q[24][0] = .16f;
+            run(fieldA, fieldB, 1, true, 0, 14);
+            coefficients = {0, 0, 0, 4096};
+            run(fieldA, fieldB, 1, true, 0, 7);
+            coefficients = {};
+            run(fieldA, fieldB, 1, true, 1, 8);
+            density = nullptr;
+            run(fieldA, fieldB, 1, true, 0, 7);
+            d.buffers.erase(b.buffer);
+            d.memories.erase(b.memory);
+            d.images.erase(mist.image);
+            d.views.erase(mist.view);
+            restir.scatterRadius = radius;
+            q[24][0] = interval;
+            world[0] = old0;
+            world[1] = old1;
+            world[10] = old10;
+            world[15] = old15;
+            world[23] = old23;
         }
         for (float g : {0.f, .65f, -.5f}) {
             q[20][2] = g;

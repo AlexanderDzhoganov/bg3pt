@@ -885,6 +885,15 @@ void Renderer::present() {
                         log("volume mode=%d", value);
                     }
                 }
+                std::ifstream radius(dataDir() / "volume_scatter_radius");
+                if (radius >> value && value >= 0 && value <= 32) {
+                    std::lock_guard lock(guideMutex);
+                    if (active && active->restir.scatterRadius != u32(value)) {
+                        active->restir.scatterRadius = u32(value);
+                        active->restir.previous = {};
+                        log("volume scatter radius=%d", value);
+                    }
+                }
                 option("volume_light", &Restir::volumeLighting);
                 option("volume_interleave", &Restir::interleave);
                 option("volume_split", &Restir::split);

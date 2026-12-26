@@ -34,7 +34,7 @@ if [[ -n ${BG3PT_NGX_DIR:-} ]]; then
     fi
     export BG3PT_NGX_DIR
 fi
-for file in bg3pt.json bg3pt.so shaders/{resolve,refine,continuation,forward,particle,indirect,gi_prepare,gi_finish,unpack,gather,coverage_uv,coverage_projected,coverage_map,albedo_map,instances,terrain,ground,ground_array,panel,foliage,stone,material,sheet,projector,sky,celestial,scene_copy,solar_mask,meter,scatter,atmosphere,aerial,cloud,cloud_filter,emitters,volume_gi,volume,volume_smooth,volume_filter,guides,inspect,probe,detail,reference,transport,volume_probe,blockers}.spv; do
+for file in bg3pt.json bg3pt.so shaders/{resolve,refine,continuation,forward,particle,indirect,gi_prepare,gi_finish,unpack,gather,coverage_uv,coverage_projected,coverage_map,albedo_map,instances,terrain,ground,ground_array,panel,foliage,stone,material,sheet,projector,sky,celestial,scene_copy,solar_mask,meter,scatter,atmosphere,aerial,cloud,cloud_filter,emitters,volume_gi,volume,volume_medium,volume_smooth,volume_filter,guides,inspect,probe,detail,reference,transport,volume_probe,blockers}.spv; do
     if [[ ! -s "$layer/$file" ]]; then
         echo "Missing $layer/$file" >&2
         exit 1

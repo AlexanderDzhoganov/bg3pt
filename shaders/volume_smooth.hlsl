@@ -35,9 +35,11 @@ float4 stabilize(float4 current,uint3 id,uint3 size) {
     float4 old=prior.SampleLevel(linearClamp,location/(span*size),0);
     if(!(old.w>0.001) || !all(isfinite(old)))return current;
     float3 motion=(location-center)/span;
-    float confidence=saturate(old.w*5)/(1+0.025*dot(motion,motion));
+    // The tap has already been reprojected in 3D and depth tested.
+    // Let valid indirect light survive an orbit across a few cells.
+    float confidence=saturate(old.w*5)/(1+0.003125*dot(motion,motion));
     float3 L=old.rgb*(scale*current.w/old.w);
-    return float4(lerp(current.rgb,min(64000*current.w,L),0.93*confidence),current.w);
+    return float4(lerp(current.rgb,min(64000*current.w,L),0.95*confidence),current.w);
 }
 
 [numthreads(8,8,1)]

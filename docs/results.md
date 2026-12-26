@@ -38,6 +38,15 @@ Across two 64-frame camera turns, none of 158,345 matched fog column pairs fell 
 
 A separate 40-second turn at the 24 FPS capture limit recorded 960 frames. Every frame had volume history, aerial scattering and successful reconstruction. No known stock lighting program ran. Switching both lighting paths off in mode 14 left all 8,294,400 pixels in each of the two linear light targets at zero.
 
+A later 4K DLAA test on the RTX 4090 estimates a second scatter from the fog's density and scattering coefficients. The extra term uses only the sun and sky and has a default reach of 12 m. Integrating the measured incident light with the visible scattering material gave the following ratios to stock. The sum emphasizes bright columns, while the median gives each column equal weight. The captures are separate runs and the smoke moves between them.
+
+| View | Sum, earlier / revised | Median, earlier / revised |
+| --- | ---: | ---: |
+| Wreck | 0.838 / 0.943 | 0.756 / 0.815 |
+| Looking up the shaft | 0.880 / 0.989 | 0.722 / 0.796 |
+
+Repeating two 64-frame turns with both modes limited to 24 FPS gave a 99th percentile change of 2.34% and 2.52% in the traced light versus 2.84% and 3.55% in stock. None of the 154,324 traced pairs with at least 80% overlap crossed the 40% or 250% thresholds. This leaves two visible risks. Stationary light varied more (1.13% versus 0.50%). Where less than 5% of the previous segment remained, changes were larger (33.6% and 41.7% versus 5.7% and 10.7%). The brightness of the main shaft is close, but the surrounding haze is still darker. A separate 41-second turn ran all 985 frames with volume lighting, aerial perspective, clouds and RR. It recorded no missing opacity masks or known stock lighting programs.
+
 ### Hair at the wreck
 
 The strand shader and RR guide now apply transmittance once for light passing through a strand and twice for paths with one internal reflection. In a synthetic test, halving the strand transmittance left 50.3% of the transmitted signal.

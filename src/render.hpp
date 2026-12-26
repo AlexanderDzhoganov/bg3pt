@@ -149,7 +149,13 @@ struct Restir {
     Kernel giPrepare{d}, giFinish{d};
     Kernel indirect{d}, resolve{d}, refine{d}, continuation{d}, volume{d}, volumeFilter{d}, emitters{d};
     std::shared_ptr<MediumField> fogField;
-    Kernel volumeGI{d}, volumeSmooth{d};
+    Kernel volumeGI{d}, volumeSmooth{d}, volumeMedium{d};
+    std::shared_ptr<GpuImage> fogMaterial;
+    VkCommandBuffer mediumCommand{};
+    VkImageView mediumLimit{};
+    VkExtent3D mediumSize{};
+    u32 mediumPass{};
+    u32 scatterRadius = u32(std::clamp(envInt("BG3PT_VOLUME_SCATTER_RADIUS", 12), 0, 32));
     Kernel scatter{d}, atmosphere{d}, clouds{d}, cloudFilter{d}, aerial{d}, solarMask{d};
     Kernel exposureMeter{d};
     u32 meterLevel = u32(std::clamp(envInt("BG3PT_METER", 2), 0, 3));
@@ -201,6 +207,7 @@ struct Restir {
     bool queueGI = envInt("BG3PT_QUEUE_GI", 1) != 0;
     bool hasGIQueue{};
     bool create(u32 w, u32 h, bool performance = false);
+    bool prepareMedium(Command&);
     bool fog(Command&, Geometry&);
     bool assign(Command&);
     void run(Command&, const Inputs&, Guides&, Geometry&, const CameraSnapshot&, int mode, bool rr,
