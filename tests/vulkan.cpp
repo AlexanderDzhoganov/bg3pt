@@ -784,6 +784,13 @@ void checkPassSelection() {
     r.bind(c, VK_PIPELINE_BIND_POINT_GRAPHICS, c.graphics);
     require(!bounds(36, true) && c.raster.missed == 3,
             "bounds classification leaked to a different material");
+    vertex->hash = 0x76a60d2af7639975ull;
+    shader->hash = 0xf57e731ab8ff5d33ull;
+    r.bind(c, VK_PIPELINE_BIND_POINT_GRAPHICS, c.graphics);
+    require(c.raster.treeCaster, "tree caster shader pair");
+    ++shader->hash;
+    r.bind(c, VK_PIPELINE_BIND_POINT_GRAPHICS, c.graphics);
+    require(!c.raster.treeCaster, "a different wind material was classified as a tree trunk");
 }
 VkBool32 VKAPI_CALL report(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT,
                            const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {
@@ -5613,7 +5620,7 @@ struct SceneTest {
         GpuBuffer vb{d}, ib{d}, xf{d};
         require(
             vb.create(4 * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true) &&
-                ib.create(48, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true) &&
+                ib.create(64, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true) &&
                 xf.create(4 * 48, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true),
             "mesh inputs");
         Vec corners[4] = {{-64, -64, 0, 0}, {0, -64, 0, 0}, {0, 64, 0, 0}, {-64, 64, 0, 0}};
@@ -5622,6 +5629,10 @@ struct SceneTest {
         std::memcpy(ib.ptr, indices, sizeof(indices));
         u32 large[] = {0, 1, 2, 0, 2, 3};
         std::memcpy(static_cast<std::byte*>(ib.ptr) + 16, large, sizeof(large));
+        // Triangle facing is defined in object space. Reverse the index
+        // order rather than reflecting the instance transform.
+        u32 reversed[] = {2, 1, 0, 3, 2, 0};
+        std::memcpy(static_cast<std::byte*>(ib.ptr) + 40, reversed, sizeof(reversed));
         auto& c = f.c;
         auto& raster = c.raster;
         c.vertices[0] = vb.buffer;
@@ -5680,7 +5691,8 @@ struct SceneTest {
         raster.textures = std::make_shared<TextureBatch>();
         require(!geo.recoverUV(c, 6, 2, 1, -1, 0), "recycled coverage buffer");
         alpha.uvSerial = 11;
-        require(!geo.recoverUV(c, 6, 2, 19, -1, 0), "coverage index bounds");
+        // Leave only five indices for a draw of six.
+        require(!geo.recoverUV(c, 6, 2, u32(ib.size / sizeof(uint16_t)) - 5, -1, 0), "coverage index bounds");
         require(!geo.recoverUV(c, 6, 2, 1, -1, u32(geo.clipOffset() / 8) - 11),
                 "coverage destination bounds");
         for (auto type : {VK_INDEX_TYPE_UINT16, VK_INDEX_TYPE_UINT32}) {
@@ -5874,6 +5886,36 @@ struct SceneTest {
             d.memories[xf.memory] = {xf.size, static_cast<std::byte*>(xf.ptr), 0, xf.size};
             std::cout << "GPU instance snapshot, camera overlap, rebasing and lifetime passed\n";
         }
+        // A hidden closed mesh behind a cut surface can trap every
+        // indirect path. Only the inside face should allow GI to escape.
+        auto halfPlane = [&](u32 offset, bool hidden, bool tree = true) {
+            start();
+            c.indexOffset = offset;
+            raster.casterPass = raster.elide = hidden;
+            raster.treeCaster = tree;
+            raster.rigid->origin = {12, 6, 2};
+            require(geo.pool.collect(geo, c, 6, 1, 0, 0, 1), "one-sided GI caster");
+            if (hidden) {
+                f.begin();
+                geo.pool.observe(geo, c);
+                f.submit();
+                raster.casterPass = raster.elide = false;
+                start();
+                raster.rigid->origin = {12, 6, 2};
+            }
+            plane(4, 100);
+            render(6);
+            require(average(0, w / 2) < .003f && fullyLit(average(w / 2, w)),
+                    "direct light escaped through the back of a caster");
+            render(7, 5);
+            return average(0, w / 2);
+        };
+        auto front = halfPlane(16, true), back = halfPlane(40, true);
+        auto visibleA = halfPlane(16, false), visibleB = halfPlane(40, false);
+        auto other = halfPlane(40, true, false);
+        std::cout << "GI winding hidden=" << front << "/" << back << " camera=" << visibleA << "/" << visibleB
+                  << "\n";
+        c.indexOffset = 16;
         start();
         raster.casterPass = raster.elide = true;
         raster.rigid->origin = {12, 6, 2};
@@ -5896,6 +5938,12 @@ struct SceneTest {
         plane(4, 100);
         render(6);
         require(geo.pool.offscreen == 0 && fullyLit(average()), "stale caster");
+        render(7, 5);
+        auto open = average(0, w / 2);
+        require(open > 0 && std::abs(open - back) < .12f * open && front < .4f * open,
+                "GI must escape a hidden back face and hit the front face");
+        require(visibleA < .4f * open && visibleB < .4f * open, "GI crossed a visible mesh");
+        require(other < .4f * open, "GI crossed a different hidden caster");
         raster.rigid.reset();
         // Force pressure without reallocating the pool. Recently seen slots
         // stay live, then a different offscreen mesh reuses an idle BLAS.

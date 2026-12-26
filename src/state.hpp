@@ -373,7 +373,7 @@ struct Command {
         bool prepass{}, alphaTest{}, masked{}, casterPass{}, aoPass{}, particles{}, dissolve{}, panel{},
             foliage{};
         bool strands{}, leafAtZero{}, transmission{}, dyed{}, transparent{}, cameraFade{}, extraUV{};
-        bool boundsOnly{};
+        bool boundsOnly{}, treeCaster{};
         u32 stone{}, attributeStart{};
         AlphaSource alphaSource{};
         const AlphaInput* alphaInput{};

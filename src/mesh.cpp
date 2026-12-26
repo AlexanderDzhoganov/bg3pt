@@ -477,6 +477,7 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
         return false;
     }
     item.wind = layout.wind;
+    item.treeCaster = r.treeCaster;
     item.vertices = c.vertices[layout.position];
     item.indices = c.indices;
     auto& s = item.shape;
@@ -1423,7 +1424,12 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, std::option
             bent += item.panelBend;
             entry.mask = panel ? 8 : caster ? 4 : 2;
             entry.instanceShaderBindingTableRecordOffset = caster ? 1u : 0u;
-            entry.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+            // The camera sometimes cuts away a tree but keeps its shadow
+            // mesh intact. Only indirect rays from camera surfaces request
+            // back-face culling. Direct shadows remain two-sided.
+            entry.flags = caster && item.treeCaster
+                              ? 0u
+                              : u32(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR);
             entry.instanceCustomIndex = blockIndex(slot->offset);
             if (shape.terrain)
                 ++(caster ? terrainHidden : terrainVisible);

@@ -54,7 +54,7 @@ struct Placement {
     Shape shape;
     VkBuffer vertices{}, indices{}, uv{}, paint{};
     u32 field{}, matrix{}; // byte offset in MatrixBatch plus one, or zero for host transforms
-    bool wind{}, panelBend{};
+    bool wind{}, panelBend{}, treeCaster{};
     VkTransformMatrixKHR transform{}; // camera relative for view draws, absolute for caster observations
 };
 

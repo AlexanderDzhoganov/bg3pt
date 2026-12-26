@@ -186,14 +186,14 @@ struct Hit {
     float2 bary;
     float3 normal;
 };
-Hit intersect(float3 origin,float3 direction,float limit) {
+Hit intersect(float3 origin,float3 direction,float limit,uint flags=RAY_FLAG_NONE) {
     RayDesc ray;
     ray.Origin=origin;
     ray.Direction=direction;
     ray.TMin=0.001;
     ray.TMax=max(0.001,limit);
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(scene,RAY_FLAG_NONE,params.mode==11?3:7,ray);
+    q.TraceRayInline(scene,flags,params.mode==11?3:7,ray);
     CHECK_CUTOUT(q,ray,params.size)
     Hit h;
     h.distance=65504;

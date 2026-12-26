@@ -192,7 +192,8 @@ bool visibleConnection(Surface s,Path p,Connection c) {
         ray.Direction=d/len;
     }
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(scene,RAY_FLAG_NONE,params.mode==11?3:7,ray);
+    // A reused connection must see the same faces as traceVertex.
+    q.TraceRayInline(scene,RAY_FLAG_CULL_BACK_FACING_TRIANGLES,params.mode==11?3:7,ray);
     CHECK_CUTOUT(q,ray,params.size)
     return q.CommittedStatus()==COMMITTED_NOTHING;
 }

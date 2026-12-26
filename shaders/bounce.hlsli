@@ -118,7 +118,9 @@ float3 shadeContinuation(Continuation ray,inout uint lamps,inout uint rng) {
 }
 Path traceVertex(Surface s,float3 l,inout uint rng,out Surface bounce) {
     float3 origin=pathOrigin(s,l);
-    Hit h=intersect(origin,l,350);
+    // A cut trunk can be inside the complete tree used for shadows.
+    // Let the first bounce out. Other instances override this flag.
+    Hit h=intersect(origin,l,350,RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
     Path p=(Path)0;
     bounce=(Surface)0;
     if(h.index==INVALID) {

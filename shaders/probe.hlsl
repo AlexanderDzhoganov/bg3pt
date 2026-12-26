@@ -151,7 +151,7 @@ void main(uint2 t:SV_DispatchThreadID) {
         float3 l=sampleDirection(s,pdf,rng);
         if(pdf>1e-9){
             float3 origin=pathOrigin(s,l);
-            Hit hit=intersect(origin,l,350);
+            Hit hit=intersect(origin,l,350,RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
             sampleInfo=float4(1,luminance(total(bsdf(s,l)))/pdf,0,0);
             if(hit.index!=INVALID){
                 float3 p=origin+l*hit.distance;
