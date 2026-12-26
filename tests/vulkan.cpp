@@ -5652,6 +5652,19 @@ int main() try {
                     require(cell[0] == 2 && cell[1] >= 0 && cell[1] <= 2 && cell[2] == (mode == 14 ? 0 : 1) &&
                                 cell[3] == 0,
                             "direct cell and history probe");
+                    constexpr u32 blockers = 516 + 128 + 1 + lanes * 25 + 12;
+                    auto lamp = p[blockers + j], local = p[516 + lanes * 6 + 128 + j];
+                    float lost = std::max(0.f, local[0] - local[2]);
+                    require(lamp[1] >= 0 && lamp[1] <= lost + .001f && lamp[2] >= 0 &&
+                                std::abs(lamp[3]) <= 1.001f,
+                            "strongest local occluder");
+                    for (auto value : p[blockers + lanes + j])
+                        require(value >= 0 && value <= lost + .001f, "visibility segment recovery");
+                    float last = 0;
+                    for (auto value : p[blockers + lanes * 2 + j]) {
+                        require(value >= last && value <= lost + .001f, "cutout visibility recovery");
+                        last = value;
+                    }
                     auto result = p[516 + 128 + lanes * 7 + j];
                     peak = std::max({peak, result[0], result[1]});
                     n += result[3];

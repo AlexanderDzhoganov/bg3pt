@@ -23,13 +23,17 @@ TRANSPORT = CELLS + WIDTH * HEIGHT
 VOLUME = TRANSPORT + 4 * WIDTH * HEIGHT
 PEAKS = VOLUME + 2 * WIDTH * HEIGHT
 SOLAR = PEAKS + 7 * WIDTH * HEIGHT
+BLOCKERS = SOLAR + 12
+RECOVERY = BLOCKERS + WIDTH * HEIGHT
+CARDS = RECOVERY + WIDTH * HEIGHT
 
 
 def read(directory):
     raw = (directory / "lighting.bin").read_bytes()
     if len(raw) not in (EXTRA * 16, ENERGY * 16, INSTANCES * 16, BOUNCES * 16,
                         TERRAIN * 16, OWNERS * 16, CELLS * 16, TRANSPORT * 16,
-                        VOLUME * 16, PEAKS * 16, SOLAR * 16, (SOLAR + 12) * 16):
+                        VOLUME * 16, PEAKS * 16, SOLAR * 16, BLOCKERS * 16,
+                        CARDS * 16, (CARDS + WIDTH * HEIGHT) * 16):
         raise ValueError("Incomplete lighting capture")
     return list(struct.iter_unpack("<4f", raw))
 
@@ -527,6 +531,15 @@ def summarize(directory, emitters, sample, require_dark=False, baseline=None, pe
             print(key, show(row))
         if len(data) > EXTRA:
             print("local open/rays/linked/fill", show(data[EXTRA + LIGHTS + y * WIDTH + x]))
+        if len(data) > RECOVERY:
+            index = y * WIDTH + x
+            lamp, lost, distance, cosine = data[BLOCKERS + index]
+            if lost > 0:
+                print("strongest blocked light", label((0, 0, 0, lamp)),
+                      "lost, first hit distance, N.L", show((lost, distance, cosine)))
+                print("recovered near 2/8/25 cm, far 25 cm", show(data[RECOVERY + index]))
+                if len(data) > CARDS:
+                    print("cutouts only near 2/8/25 cm, any distance", show(data[CARDS + index]))
         if len(data) > CELLS:
             print("local count/positive/mass/weight", show(data[CELLS + y * WIDTH + x]))
         return

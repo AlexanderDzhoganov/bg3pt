@@ -45,7 +45,7 @@ LightingProbe::~LightingProbe() {
 bool LightingProbe::init() {
     VkEventCreateInfo info{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
     return d.vk.CreateEvent(d.handle, &info, nullptr, &done) == VK_SUCCESS &&
-           samples.create(16 * (516 + 128 + 64 * 36 * 25 + 1 + 12), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+           samples.create(16 * (516 + 128 + 64 * 36 * 28 + 1 + 12), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                           true) &&
            transport.create("transport", resolveBindings, sizeof(Push)) &&
            read.create("probe",

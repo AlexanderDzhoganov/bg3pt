@@ -11,6 +11,30 @@
 [[vk::binding(21)]] RWStructuredBuffer<float4> data;
 [[vk::binding(22)]] StructuredBuffer<uint2> work;
 [[vk::binding(23)]] ByteAddressBuffer instances;
+// Measure how much of a blocked light could pass through nearby cards
+// without skipping solid geometry. One traversal covers all three ranges.
+float4 cardRecovery(Surface s, Incident e) {
+    RayDesc ray;
+    float offset=offsetFor(s.p);
+    ray.Origin=pathOrigin(s,e.l);
+    ray.Direction=e.l;
+    ray.TMin=offset*.5;
+    ray.TMax=max(offset,e.distance-2*offset);
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(scene,RAY_FLAG_NONE,params.mode==11?3:7,ray);
+    float farthest=0;
+    while(q.Proceed()){
+        if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
+        float d=q.CandidateTriangleRayT();
+        if(d<=farthest)continue;
+        uint tri=triangleBase(q.CandidateInstanceID())+q.CandidatePrimitiveIndex()
+                 +q.CandidateGeometryIndex()*params.alphaBase;
+        if(covered(ray.Origin+d*ray.Direction,params.size,tri,q.CandidateTriangleBarycentrics()))
+            farthest=d;
+    }
+    if(q.CommittedStatus()!=COMMITTED_NOTHING)return 0;
+    return float4(farthest<.02,farthest<.08,farthest<.25,1);
+}
 [numthreads(8,4,1)]
 void main(uint2 t:SV_DispatchThreadID) {
     uint i=t.y*64+t.x;
@@ -174,6 +198,7 @@ void main(uint2 t:SV_DispatchThreadID) {
     // Enumerate the cell to distinguish missing energy due to occlusion
     // from a mismatch in proposal weights. Never run on a measured frame.
     float4 reference=0;
+    float4 blockedLamp=0,recovered=0,cards=0;
     float4 cellInfo=float4(-1,0,0,0);
     if(!sky(s) && s.kind!=1) {
         Cell c=cellAt(pixel,s.depth);
@@ -187,9 +212,29 @@ void main(uint2 t:SV_DispatchThreadID) {
             cellInfo.y+=1;
             float ray=unblocked(s,e.l,e.distance)?1:0;
             reference+=f*float4(1,ray,lerp(1,ray,e.shadowWeight),e.shadowWeight==0?1:0);
+            // Capture only. Separate close self-shadowing from an emitter
+            // inside an opaque fixture without changing live visibility.
+            float lost=ray==0?f*e.shadowWeight:0;
+            if(lost>0) {
+                cards+=lost*cardRecovery(s,e);
+                if(lost>blockedLamp.y) {
+                    Hit h=intersect(pathOrigin(s,e.l),e.l,e.distance);
+                    blockedLamp=float4(key,lost,h.distance,dot(s.n,e.l));
+                }
+                [unroll]for(uint k=0;k<4;++k) {
+                    float d=k==0?.02:k==1?.08:.25;
+                    Surface shifted=s;
+                    if(k<3)shifted.p+=e.l*d;
+                    if(e.distance<=d || unblocked(shifted,e.l,e.distance-d))recovered[k]+=lost;
+                }
+            }
         }
     }
     data[extra+128+i]=reference;
+    const uint blockers=516+128+1+25*64*36+12;
+    data[blockers+i]=blockedLamp;
+    data[blockers+64*36+i]=recovered;
+    data[blockers+2*64*36+i]=cards;
     data[extra+128+5*64*36+1+i]=cellInfo;
     // Cover every pixel of both linear HDR targets. Interleave the work so
     // adjacent lanes always read adjacent pixels, including at odd extents.
