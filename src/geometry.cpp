@@ -761,7 +761,7 @@ void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int o
             r.tile = r.rigid->entries.back().shape.tile;
         r.extraUV = r.rigid->entries.back().shape.tile != 0;
         if (needsMask && !r.extraUV)
-            textures.missingMask(c, true);
+            textures.missingMask(c, true, r.tile);
         if (r.extraUV) {
             batch.mapped += u32(tris);
             if (r.masked)
@@ -799,6 +799,7 @@ void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int o
     }
     // Transform feedback only carries clip position and UV. Do not claim
     // valid coverage for a painted mesh without vertex weights.
+    const u32 originalTile = r.tile;
     if (r.stone >= 3 && !mapped)
         r.tile = 0;
     bool cutout = r.masked && tris <= remaining;
@@ -815,7 +816,7 @@ void Geometry::capture(Command& c, u32 vertices, u32 instances, u32 first, int o
         r.extraUV = recoverUV(c, vertices, instances, first, offsetVertex, u32(offset / 16));
     auto tile = (r.hasUV || r.extraUV) ? r.tile : 0u;
     if (needsMask && !retry && !(cutout && tile))
-        textures.missingMask(c, cutout);
+        textures.missingMask(c, cutout, originalTile);
     if (tile) {
         batch.mapped += u32(tris);
         if (cutout)

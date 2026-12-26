@@ -214,7 +214,7 @@ struct TextureCache {
     std::unordered_set<Hash> reportedMasks;
     bool traceMasks = envInt("BG3PT_TRACE_MASKS") != 0;
     Map<u64, Clock::time_point> pendingMasks;
-    void missingMask(Command&, bool space);
+    void missingMask(Command&, bool space, u32 originalTile = 0);
     void rememberFoliage(Command&, u64);
     void rememberAlpha(Command&, u64, u32 copies = 1, u32 first = 0);
     void matchAlpha(Command&, u32 copies = 1, u32 first = 0);
@@ -233,6 +233,7 @@ struct TextureCache {
     std::vector<u32> cookieOffsets, nextOffsets;
     u32 uploadCookies(Command&, VkSampler);
     bool enabled = envInt("BG3PT_TEXTURES", 1);
+    static constexpr u32 keepFrames = 16;
     struct Slot {
         u64 key{}, seen{}, updated{};
         bool ready{};

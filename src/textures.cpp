@@ -1156,7 +1156,7 @@ u32 TextureCache::uploadCookies(Command& c, VkSampler sampler) {
     }
     return u32(cookieOffsets.size());
 }
-void TextureCache::missingMask(Command& c, bool space) {
+void TextureCache::missingMask(Command& c, bool space, u32 originalTile) {
     ++c.stats.missingMasks;
     if (!traceMasks && !envInt("BG3PT_PROBE") && !c.trace)
         return;
@@ -1173,6 +1173,27 @@ void TextureCache::missingMask(Command& c, bool space) {
             return;
         if (traceMasks && pendingMasks.size() < 128)
             pendingMasks[r.drawKey] = Clock::now();
+        if (traceMasks && (r.stone >= 3 || r.panel)) {
+            // Painted surfaces may acquire a page and lose its address
+            // when the mesh lacks weights. Distinguish that case from a
+            // full atlas at the point where coverage is lost.
+            const auto frame = d.frame.load();
+            u32 pages = 0, recent = 0, live = 0;
+            for (u32 i = reserved + 1; i < slots.size() && i <= large; ++i) {
+                ++pages;
+                const auto& slot = slots[i];
+                if (!slot.key)
+                    continue;
+                recent += slot.seen + keepFrames >= frame;
+                live += slot.seen >= frame;
+            }
+            log("packed mask key=%016llx stone=%u panel=%u acquired=%u pages=%u recent=%u live=%u "
+                "batch_full=%u skipped=%u unsupported=%u unmapped=%u invalid=%u",
+                id(r.drawKey), r.stone, r.panel, originalTile, pages, recent, live,
+                r.textures ? r.textures->missing : 0, r.textures ? r.textures->skipped : 0,
+                r.rigid ? r.rigid->unsupported : 0, r.rigid ? r.rigid->notMapped : 0,
+                r.rigid ? r.rigid->invalid : 0);
+        }
     }
     if (traceMasks) {
         auto vb = lookup(d.buffers, c.vertices[0]);
@@ -1216,7 +1237,7 @@ u32 TextureCache::acquire(u64 key, bool masked, u64 frame, bool packed) {
             for (u32 i = first; i < last; ++i) {
                 if (!slots[i].key)
                     return i;
-                if (slots[i].seen + 16 < frame && (!oldest || slots[i].seen < slots[oldest].seen))
+                if (slots[i].seen + keepFrames < frame && (!oldest || slots[i].seen < slots[oldest].seen))
                     oldest = i;
             }
             return oldest;
