@@ -1488,6 +1488,67 @@ struct SceneTest {
         v.indices = savedIndices;
         restir.candidates = savedBudget;
     }
+    void lightSlotHint() {
+        // Force a tag collision and isolate one temporal sample per pixel.
+        // Slot 65 and slot 1 have the same low six bits. Only slot 65 lights
+        // the receiver, so trusting the truncated position loses energy.
+        auto savedIndices = v.indices;
+        auto savedLights = v.lights;
+        // Leave the random sequence of the later lighting comparisons intact.
+        const auto savedPass = restir.pass;
+        auto count = cell[1], tag = cell[3];
+        auto spatial = restir.spatial, budget = restir.candidates;
+        constexpr u32 n = 66, bright = 65;
+        auto slots = static_cast<u32*>(buffer(v.indices, n * sizeof(u32)));
+        auto cluster = static_cast<Vec*>(buffer(v.lights, n * 5 * sizeof(Vec)));
+        for (u32 j = 0; j < n; ++j) {
+            slots[j] = j;
+            std::copy_n(lights, 5, cluster + 5 * j);
+            if (j != bright)
+                cluster[5 * j + 1] = {};
+        }
+        cell[1] = n;
+        cell[3] = 0x50543210u;
+        restir.spatial = 0;
+        restir.candidates = 4;
+        auto history = static_cast<const u32*>(reservoir.ptr);
+        render(6);
+        std::vector<u32> lit;
+        for (u32 i = 0; i < w * h; ++i)
+            if (history[4 * i + 1])
+                lit.push_back(i);
+        require(!lit.empty(), "long light list lacks a lit sample");
+        auto verify = [&](u32 slot, u32 mass) {
+            for (auto i : lit) {
+                u32 entry = history[4 * i];
+                require(history[4 * i + 1] && (entry & 0x3ffffu) == (0x10000u | bright) &&
+                            ((entry >> 18) & 63) == (slot & 63) && entry >> 24 == mass,
+                        "light list position confused with emitter identity");
+            }
+        };
+        verify(bright, 1);
+        render(6, 1, false);
+        verify(bright, 2);
+        std::swap(slots[bright], slots[7]);
+        render(6, 1, false);
+        verify(7, 3);
+        // Keep the emitter alive in the buffer, but remove it from this
+        // cell. The same tag and in-range slot must not authorize its reuse.
+        std::swap(slots[bright], slots[7]);
+        cell[1] = n - 1;
+        render(6, 1, false);
+        require(average() == 0, "removed light survived a tag collision");
+        for (auto i : lit)
+            require((history[4 * i] >> 24) == 1, "removed light retained proposal mass");
+        std::cout << "long light lists, moved entries and removed emitters passed\n";
+        v.indices = savedIndices;
+        v.lights = savedLights;
+        cell[1] = count;
+        cell[3] = tag;
+        restir.pass = savedPass;
+        restir.spatial = spatial;
+        restir.candidates = budget;
+    }
     void sparseDirect() {
         // Only one candidate has support on the receiver. A zero estimate
         // is still a draw. Reusing only the bright half biases later frames.
@@ -1526,6 +1587,7 @@ struct SceneTest {
             require((data[4 * j] >> 24) == 1, "new lamp inherited dark history");
         require(std::abs(average() - exact) < .04 * exact, "relit lamp did not recover");
         sparseCluster(exact);
+        lightSlotHint();
         lights[6] = b;
         world[1] = sun;
         restir.candidates = budget;

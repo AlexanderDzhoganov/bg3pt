@@ -147,6 +147,8 @@ The single-candidate tests average eight independent runs. Linux and Windows agr
 
 With the normal budget of four, another test moves the single active emitter through all nine slots of a larger list. Sampling at uneven intervals produced a mean of 0.019144 on the first frame and 0.019166 on frame eight. The latter was 0.09% above the 0.019149 reference. Both RTX 3090 systems gave the same result.
 
+Each selected light now records a six-bit hint for its position in the list. Reuse verifies the emitter type and index at that position. If either differs, the shader searches the current list. A GPU test assigns the same list tag to several different arrangements of 66 lights. The only active light is in slot 65, which shares its hint with slot 1. Its samples survived a move to slot 7. Removing the light from the list while keeping it in the light buffer produced zero illumination on the next frame.
+
 ### Light through narrow gaps
 
 A synthetic receiver sees an upper hemisphere of constant color through black slats. Translating the receiver across eight periods exposes half of the sky on average. Each tile traces a new path at a rotating pixel, called the pilot. Other pixels reconnect to a compatible path and test visibility. Ray Reconstruction is disabled in this test so the raw samples remain observable.
@@ -305,6 +307,23 @@ These are [isolated lighting timings](build.md#isolated-lighting-timing) on an R
 | 2 × 2, full glossy | 0, 1, 2 | 0.944 ms | 0.931 ms | −1.36% |
 
 All 18 masked cases were faster. The corresponding averages for an open view or a solid half-plane changed by −0.52% to +0.60%. These differences are small in a complete frame. A separate experiment storing sky visibility at the original pilot slowed the resolve pass and was dropped.
+
+### Local light selection
+
+For a one-sided surface, a light behind the receiver has zero weight. The shader counts that proposal without evaluating the BRDF. With the default four proposals, lists with more than four emitters can also reuse the [previously selected light](#direct-light-from-a-partially-sampled-list) with a verified list position hint.
+
+The same 2560 × 1440 test with 3 × 3 pilots and sampled glossy paths gave the following timings. Each row averages the two surface layouts and three visibility cases after four runs per version. The time covers the lighting passes only.
+
+| Lights per cell | Before | After | Change |
+| ---: | ---: | ---: | ---: |
+| 0 | 0.461 ms | 0.469 ms | +1.68% |
+| 1 | 0.592 ms | 0.589 ms | −0.46% |
+| 2 | 0.647 ms | 0.649 ms | +0.25% |
+| 3 | 0.679 ms | 0.664 ms | −2.11% |
+| 4 | 0.690 ms | 0.661 ms | −4.08% |
+| 9 | 0.926 ms | 0.864 ms | −6.71% |
+
+Empty cells were slightly slower. Savings were largest for long lists. In snapshots from the game, about 87% of the sampled receivers in the Devil’s Fee and Undercity views had at least six local lights. The Wreck view had about 9%. These snapshots tell us where the change can matter. They do not predict the change in frame rate.
 
 ### Ray Reconstruction on Linux
 

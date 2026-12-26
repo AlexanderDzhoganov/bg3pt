@@ -31,7 +31,10 @@ Lobes directLighting(Surface s,uint2 pixel,inout uint rng) {
     // propose newly visible emitters when the cell expands.
     uint receiver=packOct(s.n)|(s.kind<<16)|(tag<<19);
     uint weight=sampled?asuint(finalize(r.stream)):0;
-    nextDI[idx]=uint4(r.key|(uint(min(255.0,r.stream.mass))<<24),weight,asuint(s.depth),receiver);
+    // A longer list may alias the hint. Verify the complete typed ID
+    // or search the list before accepting a previous sample.
+    uint hint=sampled?(r.slot&63)<<18:0;
+    nextDI[idx]=uint4(hint|r.key|(uint(min(255.0,r.stream.mass))<<24),weight,asuint(s.depth),receiver);
 #endif
     return shadeDI(s,r,rng);
 }

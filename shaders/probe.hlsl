@@ -107,7 +107,7 @@ void main(uint2 t:SV_DispatchThreadID) {
     data[o]=float4(s.p,s.kind);
     data[o+1]=float4(s.n,s.channel);
     data[o+2]=float4(s.diffuse,s.rough);
-    data[o+3]=float4(diffuse[pixel],screenDI[pixel.y*params.size.x+pixel.x].x&0xffffff);
+    data[o+3]=float4(diffuse[pixel],screenDI[pixel.y*params.size.x+pixel.x].x&DI_KEY_MASK);
     PackedGI b=(PackedGI)0;
     if(params.mode!=6)b=screenGI[tileIndex(tileOf(pixel))];
     data[o+4]=float4(specular[pixel],float(historyAge(b)));

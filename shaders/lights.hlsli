@@ -7,6 +7,9 @@ static const uint SUN=0;
 static const uint POINT_LIGHT=0x10000;
 static const uint SPOT_LIGHT=0x20000;
 static const uint PROJECTOR=0x30000;
+// Direct history keeps the 16-bit emitter index and two type bits.
+// Bits 18..23 hold a list position hint. Bits 24..31 hold the mass.
+static const uint DI_KEY_MASK=0x3ffff;
 struct Cell {uint first,points,spots,count,tag;};
 Cell cellAt(uint2 pixel,float d) {
     Cell v=(Cell)0;
@@ -60,12 +63,14 @@ uint keyAt(Cell c,uint j) {
     uint index=indices[c.first+j];
     return index<65536?type|index:INVALID;
 }
-bool present(Cell c,uint key) {
-    if(key==SUN)return true;
+bool present(Cell c,uint key,inout uint slot) {
+    // When the list is unchanged, verify the old slot with a single
+    // fetch. The hint is never evidence of membership by itself.
+    if(slot<c.count && keyAt(c,slot)==key)return true;
     uint first=key>=PROJECTOR?c.points+c.spots:(key>=SPOT_LIGHT?c.points:0);
     uint last=key>=PROJECTOR?c.count:(key>=SPOT_LIGHT?c.points+c.spots:c.points);
     [loop] for(uint j=first;j<min(last,c.count);++j)
-        if(indices[c.first+j]==(key&65535))return true;
+        if(indices[c.first+j]==(key&65535)){slot=j;return true;}
     return false;
 }
 
@@ -263,12 +268,18 @@ float target(Surface s,Incident e) {
 }
 struct DI {
     Stream stream;
-    uint key;
+    uint key,slot;
 };
-void proposeDI(inout DI r,Surface s,uint key,float inversePdf,float mass,inout uint rng){
+void proposeDI(inout DI r,Surface s,uint key,uint slot,float inversePdf,float mass,inout uint rng){
     Incident e=incidentAt(s,key);
+    // A back-facing draw on a one-sided surface has zero weight.
+    // The caller still counts the proposal mass.
+    if(dot(s.n,e.l)<=0 && s.kind!=4 && s.kind!=5)return;
     float t=target(s,e);
-    if(choose(r.stream,t,t*inversePdf*mass,0,rng))r.key=key;
+    if(choose(r.stream,t,t*inversePdf*mass,0,rng)){
+        r.key=key;
+        r.slot=slot;
+    }
 }
 DI initialDI(Surface s,Cell cell,uint budget,inout uint rng) {
     DI r=(DI)0;
@@ -295,7 +306,7 @@ DI initialDI(Surface s,Cell cell,uint budget,inout uint rng) {
         // For a complete list, form the exact integer index. A nearly
         // unit phase can round i+phase to i+1 in floating point.
         uint j=k==cell.count?i:min(cell.count-1,uint((i+phase)*stride));
-        proposeDI(r,s,keyAt(cell,j),stride,1,rng);
+        proposeDI(r,s,keyAt(cell,j),j,stride,1,rng);
     }
     return r;
 }
@@ -324,7 +335,7 @@ uint directTag(Cell c,Surface s) {
 }
 void combineDI(inout DI r,Surface s,Cell c,uint tag,uint4 old,uint cap,bool temporal,inout uint rng){
     if(!tag || tag!=(old.w>>19) || !consistent(s,asfloat(old.z),old.w,(old.w>>16)&7,temporal))return;
-    uint key=old.x&0xffffff;
+    uint key=old.x&DI_KEY_MASK, slot=(old.x>>18)&63;
     float W=asfloat(old.y);
     uint M=min(old.x>>24,cap);
     if(!M)return;
@@ -332,8 +343,8 @@ void combineDI(inout DI r,Surface s,Cell c,uint tag,uint4 old,uint cap,bool temp
     // Count unsuccessful proposals too, or merging will brighten cells
     // where only a few lights have support on the receiving surface.
     if(W>0){
-        if(key==SUN || !present(c,key))return;
-        proposeDI(r,s,key,W,M,rng);
+        if(key==SUN || !present(c,key,slot))return;
+        proposeDI(r,s,key,slot,W,M,rng);
     }
     r.stream.mass+=M;
 }
