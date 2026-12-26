@@ -163,6 +163,7 @@ class Locator(unittest.TestCase):
         park = waypoint.route(waypoint.scene_destination("park"), ids)
         self.assertIn("TeleportToPosition(_Avatar, -99.200000, 29.900000, -48.800000", park)
         for key, xyz in (("nest", "-313.060000, -2.180000, -103.720000"),
+                         ("village", "18.090000, 31.560000, 390.940000"),
                          ("goblins", "-77.980000, 16.170000, 356.310000"),
                          ("emerald", "258.060000, 19.850000, 542.050000"),
                          ("sussur", "-11.720000, 34.450000, -111.890000"),

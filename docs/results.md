@@ -134,6 +134,22 @@ At the tollhouse the exposure ratio reached 1.00, leaving a visible excess. In t
 
 The figures use a development build with a switch between the two light levels. The current shader uses the second setting. Further testing at the tollhouse stopped when free video memory fell to 2.24 GiB. During forced compositor shutdown, the system recorded segmentation faults in both the game and Gamescope. No core was available to attribute the failure.
 
+### Follow-up with the weather limit enabled
+
+Five more native 4K DLAA comparisons on the RTX 3090 used the weather limit, the updated leaf transmission and attenuation in fog. Each scene used a separate save. The table measures the final image at matched receivers. Character animation and moving shadows contribute to the differences.
+
+| Scene | Matches | Stock luma | ReSTIR luma | Mean absolute luma difference |
+| --- | ---: | ---: | ---: | ---: |
+| Reithwin Tollhouse | 1,871 | 61.68 | 75.94 | 14.40 |
+| Goblin Camp | 2,081 | 71.28 | 75.04 | 8.88 |
+| Blighted Village | 2,193 | 81.92 | 82.93 | 15.15 |
+| Bloomridge Park | 1,677 | 92.43 | 100.93 | 19.11 |
+| Jannath’s Estate | 1,940 | 87.46 | 95.91 | 20.19 |
+
+The tollhouse mist still had 38% too much green light before exposure. In the village, the average luma concealed an almost black stump at the lower edge. All 16 samples on its cut surface were in direct shadow in both captures. Their combined diffuse output was 2.3% of stock before correcting for the difference in exposure. Their independent indirect samples had no sky visibility. Excluding all additional shadow casters lit the stump but also erased the shadow of the tree on the road.
+
+A video memory warning interrupted the launcher during startup. The game continued in the isolated session. Gamescope crashed on shutdown after the captures. The journal for that exit identified Gamescope and recorded no game crash.
+
 ### Direct light from a partially sampled list
 
 A synthetic scene has two local emitters. One contributes to the surface and the other has zero intensity. With one candidate per frame, discarding the zero-weight histories favored the bright samples. The renderer now counts a dark estimate when its receiver and source list are still valid. Each cell records a compact identifier for all its emitters. Changes to a light slot or its on/off state invalidate the old estimates, including ones that selected a different light. As with other compact tags, collisions are possible.

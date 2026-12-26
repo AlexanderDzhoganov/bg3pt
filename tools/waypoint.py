@@ -29,6 +29,7 @@ SCENES = {
     "grove": ("Sacred Pool", "WLD_Main_A:234.8:14.3:517.3"),
     "emerald": ("Emerald Grove stairs", "WLD_Main_A:258.06:19.85:542.05"),
     "nest": ("Owlbear Nest", "WLD_Main_A:-313.06:-2.18:-103.72"),
+    "village": ("Blighted Village", "WLD_Main_A:18.09:31.56:390.94"),
     "goblins": ("Goblin Camp", "WLD_Main_A:-77.98:16.17:356.31"),
     "crypt": ("Dank Crypt", "WLD_Main_A:-291.7:17.0:-299.4"),
     "sanctum": ("Shattered Sanctum", "WLD_Main_A:317.6:40.91:-24.41"),
