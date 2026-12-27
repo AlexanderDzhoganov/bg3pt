@@ -19,32 +19,6 @@ struct Reprojection { float4 row[12]; };
 [[vk::push_constant]] ConstantBuffer<FogFilter> config;
 #include "beam.hlsli"
 
-float3 sampleHistory(float3 p) {
-    float3 texel=repro.row[9].xyz;
-    float2 uv=p.xy*texel.xy;
-    float4 depth=previousEnd.GatherRed(linearClamp,uv)*255.0+0.5;
-    if(all(p.z<=depth))return previous.SampleLevel(linearClamp,p*texel,0);
-    // A clipped corner must not pull light through a foreground
-    // surface. Keep the bilinear weights on the surviving corners
-    // instead of snapping the whole footprint to one column.
-    float2 base=floor(p.xy-0.5)+0.5;
-    float2 f=p.xy-base;
-    float3 sum=0;
-    float total=0;
-    // Gather order is lower left, lower right, upper right, upper left.
-    depth=depth.wzxy;
-    [unroll]for(uint i=0;i<4;i++){
-        if(p.z>depth[i]+0.5)continue;
-        float2 offset=float2(i&1,i>>1);
-        float2 w=lerp(1-f,f,offset);
-        float3 at=float3(base+offset,min(p.z,depth[i]));
-        sum+=previous.SampleLevel(linearClamp,at*texel,0)*(w.x*w.y);
-        total+=w.x*w.y;
-    }
-    // previousPosition already accepted the centre column.
-    return sum/max(total,0.001);
-}
-
 float3 accumulate(float3 L,float3 center,uint2 extent) {
     float3 location;
     float scale;
@@ -54,7 +28,7 @@ float3 accumulate(float3 L,float3 center,uint2 extent) {
     float3 motion=abs(location-center);
     bool still=(config.flags&2) && all(motion<float3(.16,.16,.001));
     if(still)location=center;
-    float3 old=sampleHistory(location);
+    float3 old=sampleHistory(previous,location);
     if(!all(isfinite(old)))return L;
     float3 prior=old*scale;
     float weight=lerp(0.11,0.158,config.settling);

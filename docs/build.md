@@ -203,7 +203,7 @@ The same file includes a second measurement for camera turns. For each sample it
 python3 tools/fog.py "$run/fog.bin" --motion --floor 100 --min-motion 0.5
 ```
 
-The report drops the first frame and measures displacement in 3D grid cells. For each match, it divides the absolute change in light by the mean of the two luminances. A value of 2 means one measurement is zero. Changes in view direction, participating media and moving occluders still affect this metric. Use a matching stock turn for context.
+The report drops the first frame and measures displacement in 3D grid cells. At a silhouette it uses the same depth test and bilinear weights as the renderer, dropping blocked columns and redistributing their weights among the visible ones. Both stock and traced measurements use the actual reprojected position, including camera jitter. For each match, it divides the absolute change in light by the mean of the two luminances. A value of 2 means one measurement is zero. Changes in view direction, participating media and moving occluders still affect this metric. Use a matching stock turn for context.
 
 - The main measurement uses rays that retained at least 80% of their visible length. `no_overlap` counts rays without a usable previous segment.
 - `partial_overlap` groups shorter matches by shared length. Each group locates the largest relative change by frame and 64 × 36 probe coordinate.

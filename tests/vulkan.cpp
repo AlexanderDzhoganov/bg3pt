@@ -4621,12 +4621,53 @@ struct SceneTest {
                         "overlap across identical cameras");
             }
             require(column.beginSeries(d.frame.load(), 6), "volume series restart");
-            for (u32 j = 0; j < 3; ++j) {
-                f.begin();
-                if (j != 1)
-                    column.captureVolume(c, false, true);
-                f.submit();
+            // A quarter-cell pan sees a bright column to the right and a
+            // clipped one below. Light behind the clip must not contribute.
+            constexpr u32 count = x * y * z, centre = (y / 2) * x + x / 2;
+            GpuBuffer history{d};
+            require(history.create(count * 4 + x * y, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true),
+                    "fog history upload");
+            auto rgb = static_cast<u32*>(history.ptr);
+            std::fill_n(rgb, count, 0u);
+            for (u32 j = 0; j < z; ++j) {
+                auto i = j * x * y + centre;
+                rgb[i + 1] = 17u << 6 | 17u << 17 | 17u << 27; // white, 4
+                if (j)
+                    rgb[i + x] = 19u << 6 | 19u << 17 | 19u << 27; // white, 16 behind the wall
             }
+            auto ends = reinterpret_cast<uint8_t*>(rgb + count);
+            std::fill_n(ends, x * y, 255);
+            ends[centre + x] = 0;
+            repro[3][0] = .5f / x;
+            repro[3][1] = -.5f / y;
+            f.begin();
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageExtent = fieldA.size;
+            vkCmdCopyBufferToImage(c.handle, history.buffer, fieldA.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+            copy.bufferOffset = count * 4;
+            copy.imageExtent = limit.size;
+            vkCmdCopyBufferToImage(c.handle, history.buffer, limit.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+            barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            column.captureVolume(c, false, true);
+            f.submit();
+            // The first slice keeps all four weights. The rest drop 3/16
+            // and normalize the right neighbour's 3/16 by the remaining 13/16.
+            auto edge = overlap[18 * 64 + 32];
+            float expected = (.75f + (z - 1) * (12.f / 13.f)) / z;
+            std::cout << "fog edge history " << edge[1] * 32 << " expected " << expected << "\n";
+            require(std::abs(edge[1] * 32 - expected) < .003f && edge[2] > .9999f &&
+                        std::abs(edge[3] - std::sqrt(.125f)) < .001f,
+                    "clipped fog history weights");
+            repro[3][0] = repro[3][1] = 0;
+            f.begin();
+            clear(fieldA, {});
+            clear(limit, {1, 0, 0, 0});
+            f.submit(); // skip one frame to invalidate the series
+            f.begin();
+            column.captureVolume(c, false, true);
+            f.submit();
             require(column.seriesInvalid && column.finishSeries(d.frame.load()),
                     "gap in fog series accepted");
         }

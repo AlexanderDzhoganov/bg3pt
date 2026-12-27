@@ -67,6 +67,10 @@ A moving edge can hide one corner of a four-column lighting sample. The history 
 
 A Vulkan test leaves one column open and aims it at the peak of a phase function. The previous shader returned 1.36 in place of 6. The revised shader stayed within 0.07 of 6 for both layers in all four sample positions. A separate test checks the history weights where a wall clips one corner.
 
+The movement results below used an earlier diagnostic. Whenever one corner was clipped, it sampled the nearest column for the previous frame. The renderer already used the visible neighbors. The current diagnostic uses their relative weights for both stock and traced captures. This affects the reported change near silhouettes. It leaves the rendered image and the stationary measurements unchanged.
+
+A regression test moves a probe by a quarter of a cell along each image axis. Its right neighbor has intensity 4. A wall hides the lower neighbor after the first slice. The expected average intensity is 0.89835 over seven slices. The old diagnostic reported 0.10714 on the RTX 4090. The shared filter returned 0.89835 on both the RTX 4090 and RTX 3090.
+
 In another pair of 64-frame turns at the wreck on the RTX 4090, the 99th percentile change fell to 26.2% and 32.8% in the group with less than 5% overlap. Stock measured 5.6% and 10.8%. These 613 traced comparisons are mostly short segments along the screen edges. The 156,576 comparisons with at least 80% overlap measured 2.29% and 2.63% versus 2.82% and 3.48% in stock. No traced sample in either group crossed the 40% or 250% thresholds. Stationary light still varied more at 1.31% versus 0.50%. The close view of the shaft gave 0.996 times the stock total and a median ratio of 0.798. These are measurements of fog lighting before image reconstruction.
 
 We widened the filter for bounced light in the three depth slabs closest to the camera. It shares the input samples across an 8 × 8 workgroup and filters horizontally and vertically. Direct sunlight keeps the original footprint. Two more turns in each direction gave the following 99th percentile changes.

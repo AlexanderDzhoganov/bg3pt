@@ -35,13 +35,31 @@ bool previousPosition(float3 center,out float3 location,out float scale) {
     scale=exposure[0]/oldExposure[0];
     return scale>0.25 && scale<4;
 }
-float3 previousSamplePoint(float3 location) {
+// The lighting filter and motion probe must agree on how much of
+// the previous footprint survives a change in visible depth.
+float3 sampleHistory(Texture3D<float3> previous,float3 p) {
     float3 texel=repro.row[9].xyz;
-    float2 uv=location.xy*texel.xy;
-    // At depth discontinuities do not filter samples from behind a wall.
-    float4 ends=previousEnd.GatherRed(linearClamp,uv);
-    float minimum=min(min(ends.x,ends.y),min(ends.z,ends.w))*255.0;
-    if(location.z>minimum+0.5)uv=(floor(location.xy)+0.5)*texel.xy;
-    return float3(uv,location.z*texel.z);
+    float2 uv=p.xy*texel.xy;
+    float4 depth=previousEnd.GatherRed(linearClamp,uv)*255.0+0.5;
+    if(all(p.z<=depth))return previous.SampleLevel(linearClamp,p*texel,0);
+    // A clipped corner must not pull light through a foreground
+    // surface. Keep the bilinear weights on the surviving corners
+    // instead of snapping the whole footprint to one column.
+    float2 base=floor(p.xy-0.5)+0.5;
+    float2 f=p.xy-base;
+    float3 sum=0;
+    float total=0;
+    // Gather order is lower left, lower right, upper right, upper left.
+    depth=depth.wzxy;
+    [unroll]for(uint i=0;i<4;i++){
+        if(p.z>depth[i]+0.5)continue;
+        float2 offset=float2(i&1,i>>1);
+        float2 w=lerp(1-f,f,offset);
+        float3 at=float3(base+offset,min(p.z,depth[i]));
+        sum+=previous.SampleLevel(linearClamp,at*texel,0)*(w.x*w.y);
+        total+=w.x*w.y;
+    }
+    // previousPosition already accepted the centre column.
+    return sum/max(total,0.001);
 }
 #endif

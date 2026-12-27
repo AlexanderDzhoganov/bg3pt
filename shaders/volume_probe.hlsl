@@ -66,7 +66,7 @@ void main(uint2 t:SV_DispatchThreadID) {
             float3 pos;
             float ratio;
             if(previousPosition(center,pos,ratio)){
-                float3 old=previous.SampleLevel(linearClamp,previousSamplePoint(pos),0)*ratio;
+                float3 old=sampleHistory(previous,pos)*ratio;
                 const float3 Y=float3(0.2126,0.7152,0.0722);
                 matched+=float4(dot(v,Y),dot(old,Y),1,length(pos-center))*ds;
             }
