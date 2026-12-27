@@ -67,6 +67,8 @@ A moving edge can hide one corner of a four-column lighting sample. The history 
 
 A Vulkan test leaves one column open and aims it at the peak of a phase function. The previous shader returned 1.36 in place of 6. The revised shader stayed within 0.07 of 6 for both layers in all four sample positions. A separate test checks the history weights where a wall clips one corner.
 
+Daylight could also pass through fog at full intensity near a foreground edge. If a wall hid all four usual material samples in a 4 × 4 block, a visible sliver could lose its fog. The original RTX 4090 test transmitted 100% of a unit beam through two metres of fog with extinction 0.5 per metre. The expected transmission is 36.8%. With the fallback to nearby open columns, all 16 opening positions passed within 1.5 percentage points on both the RTX 4090 and RTX 3090. The test puts absorbing material only in visible columns and checks three slices, including the last partial depth block.
+
 The movement results below used an earlier diagnostic. Whenever one corner was clipped, it sampled the nearest column for the previous frame. The renderer already used the visible neighbors. The current diagnostic uses their relative weights for both stock and traced captures. This affects the reported change near silhouettes. It leaves the rendered image and the stationary measurements unchanged.
 
 A regression test moves a probe by a quarter of a cell along each image axis. Its right neighbor has intensity 4. A wall hides the lower neighbor after the first slice. The expected average intensity is 0.89835 over seven slices. The old diagnostic reported 0.10714 on the RTX 4090. The shared filter returned 0.89835 on both the RTX 4090 and RTX 3090.

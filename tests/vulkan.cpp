@@ -4501,14 +4501,22 @@ struct SceneTest {
         GpuImage* density = nullptr;
         Vec coefficients{};
         auto run = [&](GpuImage& target, GpuImage& previous, float gain, bool reset, float expected,
-                       int mode = 6) {
+                       int mode = 6, GpuBuffer* material = nullptr) {
             src[7][3] = gain;
             ++camera.frame;
             f.begin();
             restir.run(c, v, g, geo, camera, mode, true, reset);
             c.replaced = true;
             if (density) {
-                clear(*density, coefficients);
+                if (material) {
+                    density->transition(c.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+                    VkBufferImageCopy copy{};
+                    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                    copy.imageExtent = density->size;
+                    vkCmdCopyBufferToImage(c.handle, material->buffer, density->image,
+                                           VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+                } else
+                    clear(*density, coefficients);
                 barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
                 desc[0] = {WriteImage, density->descriptor()};
@@ -4889,6 +4897,21 @@ struct SceneTest {
         run(fieldB, fieldA, 1, true, 0);
         run(fieldA, fieldB, 2, true, 1);
         run(fieldB, fieldA, 2, false, 0, 14);
+        auto uploadLimits = [&](auto last) {
+            GpuBuffer limits{d};
+            require(limits.create(x * y, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true), "fog depth upload");
+            auto data = static_cast<uint8_t*>(limits.ptr);
+            for (u32 i = 0; i < x * y; ++i)
+                data[i] = last(i);
+            f.begin();
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageExtent = limit.size;
+            vkCmdCopyBufferToImage(c.handle, limits.buffer, limit.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+            barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            f.submit();
+        };
         // No camera surface, no local lights, and only degenerate triangles.
         // This forces volumetric proposals to supply their own sky paths.
         auto oldSun = world[1], oldSky = world[10];
@@ -4968,6 +4991,35 @@ struct SceneTest {
             run(fieldA, fieldB, 1, true, 1, 8);
             coefficients = {0, 0, 0, 4096};
             run(fieldA, fieldB, 1, true, beam, 8);
+            // Leave just one column open behind an occluder. Every
+            // position in the 4x4 brick must retain absorption, even
+            // when all four usual material samples are behind the wall.
+            // Set extinction only in open cells to catch misordered taps.
+            GpuBuffer sparse{d};
+            require(sparse.create(x * y * z * 8, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true), "fog upload");
+            auto values = static_cast<uint16_t*>(sparse.ptr);
+            for (u32 j = 0; j < 16; ++j) {
+                u32 hole = (4 + j / 4) * x + 4 + j % 4;
+                uploadLimits([&](u32 i) { return i == hole || i == x * y - 1 ? z - 1 : 0; });
+                std::fill_n(values, x * y * z * 4, 0);
+                for (u32 i : {hole, x * y - 1})
+                    for (u32 layer = 0; layer < z; ++layer)
+                        values[(layer * x * y + i) * 4 + 3] = 0x6c00; // half 4096
+                run(fieldA, fieldB, 1, true, -1, 6, &sparse);
+                auto pixels = static_cast<u32*>(readback.ptr);
+                for (u32 i : {hole, x * y - 1}) {
+                    for (u32 layer : {4u, 5u, 6u}) {
+                        float value = red(pixels[layer * x * y + i]);
+                        if (std::abs(value - beam) > .015f)
+                            std::cerr << "partial medium column=" << i << " slice=" << layer
+                                      << " light=" << value << " expected=" << beam << "\n";
+                        require(std::abs(value - beam) <= .015f, "fog material missed an open column");
+                    }
+                }
+            }
+            f.begin();
+            clear(limit, {1, 0, 0, 0});
+            f.submit();
             // Isolate escaping rays. In this homogeneous brick the
             // ratio is independent of the hemisphere's absolute power.
             auto unitSun = world[1];
@@ -5034,19 +5086,7 @@ struct SceneTest {
         // partial bricks on the right and bottom. Leave brick zero fully
         // occluded in layer one to verify that culling is still effective.
         {
-            GpuBuffer limits{d};
-            require(limits.create(x * y, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true), "fog depth upload");
-            auto data = static_cast<uint8_t*>(limits.ptr);
-            for (u32 i = 0; i < x * y; ++i)
-                data[i] = i && i % x % 4 == 0 && i / x % 4 == 0 ? z - 1 : 0;
-            f.begin();
-            VkBufferImageCopy copy{};
-            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            copy.imageExtent = limit.size;
-            vkCmdCopyBufferToImage(c.handle, limits.buffer, limit.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
-            barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-            f.submit();
+            uploadLimits([&](u32 i) { return i && i % x % 4 == 0 && i / x % 4 == 0 ? z - 1 : 0; });
             for (int trial = 0; trial < 8; ++trial) {
                 run(fieldA, fieldB, 1, true, -1, 7);
                 f.begin();

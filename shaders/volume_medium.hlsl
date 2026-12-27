@@ -3,6 +3,7 @@
 [[vk::binding(0)]] Texture3D<float4> medium;
 [[vk::binding(1)]] Texture2D<float> endSlice;
 [[vk::binding(2),vk::image_format("rgba16f")]] RWTexture3D<float4> coarse;
+[[vk::binding(3)]] SamplerState linearClamp;
 
 [numthreads(8,8,1)]
 void main(uint3 id:SV_DispatchThreadID) {
@@ -16,9 +17,16 @@ void main(uint3 id:SV_DispatchThreadID) {
     float count=0;
     uint z=2*id.z;
     [unroll]for(uint i=0;i<4;i++){
-        uint2 xy=min(id.xy*4+uint2(i&1,i>>1)*2+1,src.xy-1);
-        uint last=min(uint(round(endSlice[xy]*255)),src.z-1);
+        uint2 first=id.xy*4+uint2(i&1,i>>1)*2;
+        // A foreground edge may cover all four usual taps while leaving
+        // a narrow opening. Look for an open neighbour in each quadrant
+        // before treating the whole brick as clear air. Gather at the
+        // centre of the four texels and reorder into row-major order.
+        uint4 ends=uint4(round(endSlice.GatherRed(linearClamp,(first+1.0)/src.xy).wzxy*255));
+        uint k=z<=ends.w?3:z<=ends.z?2:z<=ends.y?1:0;
+        uint last=min(ends[k],src.z-1);
         if(z<=last){
+            uint2 xy=min(first+uint2(k&1,k>>1),src.xy-1);
             float4 sample=medium[uint3(xy,min(last,z+(i&1)))];
             if(all(isfinite(sample))){
                 sum+=max(sample,0);

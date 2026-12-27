@@ -221,7 +221,7 @@ The report needs at least three moving frames followed by 40 stationary frames. 
 
 The daylight fog pass uses [Beer’s law](https://pbr-book.org/4ed/Volume_Scattering/Transmittance) to estimate how much light reaches a fog sample from the sun and sky. It takes extinction and scattering coefficients from the current view. With transmittance `T` and scattering albedo `a`, the original direction receives weight `T` and the broader, twice-scattered lobe receives `a × (1 − T)`. This leaves the direct shafts separate from the broader contribution. Direct-only mode includes attenuation and indirect-only mode includes the broader lobe. Unlit mode skips both.
 
-The path length grows with distance from the camera and stops at 12 metres by default. This assumes a locally uniform medium and reuses the incoming visibility, so it can still miss light around a corner.
+The shader reads at most four material samples per 4 × 4 × 2 block. When a foreground object clips a sample, the shader looks for an open column in the same 2 × 2 quadrant and clamps the read to the last visible slice. The path length grows with distance from the camera and stops at 12 metres by default. This assumes a locally uniform medium and reuses the incoming visibility, so it can still miss light around a corner.
 
 Set `BG3PT_VOLUME_SCATTER_RADIUS=0` to disable the local attenuation and extra scattering event. Values from 1 to 32 specify the maximum path length in metres. In timing runs you can change `volume_scatter_radius` in the run directory to compare the values without restarting. Look for `pt-medium` in the capture trace to check that the density pass ran. If the material, view or depth range is unavailable the mod uses the existing direct and indirect passes alone.
 

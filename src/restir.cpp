@@ -547,7 +547,8 @@ bool Restir::create(u32 w, u32 h, bool performance) {
     const std::initializer_list<VkDescriptorType> fogLayout{
         UBO,        UBO,  UBO,       UBO,  SSBO,  SSBO, SSBO, SSBO,       SSBO,     ReadImage,
         WriteImage, SSBO, ReadImage, SSBO, Scene, SSBO, SSBO, WriteImage, ReadImage};
-    if (!volumeMedium.create("volume_medium", {ReadImage, ReadImage, WriteImage}) ||
+    if (!volumeMedium.create("volume_medium",
+                             {ReadImage, ReadImage, WriteImage, VK_DESCRIPTOR_TYPE_SAMPLER}) ||
         !volume.create("volume", fogLayout, sizeof(Push)) ||
         !volumeGI.create("volume_gi", fogLayout, sizeof(Push)))
         return false;
@@ -1250,7 +1251,8 @@ bool Restir::prepareMedium(Command& c) {
                       std::to_string(w) + "x" + std::to_string(h) + "x" + std::to_string(depth));
     fogMaterial->transition(c.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     computeBarrier(d, c.handle);
-    Arg args[] = {density, end, *fogMaterial};
+    Arg args[] = {density, end, *fogMaterial,
+                  VkDescriptorImageInfo{linearClamp, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED}};
     volumeMedium.run(c.handle, groups(w, 8), groups(h, 8), depth, args);
     if (c.trace)
         d.trace.end(d, c);
