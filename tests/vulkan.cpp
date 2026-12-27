@@ -4738,6 +4738,30 @@ struct SceneTest {
                 require(std::abs(red(pixels[j]) - (1 - .4f * weight)) < .007f,
                         "stationary beam corner or partial tile weight");
             }
+            // A small light change is below one packed step per frame on
+            // most corners. It must still travel through history in both
+            // directions, including the five-bit mantissa in blue.
+            constexpr float dim = .90625f;
+            for (float end : {dim, 1.f}) {
+                float start = end == dim ? 1.f : dim;
+                run(fieldB, fieldA, 1 + start, true, start);
+                restir.fogMotion = 0;
+                for (u32 j = 0; j < 32; ++j) {
+                    run(fieldA, fieldB, 1 + end, false, -1);
+                    run(fieldB, fieldA, 1 + end, false, -1);
+                }
+                double error = 0, blue = 0;
+                for (u32 j = 0; j < x * y * z; ++j) {
+                    error += std::abs(red(pixels[j]) - end);
+                    // Shift blue into the R11 decoder, padding the
+                    // five-bit mantissa with one low zero bit.
+                    blue += std::abs(red((pixels[j] >> 22) << 1) - end);
+                }
+                error /= x * y * z;
+                blue /= x * y * z;
+                std::cout << "fog step to " << end << " mean error=" << error << " blue=" << blue << "\n";
+                require(error < .012 && blue < .015, "fog history stuck on a small light change");
+            }
             run(fieldB, fieldA, 2, true, 1);
             restir.fogMotion = 0;
             run(fieldA, fieldB, 1, false, .89f);

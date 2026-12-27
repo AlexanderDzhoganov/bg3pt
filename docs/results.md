@@ -129,6 +129,17 @@ The shafts stand out more clearly, though the area is still dimmer. After normal
 
 We repeated four 64-frame turns per traced version at a 10 FPS limit to keep frame pacing comparable on this GPU. For columns with at least 80% overlap, the median 99th percentile change rose from 1.79% to 1.83% across 96,819 and 96,721 pairs. At 5–20% overlap it fell from 10.85% to 9.25%. After stopping, the 99th percentile change between successive frames rose from 2.77% to 2.87%. The first four frames were still about 28% away from the final average at that percentile.
 
+### Slow changes in fog brightness
+
+BG3PT stores the light in each fog cell in a 32-bit RGB texture. A small update can round back to the same value every frame, leaving an imprint of a previous light level. BG3PT now varies the rounding threshold over time during history reuse. The three channels use the same threshold fraction. Adjacent cells start at different points in the cycle. This uses the existing history and adds no rays.
+
+A Vulkan test with a 13 × 9 × 7 grid lowers a uniform light from 1 to 0.90625, then tests the reverse change from a fresh history. After 64 frames the previous shader still missed the lower target by 0.03125 in red and 0.06250 in blue. These are the mean absolute errors with the new rounding, measured over all 819 cells on Linux with an RTX 3090 and an RTX 4090.
+
+| Target | Red | Blue |
+| --- | ---: | ---: |
+| 0.90625 | 0.00128 | 0.00164 |
+| 1 | 0.00068 | 0.00021 |
+
 ### Hair at the wreck
 
 The strand shader and RR guide now apply transmittance once for light passing through a strand and twice for paths with one internal reflection. In a synthetic test, halving the strand transmittance left 50.3% of the transmitted signal.

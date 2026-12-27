@@ -91,11 +91,17 @@ void main(uint3 id:SV_DispatchThreadID) {
     float3 dz=float3(0,0,0.6/coarse.z);
     float4 gi=indirect.SampleLevel(linearClamp,c-dz,0)+indirect.SampleLevel(linearClamp,c+dz,0);
     L+=gi.rgb/max(gi.w,0.001);
-    if((config.flags&1) && repro.row[9].w==0)
-        L=accumulate(L,center,size.xy);
+    bool reuse=(config.flags&1) && repro.row[9].w==0;
+    if(reuse)L=accumulate(L,center,size.xy);
     // Truncating R11G11B10 at every history step progressively removes
     // energy, especially from blue. Round before the formatted write.
     uint3 bits=f32tof16(clamp(L,0,64000));
     const uint3 step=uint3(16,16,32);
-    scattering[id]=f16tof32((bits+(step>>1))&~(step-1));
+    // A small history update can be less than half a packed step every
+    // frame. Cycle the rounding threshold, sharing it across channels
+    // and staggering it across adjacent cells and depth slices. Each
+    // corner of the four-frame beam cycle visits all 32 thresholds.
+    uint phase=dot(id,uint3(13,17,7))+11*config.frame+7*(config.frame>>2);
+    uint3 offset=reuse?(((phase&31)*step)>>5):(step>>1);
+    scattering[id]=f16tof32((bits+offset)&~(step-1));
 }
