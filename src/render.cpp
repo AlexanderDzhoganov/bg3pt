@@ -181,20 +181,27 @@ void DepthCoverage::finish(const std::shared_ptr<Inputs>& pass) {
     }
     published.notify_all();
 }
-std::shared_ptr<const DepthCoverage::Inputs> DepthCoverage::read(u64 frame,
-                                                                 std::chrono::microseconds budget) {
+std::shared_ptr<const DepthCoverage::Inputs>
+DepthCoverage::read(u64 frame, std::chrono::microseconds budget,
+                    std::span<const TextureBatch::Pending> draws) {
     std::unique_lock lock(mutex);
-    if (budget.count() > 0 && (!completed || completed->frame <= frame)) {
-        // Only a colour pass with unresolved masks requests a wait. A
-        // completed snapshot for this presentation can still predate the
-        // worker now recording the needed masks. Keep a single time limit
-        // even when that worker starts after the colour pass finishes.
-        auto pass = pending.lock();
-        if (pass && pass->frame == frame) {
-            published.wait_for(lock, budget, [&] { return pending.lock() != pass; });
-        } else if ((!pass || pass->frame < frame) && (!completed || completed->frame < frame)) {
-            published.wait_for(lock, budget, [&] { return completed && completed->frame >= frame; });
-        }
+    if (budget.count() > 0) {
+        // Only the colour pass with unresolved masks requests a wait.
+        // Another depth pass may start after an earlier one has already
+        // finished for this frame. Check the actual draw keys on each
+        // publication, sharing a single time limit across replacements.
+        published.wait_for(lock, budget, [&] {
+            if (completed && completed->frame > frame)
+                return true;
+            if (auto pass = pending.lock(); pass && pass->frame >= frame)
+                return pass->frame > frame;
+            if (!completed || completed->frame < frame)
+                return false;
+            for (const auto& draw : draws)
+                if (!completed->meshes.contains(draw.key) && !completed->alpha.contains(draw.key))
+                    return false;
+            return true;
+        });
     }
     if (!completed || completed->frame > frame || frame - completed->frame > 1)
         return {};
@@ -599,7 +606,8 @@ void Renderer::endPass(Command& c) {
     if (c.raster.capture) {
         // One bounded wait for the whole pass, only for unresolved draws.
         if (c.raster.textures && !c.raster.textures->pending.empty())
-            c.raster.visibleMasks = coverage.read(d.frame.load(), std::chrono::milliseconds(3));
+            c.raster.visibleMasks =
+                coverage.read(d.frame.load(), std::chrono::milliseconds(3), c.raster.textures->pending);
         std::lock_guard lock(mutex);
         geo.build(c);
     }

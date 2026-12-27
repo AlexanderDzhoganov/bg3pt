@@ -2,6 +2,7 @@
 #include "mesh.hpp"
 #include "textures.hpp"
 #include <condition_variable>
+#include <span>
 
 namespace pt {
 // Sample the dynamic BLAS at its last full build. A change in the
@@ -352,7 +353,8 @@ struct DepthCoverage {
     u64 recording{};
     std::shared_ptr<Inputs> begin(u64 frame);
     void finish(const std::shared_ptr<Inputs>&);
-    std::shared_ptr<const Inputs> read(u64 frame, std::chrono::microseconds budget = {});
+    std::shared_ptr<const Inputs> read(u64 frame, std::chrono::microseconds budget = {},
+                                       std::span<const TextureBatch::Pending> draws = {});
 };
 struct Renderer {
     Device& d;

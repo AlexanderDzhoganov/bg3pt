@@ -533,6 +533,12 @@ The balcony view exposed a 30,228-index draw whose material applies a cutout onl
 
 In a 34-second turn on the Linux RTX 3090 at 4K DLAA, the layer recovered 32 delayed masks and reported zero unresolved masks, missed camera draws or rejected casters. All 337 frames used replacement lighting, volume history and Ray Reconstruction. On 17 frames the cloud data was one frame old. This check averaged 9.9 FPS on a shared machine and measured coverage only.
 
+### Late opacity masks
+
+A camera turn at the Lodge exposed two masks 0.51 and 1.50 ms after their colour draws reported a miss. At Emerald Grove another arrived 0.08 ms late. These delays are measured from the miss. They do not tell us how long the renderer had already waited.
+
+A single presentation can contain multiple depth passes. An early pass can be complete before the worker that supplies the requested mask has started. The renderer now checks the pending draw keys against the published depth data and keeps one 3 ms budget for the entire colour pass. A test schedules the replacement after an earlier pass on the same frame and checks both delivery and timeout. An image that arrives after the budget can still be missed.
+
 ### Sunlight on the Lower City pavement
 
 The old cloud grid used 64 m cells. It could shade a whole street from samples on opposite sides of a gap in the clouds. For authored masks, BG3PT now takes samples every 4 m around the camera. The two grids use fixed world positions and blend over the last 16 m of the inner region. The volume and surface shaders read the same shadow values.

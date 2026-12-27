@@ -720,6 +720,22 @@ void checkDepthCoverage() {
     auto emptyReplacement = history.begin(22);
     history.finish(emptyReplacement);
     require(history.read(22) == newest, "empty depth recording erased coverage");
+    // Finishing an earlier pass on the same presentation does not mean
+    // the depth worker for a newly visible draw has even started yet.
+    TextureBatch::Pending draw{};
+    draw.key = 26;
+    std::thread replacement([&] {
+        std::this_thread::sleep_for(2ms);
+        auto pass = history.begin(22);
+        pass->meshes.insert(draw.key);
+        history.finish(pass);
+    });
+    auto lateDraw = history.read(22, 1s, {&draw, 1});
+    replacement.join();
+    require(lateDraw && lateDraw->meshes.contains(draw.key), "returned before requested depth draw");
+    // A draw that never arrives must leave the last snapshot usable.
+    draw.key = 27;
+    require(history.read(22, 50us, {&draw, 1}) == lateDraw, "coverage timeout hid the last snapshot");
     FrameCounts frame{}, stats{};
     stats.opaqueTriangles = 1234;
     stats.maskedTriangles = 9001;
