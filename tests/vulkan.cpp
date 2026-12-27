@@ -4985,21 +4985,46 @@ struct SceneTest {
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
             f.submit();
             desc[13] = {ReadImage, previousLimit.descriptor()};
-            repro[11][2] = .25f / x;
-            repro[11][3] = .25f / y;
-            run(fieldA, fieldB, 1, false, -1);
             // Restore the red stripe after advancing the history image.
-            f.begin();
-            copy.imageExtent = fieldA.size;
-            vkCmdCopyBufferToImage(c.handle, stripe.buffer, fieldA.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
-            barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-            f.submit();
-            run(fieldB, fieldA, 1, false, -1);
+            auto edge = [&](float dx, float dy) {
+                repro[11][2] = dx / x;
+                repro[11][3] = dy / y;
+                run(fieldA, fieldB, 1, true, 0);
+                f.begin();
+                copy.imageExtent = fieldA.size;
+                vkCmdCopyBufferToImage(c.handle, stripe.buffer, fieldA.image, VK_IMAGE_LAYOUT_GENERAL, 1,
+                                       &copy);
+                barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                f.submit();
+                run(fieldB, fieldA, 1, false, -1);
+            };
+            edge(.25f, .25f);
             auto center = ((z / 2) * y + y / 2) * x + x - 3;
             require(std::abs(red(pixels[center]) - (1.f - .158f) * .2f) < .01f &&
                         std::abs(red(pixels[center - x]) - (1.f - .158f) * .25f) < .01f,
                     "partially occluded shaft reprojection");
+            // Move down the same stripe toward the clipped column. A
+            // shift of .002 cells across the boundary between the two
+            // must not erase the still-visible half of the footprint.
+            auto stripeAt = [&](float dy) {
+                edge(0, dy);
+                return red(pixels[center + 1]);
+            };
+            float before = stripeAt(.499f), after = stripeAt(.501f);
+            float quarter = stripeAt(.75f);
+            // The column ends after the first slice. A position 3/8 of
+            // a cell past its centre has half the normal confidence.
+            repro[5][3] += .375f;
+            float hidden = stripeAt(1.f);
+            float last = red(pixels[(y / 2 + 1) * x - 2]);
+            repro[5][3] -= .375f;
+            std::cout << "shaft crossing " << before << " " << after << " " << quarter << " " << hidden
+                      << "\n";
+            require(before > .80f && std::abs(after - before) < .02f &&
+                        std::abs(quarter - .5f * before) < .02f && hidden == 0,
+                    "shaft blink at a moving depth edge");
+            require(std::abs(last - quarter) < .02f, "shaft blink at the final depth slice");
             repro[11][2] = repro[11][3] = 0;
             desc[13] = end;
             restir.volumeMode = 7;

@@ -61,7 +61,7 @@ float4 stabilize(float4 current,uint3 id,uint3 size) {
     float3 location;
     float scale;
     float3 anchor=center;
-    if(!visiblePoint(id,anchor) || !previousPosition(anchor,location,scale))return current;
+    if(!visiblePoint(id,anchor) || !previousPosition(anchor,location,scale,true))return current;
     // Transfer only the displacement. Sampling at the selected anchor
     // itself would shift the lighting every frame on a still camera.
     location+=center-anchor;

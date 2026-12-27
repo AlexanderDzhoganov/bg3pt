@@ -65,8 +65,8 @@ void main(uint2 t:SV_DispatchThreadID) {
             float3 center=float3(xy,j)+0.5;
             float3 pos;
             float ratio;
-            if(previousPosition(center,pos,ratio)){
-                float3 old=sampleHistory(previous,pos)*ratio;
+            if(previousPosition(center,pos,ratio,false)){
+                float3 old=sampleHistory(previous,pos).rgb*ratio;
                 const float3 Y=float3(0.2126,0.7152,0.0722);
                 matched+=float4(dot(v,Y),dot(old,Y),1,length(pos-center))*ds;
             }

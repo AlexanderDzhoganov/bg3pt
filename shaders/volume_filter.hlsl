@@ -22,18 +22,21 @@ struct Reprojection { float4 row[12]; };
 float3 accumulate(float3 L,float3 center,float2 offset) {
     float3 location;
     float scale;
-    if(!previousPosition(center,location,scale))return L;
+    if(!projectHistory(center,location,scale))return L;
     // A subpixel projection jitter on a fixed camera must not repeatedly
     // blur an otherwise stationary beam through the trilinear history.
     float3 motion=abs(location-center);
     bool still=(config.flags&2) && all(motion<float3(.16,.16,.001));
-    // previousPosition already checked this column and depth. At a
-    // texel centre all other taps would have zero weight.
-    float3 old;
-    [branch] if(still)old=previous[uint3(center)];
-    else old=sampleHistory(previous,location);
+    // At a fixed texel centre only one column contributes. During
+    // motion the nearest column can be hidden even though its
+    // neighbours still have valid light at the projected depth.
+    float4 old;
+    [branch] if(still){
+        if(center.z>=previousEnd[uint2(center.xy)]*255.0+1)return L;
+        old=float4(previous[uint3(center)],1);
+    }else old=sampleHistory(previous,location);
     if(!all(isfinite(old)))return L;
-    float3 prior=old*scale;
+    float3 prior=old.rgb*scale;
     float weight=lerp(0.11,0.158,config.settling);
     // Each depth slice traces one corner of each 2x2 tile per frame.
     // On a steady view trust the actual measurement more than the
@@ -47,7 +50,7 @@ float3 accumulate(float3 L,float3 center,float2 offset) {
         float update=agreement>.25?.11:(agreement<-.25?.015:.035);
         weight=lerp(weight,update,config.detail);
     }
-    return lerp(prior,L,weight);
+    return lerp(prior,L,weight+(1-old.a)*(1-weight));
 }
 [numthreads(8,4,4)]
 void main(uint3 id:SV_DispatchThreadID) {
