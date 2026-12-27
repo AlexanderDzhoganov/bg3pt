@@ -452,7 +452,7 @@ static AlphaKeys alphaKeys(const Device& d, const Command& c, u64 mesh, u32 copi
     // in both passes. Other colour shaders can use an instance transform
     // while their depth shader exposes a single material for the entire mesh.
     if (c.raster.alphaSource != Command::AlphaSource::Single &&
-        c.raster.alphaSource != Command::AlphaSource::Product)
+        c.raster.alphaSource != Command::AlphaSource::Product && !c.raster.cutaway)
         return result;
     auto& l = c.raster.vertexLayout;
     if (l.kind != VertexLayout::Instances || l.matrices >= c.vertices.size() || !copies || copies > 16384 ||
@@ -500,6 +500,54 @@ static AlphaKeys alphaKeys(const Device& d, const Command& c, u64 mesh, u32 copi
     }
     result.group = key ? key : 1;
     return result;
+}
+
+void TextureCache::rememberCutaway(Command& c, u64 mesh, u32 copies, u32 first) {
+    auto& r = c.raster;
+    std::shared_lock tracker(d.mutex);
+    auto toggle = d.mapped(c.gfxSets.read(d, 1, 0).buffer, sizeof(float));
+    float on{};
+    if (toggle)
+        std::memcpy(&on, toggle, sizeof(on));
+    // The prepass can split one collection of instances across several
+    // draws. An ambiguous instance stays solid, as does a missing match.
+    for (auto k : alphaKeys(d, c, mesh, copies, first).instances)
+        r.masks->cutaways[k] |= on == 1 ? 1 : 2;
+}
+
+void TextureCache::applyCutaway(Command& c, size_t start, u32 copies, u32 first) {
+    auto& r = c.raster;
+    auto& batch = *r.rigid;
+    if (!r.visibleMasks || r.visibleMasks->cutaways.empty() || !atlas.buffer ||
+        atlas.size < cutawayOffset() + sizeof(batch.cutPlanes))
+        return;
+    std::shared_lock tracker(d.mutex);
+    auto keys = alphaKeys(d, c, r.drawKey, copies, first);
+    u32 clipped = 0;
+    for (size_t j = 0; j < keys.instances.size(); ++j) {
+        auto flag = lookup(r.visibleMasks->cutaways, keys.instances[j]);
+        if (!flag || *flag != 1)
+            continue;
+        if (!batch.cutRead) {
+            // Use this view's endpoints, even if the latest completed
+            // depth draw recorded the instance flags one frame earlier.
+            auto values = d.mapped(c.gfxSets.read(d, 0, 6).buffer, sizeof(batch.cutPlanes));
+            if (!values)
+                return;
+            std::memcpy(batch.cutPlanes.data(), values, sizeof(batch.cutPlanes));
+            for (float value : batch.cutPlanes)
+                if (!std::isfinite(value))
+                    return;
+            if (batch.cutPlanes[3] <= .001f && batch.cutPlanes[7] <= .001f)
+                return;
+            batch.cutRead = true;
+        }
+        auto& shape = batch.entries[start + j].shape;
+        shape.cutout = shape.cutaway = true;
+        ++clipped;
+    }
+    if (c.trace && clipped)
+        log("cutaway triangles=%u copies=%u/%u", batch.entries[start].shape.count, clipped, copies);
 }
 
 static bool sameCoverage(const Command::AlphaInput& a, const Command::AlphaInput& b) {

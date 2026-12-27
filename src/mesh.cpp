@@ -41,6 +41,7 @@ VertexLayout::Source source(Hash hash, u32& param) {
     case 0x72cdf3494e529e56ull:
     case 0xd243be1870c9851dull:
     case 0x488f76b04f9c272aull:
+    case 0x99ec1fc85d14e593ull:
     case 0xb614eb2334cf553aull:
     case 0x26011c7954402b19ull:
     case paintedCasterVertex:
@@ -351,7 +352,7 @@ u64 Shape::key() const {
     mix((u64(start) << 32) | stride);
     mix((u64(first) << 32) | indexSize);
     mix((u64(count) << 32) | u32(base));
-    mix(cutout | (u32(unlitBlack) << 1) | (u32(cameraCopy) << 2));
+    mix(cutout | (u32(unlitBlack) << 1) | (u32(cameraCopy) << 2) | (u32(cutaway) << 3));
     mix((u64(tile) << 32) | uvStart);
     mix(uv);
     mix(terrain);
@@ -751,6 +752,9 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
             }
         }
     }
+    if (r.cutaway && !r.casterPass && !r.tile && !s.cutout && !s.unlitBlack &&
+        layout.kind == VertexLayout::Instances)
+        g.textures.applyCutaway(c, count, copies, firstInstance);
     if (pages > 1) {
         for (u32 page = 1; page < pages; ++page)
             for (u32 j = 0; j < copies; ++j)
@@ -794,7 +798,9 @@ bool RigidPool::collect(Geometry& g, Command& c, u32 vertices, u32 copies, u32 f
     if (!r.casterPass) {
         std::lock_guard lock(mutex);
         auto frame = d.frame.load();
-        const u32 group = field ? 1 : copies;
+        // The clipped and solid copies in a single draw use different
+        // BLAS opacity flags. Acquire both before emitting any instances.
+        const u32 group = field || r.cutaway ? 1 : copies;
         for (size_t i = count; i < batch.entries.size(); i += group) {
             auto& shape = batch.entries[i].shape;
             auto slot = acquire(g, shape, frame);
@@ -1222,10 +1228,12 @@ void RigidPool::upload(Geometry& g, Command& c, bool castersOnly) {
                         : 0;
         const auto paintBytes = (s.paintFormat & 7) == 3 ? 16u : (s.paintFormat & 7) == 4 ? 8u : 4u;
         auto maxPaint = s.paint ? 1 + u32((job.paint.range - s.paintStart - paintBytes) / s.paintStride) : 0;
-        u32 push[] = {
-            s.start,      s.stride,      s.first,       s.indexSize, u32(s.base), s.unlitBlack ? ~0u : s.tile,
-            s.count,      maxVertices,   s.uvStart,     s.uvStride,  s.uvFormat,  maxUV,
-            s.paintStart, s.paintStride, s.paintFormat, maxPaint};
+        u32 push[] = {s.start,      s.stride,      s.first,
+                      s.indexSize,  u32(s.base),   s.unlitBlack ? ~0u : s.cutaway ? ~1u : s.tile,
+                      s.count,      maxVertices,   s.uvStart,
+                      s.uvStride,   s.uvFormat,    maxUV,
+                      s.paintStart, s.paintStride, s.paintFormat,
+                      maxPaint};
         u32 n = groups(s.count, 128);
         VkDescriptorBufferInfo dst{g.stream.buffer, VkDeviceSize(job.slot->offset) * triangleStride,
                                    VkDeviceSize(s.count) * triangleStride};

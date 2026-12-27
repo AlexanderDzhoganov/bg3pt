@@ -1093,6 +1093,16 @@ void Geometry::build(Command& c) {
                 t += job.count;
             }
     }
+    if (r.rigid && r.rigid->cutRead) {
+        // The atlas is shared across submissions. Finish all previous
+        // readers before replacing the three camera cutaway vectors.
+        barrier(d, cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_ACCESS_TRANSFER_WRITE_BIT);
+        const auto& planes = r.rigid->cutPlanes;
+        d.vk.CmdUpdateBuffer(cb, textures.atlas.buffer, TextureCache::cutawayOffset(), sizeof(planes),
+                             planes.data());
+    }
     if (check == 2 || !table.empty()) {
         barrier(d, cb, compute | VK_PIPELINE_STAGE_TRANSFER_BIT,
                 VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,

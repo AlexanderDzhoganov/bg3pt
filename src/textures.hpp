@@ -216,6 +216,9 @@ struct TextureCache {
     Map<u64, Clock::time_point> pendingMasks;
     void missingMask(Command&, bool space, u32 originalTile = 0);
     void rememberFoliage(Command&, u64);
+    void rememberCutaway(Command&, u64, u32 copies, u32 first);
+    void applyCutaway(Command&, size_t start, u32 copies, u32 first);
+    static VkDeviceSize cutawayOffset() { return offset(skyTile) + 32752u * 4u; }
     void rememberAlpha(Command&, u64, u32 copies = 1, u32 first = 0);
     void matchAlpha(Command&, u32 copies = 1, u32 first = 0);
     u32 findSheet(Command&, u32, u32);

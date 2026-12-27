@@ -1,7 +1,7 @@
 #ifndef BG3PT_OPACITY
 #define BG3PT_OPACITY
 #include "texcoord.hlsli"
-#include "atlas_layout.hlsli"
+#include "sky_layout.hlsli"
 #include "instance_offset.hlsli"
 [[vk::binding(BG3PT_ATLAS)]] StructuredBuffer<uint> materialAtlas;
 float4 layerRGBA(uint rgba){
@@ -81,11 +81,25 @@ uint texelAt(uint tri,float2 bary,bool opacityOnly=false){
 float3 texelColor(uint t){
     return float3(t&255,(t>>8)&255,(t>>16)&255)/255.0;
 }
-// Use the captured material wherever it has a coverage value. A nearby
-// depth can be the ground under a transparent texel, not the card itself.
-// Only unresolved masks need the camera test. A surface in front of the
-// first visible depth failed the game's own alpha test.
-bool covered(float3 position,uint2 size,uint index,float2 bary){
+// A tagged wall remains solid for direct shadows. For bounced light use
+// the two capsules from the depth prepass. The dither band extends half
+// a metre on either side of the midpoint. Use its outer limit only when
+// leaving the wall, so a cut surface cannot trap all paths behind it.
+float4 cutawayControl(uint row){
+    uint i=CUTAWAY_START+4*row;
+    return asfloat(uint4(materialAtlas[i],materialAtlas[i+1],materialAtlas[i+2],materialAtlas[i+3]));
+}
+bool insideCutaway(float3 p,float3 origin,float4 end,bool front){
+    if(end.w<=.001)return false;
+    float3 axis=end.xyz-origin;
+    float t=saturate(dot(p,axis)/max(1e-8,dot(axis,axis)));
+    float3 v=p-axis*t;
+    float radius=.5*end.w+(front?0:.5);
+    return dot(v,v)<radius*radius;
+}
+// A closer hit than the first visible depth failed the camera test.
+// Use the captured material directly for every known coverage value.
+bool covered(float3 position,uint2 size,uint index,float2 bary,bool indirect=false,bool front=false){
     // Any-hit queries only need alpha and the unknown-coverage sentinel.
     // Delay colour unpacking and three-layer paint until the closest hit.
     uint t=texelAt(index,bary,true);
@@ -93,6 +107,16 @@ bool covered(float3 position,uint2 size,uint index,float2 bary){
     // 255 means unknown coverage and needs a camera depth lookup.
     if(t!=0xffffffffu)return t>=0x80000000u;
     float z=dot(position,world.row[5].xyz);
+    if(asuint(vertices[index*3].w)==CAMERA_CUT){
+        if(!indirect)return true;
+        float3 eye=cutawayControl(2).xyz;
+        float3 offset=cam.row[13].xyz-eye;
+        if(dot(offset,offset)>.0001)return true;
+        float3 p=position+offset;
+        if(insideCutaway(p,eye,cutawayControl(0),front) || insideCutaway(p,eye,cutawayControl(1),front))
+            return false;
+        if(z<=cam.row[12].x)return z<=0;
+    }
     if(z<=cam.row[12].x)return true;
     float2 xy=float2(dot(position,world.row[3].xyz),dot(position,world.row[4].xyz));
     float2 ndc=xy*float2(cam.row[4].x,cam.row[5].y)/z+cam.row[6].xy;
@@ -103,9 +127,11 @@ bool covered(float3 position,uint2 size,uint index,float2 bary){
 }
 // Every BLAS uses triangle geometry. In a triangle-only ray query
 // the only candidates returned by Proceed are non-opaque triangles.
-#define CHECK_CUTOUT_IF(q,ray,size,accept) while(q.Proceed()){ \
+#define CHECK_VISIBILITY(q,ray,size,accept,bounce) while(q.Proceed()){ \
     if((accept) && \
-        covered(ray.Origin+ray.Direction*q.CandidateTriangleRayT(),size,triangleBase(q.CandidateInstanceID())+q.CandidatePrimitiveIndex()+q.CandidateGeometryIndex()*BG3PT_ALPHA_BASE,q.CandidateTriangleBarycentrics()))q.CommitNonOpaqueTriangleHit(); \
+        covered(ray.Origin+ray.Direction*q.CandidateTriangleRayT(),size,triangleBase(q.CandidateInstanceID())+q.CandidatePrimitiveIndex()+q.CandidateGeometryIndex()*BG3PT_ALPHA_BASE,q.CandidateTriangleBarycentrics(),bounce,q.CandidateTriangleFrontFace()))q.CommitNonOpaqueTriangleHit(); \
 }
+#define CHECK_CUTOUT_IF(q,ray,size,accept) CHECK_VISIBILITY(q,ray,size,accept,false)
+#define CHECK_BOUNCE(q,ray,size) CHECK_VISIBILITY(q,ray,size,true,true)
 #define CHECK_CUTOUT(q,ray,size) CHECK_CUTOUT_IF(q,ray,size,true)
 #endif

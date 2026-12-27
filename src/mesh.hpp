@@ -17,7 +17,7 @@ struct Shape {
     u32 tile{}, uvStart{}, uvStride{}, uvFormat{}, gridBytes{};
     u64 uv{}, terrain{}, paint{};
     u32 paintStart{}, paintStride{}, paintFormat{};
-    bool unlitBlack{}, cameraCopy{};
+    bool unlitBlack{}, cameraCopy{}, cutaway{};
     bool operator==(const Shape&) const = default;
     u64 key() const;
 };
@@ -102,6 +102,8 @@ struct MeshBatch {
     std::vector<u64> windPlacements;
     std::unordered_set<u64> unknownPose;
     std::array<float, 3> origin{};
+    std::array<float, 12> cutPlanes{};
+    bool cutRead{};
     bool cameraRead{};
     u32 staticTris{}, notMapped{}, unsupported{}, uncached{}, invalid{};
     u32 missingMatrices{}, missingAlpha{}, windTris{};

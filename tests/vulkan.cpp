@@ -5977,6 +5977,71 @@ struct SceneTest {
             raster.rigid = std::make_shared<MeshBatch>();
             raster.rigid->cameraRead = true;
         };
+        if (geo.textures.atlas.buffer && geo.textures.atlas.size >= TextureCache::cutawayOffset() + 48) {
+            // The depth pass draws the right and left halves separately.
+            // Colour combines them in the reverse order. Only the left
+            // copy has its camera cutaway enabled.
+            GpuBuffer controls{d};
+            require(controls.create(320, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true), "cutaway controls");
+            std::memset(controls.ptr, 0, controls.size);
+            d.buffers[controls.buffer] = {14, controls.size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                                          controls.memory};
+            d.memories[controls.memory] = {controls.size, static_cast<std::byte*>(controls.ptr), 0,
+                                           controls.size};
+            auto global = reinterpret_cast<VkDescriptorSet>(uintptr_t(787));
+            auto local = reinterpret_cast<VkDescriptorSet>(uintptr_t(788));
+            auto save = c.gfxSets;
+            c.gfxSets = {};
+            c.gfxSets.slots[0].handle = global;
+            c.gfxSets.slots[1].handle = local;
+            d.sets[global].bindings[2] = {UBO, {}, {controls.buffer, 0, 224}};
+            d.sets[global].bindings[6] = {UBO, {}, {controls.buffer, 224, 48}};
+            d.sets[local].bindings[0] = {UBO, {}, {controls.buffer, 272, 16}};
+            auto data = static_cast<float*>(controls.ptr);
+            data[58] = 3;
+            data[59] = 16;
+            matrix[1] = matrix[0];
+            matrix[1].matrix[0][0] = -1;
+            raster.cutaway = true;
+            raster.masks = std::make_shared<Command::Cutouts>();
+            raster.drawKey = 17;
+            geo.textures.rememberCutaway(c, raster.drawKey, 1, 2);
+            data[68] = 1;
+            geo.textures.rememberCutaway(c, raster.drawKey, 1, 1);
+            raster.visibleMasks = raster.masks;
+            auto pair = [&] {
+                start();
+                require(geo.pool.collect(geo, c, 6, 2, 1, -1, 1), "cutaway instance collection");
+                auto& entries = raster.rigid->entries;
+                require(entries.size() == 2 && !entries[1].shape.cutout && !entries[1].shape.cutaway,
+                        "cutaway leaked into a solid copy");
+                return entries.front().shape.cutaway;
+            };
+            require(pair() && raster.rigid->cutRead && raster.rigid->entries[0].shape.cutout,
+                    "clipped placement lost in the combined colour draw");
+            plane(4, 100);
+            render(6);
+            require(average() < .003f, "camera cutaway leaked direct sunlight");
+            render(7, 5);
+            auto left = average(0, w / 2), right = average(w / 2, w);
+            std::cout << "camera cutaway indirect " << left << " solid " << right << "\n";
+            require(left > 2 * right && left > .001, "cutaway blocked indirect light");
+            data[59] = std::numeric_limits<float>::quiet_NaN();
+            require(!pair() && !raster.rigid->cutRead, "nonfinite cutaway");
+            data[59] = 16;
+            data[68] = 0;
+            geo.textures.rememberCutaway(c, raster.drawKey, 1, 1);
+            require(!pair(), "conflicting cutaway toggles");
+            raster.cutaway = false;
+            raster.masks.reset();
+            raster.visibleMasks.reset();
+            raster.drawKey = 0;
+            c.gfxSets = save;
+            d.sets.erase(local);
+            d.sets.erase(global);
+            d.buffers.erase(controls.buffer);
+            d.memories.erase(controls.memory);
+        }
         start();
         require(geo.pool.collect(geo, c, 6, 1, 1, -1, 1), "rigid 16-bit indices");
         plane(4, 100);

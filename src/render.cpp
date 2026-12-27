@@ -173,7 +173,8 @@ void DepthCoverage::finish(const std::shared_ptr<Inputs>& pass) {
         // A presentation can cover several depth recordings. A late
         // worker must not replace a newer snapshot with the same frame.
         const auto token = [](const Inputs& p) { return std::pair{p.frame, p.recording}; };
-        if (!pass->meshes.empty() && (!completed || token(*pass) > token(*completed)))
+        if ((!pass->meshes.empty() || !pass->cutaways.empty()) &&
+            (!completed || token(*pass) > token(*completed)))
             completed = pass;
         if (pending.lock() == pass)
             pending.reset();
@@ -385,6 +386,8 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
                                                                                                  : 0;
         c.raster.albedoShader = pair(0x4cc5556fb7b129eaull, 0x89af35e5269a0b91ull) ? p->fs : nullptr;
         c.raster.dyed = pair(0x9382fd324ef459c8ull, 0x5a560242e2b39426ull);
+        c.raster.cutaway = (c.raster.prepass && pair(0x99ec1fc85d14e593ull, 0x7d5845211dc50a2cull)) ||
+                           (c.raster.capture && pair(0x488f76b04f9c272aull, 0x81904028f39cd9beull));
         c.raster.boundsOnly = pair(0xacab8b5db1936802ull, 0x4b5c3f94454ab097ull);
         c.raster.treeCaster = pair(0x76a60d2af7639975ull, 0xf57e731ab8ff5d33ull);
         // Tree depth and shadow materials clip at 2/9 or 1/3 alpha.
@@ -555,6 +558,8 @@ bool Renderer::beginDraw(Command& c, u32 vertices, u32 instances, u32 first, int
     // appeared in an unrecognised pass. An absent variant must fail the audit.
     if (r.casterPass || ((isStockLighting(r.program) || r.litForward) && !r.forwardBound))
         ++c.stats.stock;
+    if (r.prepass && r.cutaway && indexed)
+        geo.textures.rememberCutaway(c, meshKey(), instances, firstInstance);
     if (r.capture || (r.prepass && (r.alphaTest || r.particles))) {
         const u64 key = Command::Cutouts::materialKey(meshKey(), r.particles, r.dissolve);
         r.drawKey = key;

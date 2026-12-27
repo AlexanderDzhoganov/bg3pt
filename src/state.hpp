@@ -369,13 +369,16 @@ struct Command {
                 meshes.insert(key);
         }
         Map<u64, AlphaInput> alpha, placedAlpha;
+        // A depth draw can split a single colour draw into clipped and
+        // solid copies. Remember the decision in world space per copy.
+        Map<u64, unsigned char> cutaways;
     };
     struct Raster {
         PendingPass pending;
         bool prepass{}, alphaTest{}, masked{}, casterPass{}, aoPass{}, particles{}, dissolve{}, panel{},
             foliage{};
         bool strands{}, leafAtZero{}, transmission{}, dyed{}, transparent{}, cameraFade{}, extraUV{};
-        bool boundsOnly{}, treeCaster{}, cameraRead{};
+        bool boundsOnly{}, treeCaster{}, cameraRead{}, cutaway{};
         u32 stone{}, attributeStart{}, virtualCutoff{};
         AlphaSource alphaSource{};
         const AlphaInput* alphaInput{};

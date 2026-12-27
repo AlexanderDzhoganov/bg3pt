@@ -23,7 +23,7 @@ void main(uint3 id:SV_DispatchThreadID) {
     float3 pos[3];
     float2 uv[3];
     float4 blend[3];
-    bool valid=cfg.tile!=0 && cfg.tile!=0xffffffffu;
+    bool valid=cfg.tile!=0 && cfg.tile<0xfffffffeu;
     [unroll]for(uint j=0;j<3;j++){
         uint index=vertexIndex(tri*3+j);
         float3 p=0;
@@ -50,7 +50,7 @@ void main(uint3 id:SV_DispatchThreadID) {
             }
         }
     }
-    uint3 tex=uint3(cfg.tile==0xffffffffu?BLACK_BLOCKER:0,0,0);
+    uint3 tex=uint3(cfg.tile==0xffffffffu?BLACK_BLOCKER:cfg.tile==0xfffffffeu?CAMERA_CUT:0,0,0);
     if(valid){
         if(cfg.paintFormat!=0)tex=encodePaint(cfg.tile,cfg.paintFormat>>3,uv[0],uv[1],uv[2],blend[0],blend[1],blend[2]);
         else tex=encodeUV(cfg.tile,uv[0],uv[1],uv[2]);

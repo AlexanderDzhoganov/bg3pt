@@ -356,6 +356,19 @@ All 3,230 frames recorded traced lighting, clouds, volume lighting and Ray Recon
 
 The Reithwin mean hides a very dark patch of ground in the lower left. At one sample the first ray hit was 3.73 m in front of the visible ground. All 32 independent paths there returned zero indirect light. This is a useful check for foreground objects that the game cuts away.
 
+### Ground behind a camera cutaway
+
+At the `healing` position the game cuts through a foreground rock to reveal the ground. The depth pass enabled clipping on four of twelve instances of one mesh. Treating all twelve as solid trapped bounced light. BG3PT now matches depth and colour draws by world transform and uses the active camera volumes for indirect rays on the affected instances. Direct shadows stay solid. The approximation uses the middle of the dither band when entering a surface and its outer edge when leaving. Unmatched or conflicting instances stay solid.
+
+In native 4K DLAA captures on the Linux RTX 3090, the lower-left region covers the first 17 columns of the last 12 rows on the 64 × 36 probe grid. Each sample averages a 15 × 15 pixel patch. The table counts display luma below 3 on a 0–255 scale.
+
+| Capture | Nearly black patches, stock / traced | Mean luma, stock / traced | Mean absolute difference |
+| --- | ---: | ---: | ---: |
+| Before | 10 / 104 of 204 | 19.42 / 12.11 | 11.66 |
+| With cutaways | 10 / 11 of 204 | 19.55 / 23.04 | 9.46 |
+
+The ground is visible again. Across 1,538 common surfaces in the whole view, mean absolute luma error fell from 14.31 to 13.66. The traced view still looks too warm and bright, especially in open areas. A Vulkan regression test draws clipped and solid copies together, verifies indirect light on the clipped side and checks that both copies still block sunlight.
+
 ### Last Light Inn and the Rosymorn waypoint
 
 An RTX 4090 comparison used a save at the gate to Last Light Inn and a separate party sent to `WAYP_CRE_Monastery`. Both cameras ran at native 3840 × 2160 with DLAA. The first two columns compare summed diffuse and specular light on matched surfaces before reconstruction. The last two use the median along the camera rays. Lighting ratios are traced divided by stock.

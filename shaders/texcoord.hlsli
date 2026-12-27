@@ -3,6 +3,7 @@
 // A tile of zero has no usable coordinates. Low bits are available
 // for textureless materials. One marks an uncached heightfield.
 static const uint BLACK_BLOCKER=2u;
+static const uint CAMERA_CUT=3u;
 // Reserved atlas value for a surface that writes depth and passes light.
 static const uint TRANSMITTING_TEXEL=0x01ffffffu;
 static const uint MAP_TILE=2047u;

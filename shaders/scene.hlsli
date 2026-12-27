@@ -204,7 +204,7 @@ Hit intersect(float3 origin,float3 direction,float limit,uint flags=RAY_FLAG_NON
     ray.TMax=max(0.001,limit);
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(scene,flags,lightingMode()==11?3:7,ray);
-    CHECK_CUTOUT(q,ray,params.size)
+    CHECK_BOUNCE(q,ray,params.size)
     Hit h;
     h.distance=65504;
     h.index=INVALID;
