@@ -95,14 +95,17 @@ uint tileIndex(uint2 tile) {
 }
 uint2 pilotAt(uint2 tile,uint frame) {
     uint selection=hash32(tileIndex(tile))+frame;
-    uint2 stride=uint2(params.strideX,params.strideY);
+    uint2 stride=threePixelTiles?uint2(3,3):uint2(params.strideX,params.strideY);
     uint2 first=tile*stride;
     // Visit each valid pixel once per rotation, even in a partial tile.
+    [branch] if(threePixelTiles && all(first+3u<=params.size))
+        return first+uint2(selection%3,(selection/3)%3);
     uint2 span=min(stride,params.size-first);
     return first+uint2(selection%span.x,(selection/span.x)%span.y);
 }
 uint2 pilotPixel(uint2 tile){return pilotAt(tile,params.frame);}
 uint2 tileOf(uint2 pixel) {
+    if(threePixelTiles)return pixel/3u;
     return pixel/uint2(params.strideX,params.strideY);
 }
 PackedGI packGI(GI r,Surface s,uint domain) {

@@ -173,6 +173,10 @@ if(BUILD_TESTING)
       set_tests_properties(layer_bda_${kind} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
         ENVIRONMENT "BG3PT_BIN=$<TARGET_FILE_DIR:bg3pt>;BG3PT_DATA=${CMAKE_CURRENT_BINARY_DIR}/testbda${kind};BG3PT_RT=1;BG3PT_SELFTEST=1;BG3PT_TEST_LAYER=1;BG3PT_TEST_ADDRESSES=${kind};BG3PT_PROBE=1")
     endforeach()
+    # Replay the 4K Quality pilot layout on a 96 x 64 fixture with
+    # a partial bottom row. The other layer runs use the native layout.
+    set_property(TEST layer_bda_2 APPEND PROPERTY ENVIRONMENT
+      "BG3PT_GI_STRIDE_X=3" "BG3PT_GI_STRIDE_Y=3")
     set_tests_properties(renderer PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
       ENVIRONMENT "BG3PT_BIN=${CMAKE_CURRENT_BINARY_DIR};BG3PT_DATA=${CMAKE_CURRENT_BINARY_DIR}/testdata;BG3PT_PROBE=1")
   endif()

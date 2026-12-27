@@ -6967,6 +6967,16 @@ int main() try {
                         &light.resolveKernel(6, 0) == &light.resolve &&
                         &light.resolveKernel(8, 1024) == &light.resolve,
                     "lighting resolve selection");
+            require(light.resolveTiles3 == (light.strideX == 3 && light.strideY == 3),
+                    "wrong lighting tile specialization");
+            if (light.resolveTiles3) {
+                light.strideY = 2;
+                require(&light.resolveKernel(8, 0) == &light.resolve, "ignored live GI stride Y");
+                light.strideY = 3;
+                light.strideX = 1;
+                require(&light.resolveKernel(8, 0) == &light.resolve, "ignored live GI stride X");
+                light.strideX = 3;
+            }
             light.spatial = 0;
             require(&light.resolveKernel(8, 0) == &light.resolve, "ignored spatial budget");
             light.spatial = 1;
@@ -6990,6 +7000,8 @@ int main() try {
             light.spatial = neighbors;
             for (u32 j = 0; j < w * h; ++j)
                 require(pixels[j] == first[j], "specialized lighting differs from dynamic mode 8");
+            std::cout << "lighting resolve matches dynamic at " << light.strideX << "x" << light.strideY
+                      << " stride\n";
         }
         for (int i : {0, 1, 2}) {
             scene.cell[1] = i;

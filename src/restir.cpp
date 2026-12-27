@@ -536,9 +536,11 @@ bool Restir::create(u32 w, u32 h, bool performance) {
         return false;
     // Specializing the ordinary play path lets the driver drop the
     // diagnostic views and the three location-specific emitter sets.
-    const VkBool32 standard = VK_TRUE;
-    const VkSpecializationMapEntry entry{0, 0, sizeof(standard)};
-    const VkSpecializationInfo specialization{1, &entry, sizeof(standard), &standard};
+    resolveTiles3 = strideX == 3 && strideY == 3;
+    const VkBool32 options[] = {VK_TRUE, VkBool32(resolveTiles3)};
+    const VkSpecializationMapEntry entries[] = {{0, 0, sizeof(VkBool32)},
+                                                {1, sizeof(VkBool32), sizeof(VkBool32)}};
+    const VkSpecializationInfo specialization{2, entries, sizeof(options), options};
     if (envInt("BG3PT_SPECIALIZE_RESOLVE", 1) &&
         !resolveFull.create("resolve", resolveBindings, sizeof(Push), VK_NULL_HANDLE, {}, &specialization))
         log("Using dynamic lighting resolve for all modes");

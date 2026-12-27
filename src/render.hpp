@@ -263,13 +263,15 @@ struct Restir {
     bool sampleGlossy{}, glossyRoulette{};
     bool compact = envInt("BG3PT_COMPACT", 1) != 0;
     bool queueGI = envInt("BG3PT_QUEUE_GI", 1) != 0;
-    bool hasGIQueue{};
+    bool hasGIQueue{}, resolveTiles3{};
     bool create(u32 w, u32 h, bool performance = false);
     const Kernel& resolveKernel(int mode, u32 rig) const {
         // Match standardResolve in scene, direct and area. Keep custom
         // budgets and supplementary emitters on the dynamic path.
         const bool standard = mode == 8 && !rig && candidates == 4 && spatial == 1;
-        return standard && resolveFull.pipeline ? resolveFull : resolve;
+        // A live stride change can invalidate the baked pilot coordinates.
+        bool tileMatch = !resolveTiles3 || (strideX == 3 && strideY == 3);
+        return standard && tileMatch && resolveFull.pipeline ? resolveFull : resolve;
     }
     bool prepareMedium(Command&);
     bool fog(Command&, Geometry&);

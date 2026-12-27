@@ -27,8 +27,10 @@ struct Constants {
 // and the fallback use the live push constants for every setting.
 #ifdef BG3PT_SPECIALIZE_RESOLVE
 [[vk::constant_id(0)]] const bool standardResolve=false;
+[[vk::constant_id(1)]] const bool threePixelTiles=false;
 #else
 static const bool standardResolve=false;
+static const bool threePixelTiles=false;
 #endif
 uint lightingMode(){return standardResolve?8u:params.mode;}
 [[vk::binding(0)]] ConstantBuffer<Lighting> world;

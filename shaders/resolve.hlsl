@@ -27,7 +27,7 @@ Lobes sharedLighting(Surface s,uint2 pixel,out float distance,out bool support,i
         // just rejected. Test the other three tiles meeting at this
         // pixel's corner, closer axial neighbours before the diagonal.
         uint order=hash32(pixel.x+pixel.y*params.size.x+params.frame);
-        uint2 stride=uint2(params.strideX,params.strideY);
+        uint2 stride=threePixelTiles?uint2(3,3):uint2(params.strideX,params.strideY);
         uint2 local=pixel-tile*stride;
         // Pick the nearest edge on each axis. A centre pixel in an odd
         // tile is equidistant from both neighbours, so alternate sides.

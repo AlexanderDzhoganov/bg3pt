@@ -524,6 +524,20 @@ These RTX 4090 timings use the same build with specialization off and on, at 256
 
 These are synthetic GPU times for lighting alone. They exclude scene construction, Ray Reconstruction and the rest of the game.
 
+### Finding the sample in a 3 × 3 tile
+
+The 4K Quality preset shares an indirect sample across a 3 × 3 tile. The specialized resolve now uses constant divisors to find each sample in full tiles. At the right and bottom edges it still rotates through exactly the valid pixels. In a 96 × 64 test with a partial bottom row, all 6,144 pixels matched the general shader bit for bit on both GPUs. Changing either stride during the test selected the general shader.
+
+We repeated the RTX 4090 lighting test above with both versions of the specialized resolve, alternating the order and collecting four runs for each of the six cases. These are fresh paired measurements. The lighting pass saved about 0.01 ms in this test.
+
+| Lights per cell | Variable tile resolve | Fixed tile resolve | Lighting before | Lighting after | Lighting change |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | 0.5013 ms | 0.4915 ms | 0.6481 ms | 0.6381 ms | -1.55% |
+| 4 | 0.5035 ms | 0.4939 ms | 0.6497 ms | 0.6397 ms | -1.55% |
+| 9 | 0.6907 ms | 0.6817 ms | 0.8400 ms | 0.8307 ms | -1.11% |
+
+In the game, one 60-second turn through [Bloomridge Park](#bloomridge-park-at-4k-quality) with the current renderer averaged **63.52 FPS** at 4K DLSS Quality on the Linux RTX 4090. The slowest rolling second had 58 presents and 59 GPU completions. The p99 intervals were 18.65 ms and 17.16 ms, respectively. All 3,812 frames had replacement lighting, fog, aerial perspective and Ray Reconstruction. No tracked stock lighting, missed draws or missing opacity masks were reported. Eight frames used the preceding cloud field and one RR evaluation used the previous camera. We excluded a second run because the launcher's low-memory guard triggered. This measures the combined renderer after several changes. It still dips below 60 FPS.
+
 ### Ray Reconstruction on Linux
 
 The [standalone NGX test](build.md#isolating-ray-reconstruction) used the game's Linux client and synthetic guides on the RTX 4090. The output was 3840 × 2160. The table shows two GPU medians per preset, once in each test order. Each run discarded 40 warmup frames and measured 378 Quality frames or 248 DLAA frames. The preset numbers are the [NVIDIA SDK hints](https://github.com/NVIDIA/DLSS/blob/v310.9.16/include/nvsdk_ngx_defs_dlssd.h).
