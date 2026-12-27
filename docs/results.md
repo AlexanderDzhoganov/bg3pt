@@ -64,6 +64,33 @@ We widened the filter for bounced light in the three depth slabs closest to the 
 
 None of the 302,359 well-matched pairs crossed the 40% or 250% thresholds. Stationary variation was 1.27% and 1.33%. The shaft’s total was 1.001 times stock, its median ratio 0.792. In separate 41-second camera turns, the median GPU time for the whole fog pass was 1.060 ms before the wider filter and 1.037 ms with it. The difference is small enough to be run-to-run variation. All 981 frames in the second turn had fog history and RR, with five late cloud recordings and no missing masks or known stock lighting draws.
 
+### Thin shafts and the end of a camera turn
+
+The volume pass samples one corner of each 2 × 2 tile on each depth slice. A steady view now gives that corner more weight than the interpolated samples. The four corners rotate through a full cycle. Large lighting changes keep the ordinary response, and an exposed surface with no visible history uses the current sample immediately. During camera motion the shader relies more on valid reprojected indirect light. After a turn the fine and coarse grids both briefly give extra weight to new light.
+
+The comparison used a close view of the shafts above the pointed hull at the wreck on Linux, native 3840 × 2160 DLAA with a 24 FPS limit. The [fog diagnostics](build.md#comparing-hair-and-fog) measure incident light before the final composition. For moving comparisons they skip the first frame and require a displacement of at least half a grid cell. The minimum light level was 100 in the diagnostic’s scene units.
+
+
+We recorded four turns per mode, each lasting 64 frames. The table shows the median of the four 99th percentiles. The middle columns compare the light in the part of the column visible in both frames, using the absolute difference divided by the average. The last column weights the difference by overlap and divides it by the light in the entire current column.
+
+| Shared length | Traced pairs | Stock change | Traced change | Share of current column, stock / traced |
+| --- | ---: | ---: | ---: | ---: |
+| 80% or more | 334,657 | 2.10% | 1.84% | — |
+| 20% to under 80% | 24,286 | 2.81% | 3.33% | 1.46% / 1.88% |
+| 5% to under 20% | 7,390 | 3.27% | 8.80% | 0.68% / 1.27% |
+| Below 5%, excluding zero | 1,293 | 2.76% | 5.31% | 0.06% / 0.11% |
+
+None of these traced comparisons fell below 40% or rose above 250% of the previous light. This test misses newly revealed parts of the scene. When the camera was still, across four recordings per mode, the average coefficient of variation for lit columns with stable depth was 0.86% traced and 0.13% stock.
+
+Recovery after a turn takes several frames. We compared four-frame averages with the final 12 frames of each recording. The results are the median 99th percentiles over four stops with the previous filter and six with the current one. The last column measures the change between consecutive frames over the first 16 steps. Recovery is faster at the cost of bigger steps.
+
+| Filter | Columns | Frames 1–4 | 9–12 | 17–20 | 25–28 | Step |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous | 9,044 | 29.17% | 20.94% | 15.73% | 11.05% | 1.97% |
+| Current | 13,514 | 27.17% | 15.48% | 11.00% | 7.41% | 2.88% |
+
+In the final image, some contrast is still missing. We measured the brightness of lines along the sun direction above the hull and compared each line with its neighbors 18 pixels to either side. Each profile averages seven native 4K screenshots, using the median brightness along each line. In two runs, the mean absolute difference from the neighboring average was 1.02 and 0.98 levels out of 255 versus 1.44 and 1.43 in stock. The traced patch averaged 112 versus 120 in stock. Smoke and debris move between captures.
+
 ### Hair at the wreck
 
 The strand shader and RR guide now apply transmittance once for light passing through a strand and twice for paths with one internal reflection. In a synthetic test, halving the strand transmittance left 50.3% of the transmitted signal.
