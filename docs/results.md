@@ -6,6 +6,18 @@ This is a work in progress. The test target is the native Linux Vulkan game on a
 
 One launch of the portable Linux build stopped at the title screen before loading the save. The last layer entry recorded the first successful RR evaluation. The crash reporter identified a fault inside the game executable. In the same second the kernel logged two [NVIDIA Xid 32 events](https://docs.nvidia.com/deploy/xid-errors/archive/index.html#xid-32-pbdma-error) for the BG3 process. This code indicates a fault in communication between the driver and GPU. An older report from the same isolated profile had the same game instruction offset with no corresponding Xid in the available log. These observations do not establish the cause. A retry loaded the forest and completed both timing passes. Four more launches reached the menu and exited normally.
 
+### Forward material cache
+
+The Linux linker test processed the same 49 captured game materials in one thread, with final SPIR-V validation on every path. All six runs produced the same per-material checksums.
+
+| Cache state | Reused modules | Wall time |
+| --- | ---: | --- |
+| Disabled | 0 | 15.80 s, 17.78 s |
+| Empty on entry | 0 | 19.07 s |
+| Populated | 49 | 4.41 s, 3.83 s, 4.25 s |
+
+The files occupied 20.1 MiB. This isolates the linking work. Game startup also includes parallel loading and driver pipeline compilation. The cache test checks changes to the game material, lighting code and descriptor set, truncation, corruption, invalid SPIR-V, a competing writer and several unusable slots in a row.
+
 ## Lighting and removal checks
 
 - The layer recorded GPU geometry in the main view and assembled additional terrain and rigid instances from draws whose stock shadow rendering was suppressed. One outdoor capture contained 413 camera draws with zero missed, plus 750 additional rigid instances with 2,799,417 triangles. Deformation and incomplete visibility limit coverage beyond the camera.

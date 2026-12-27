@@ -98,6 +98,12 @@ In the same folder as `bg3pt.log`, save a single number in a file called `mode` 
 
 The number persists between launches. Restore `8` before measuring performance. To remove the layer entirely, [start without the launcher](#scope-and-removal).
 
+### Shader cache
+
+BG3PT saves the lighting shaders it links to game materials in `forward-cache` beside `bg3pt.log`. This can speed up repeat launches and the first appearance of a material in a level. The game and driver still build their own caches.
+
+The mod checks each entry before use and rebuilds missing or outdated shaders. The cache holds up to 192 MiB, plus temporary files while writing. **Keep it private** because it contains parts of the game’s shaders. You can delete this folder with the game closed or set `BG3PT_FORWARD_CACHE=0` before launch to skip reading and writing it.
+
 ### Optional settings
 
 Two settings let you compare the lighting at launch. In the title cave, four additional spherical lights illuminate the set through ray-traced visibility and indirect bounces. Set `BG3PT_MENU_LIGHTS=0` to remove them. In levels with atmospheric daylight, `BG3PT_HAZE_PERCENT` sets an upper limit on the percentage of sunlight redirected into the sky. It defaults to 12 and accepts 0 to 50. The amount varies with the atmosphere and the sun’s angle. Lower values give stronger directional light. Occluders still block sky illumination.

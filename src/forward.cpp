@@ -1,9 +1,26 @@
+#include "forward_cache.hpp"
 #include "hooks.hpp"
 #include "material.hpp"
 #include "render.hpp"
+#include <cstdlib>
 
 namespace pt {
 namespace {
+const fs::path& cacheDirectory() {
+    // The launcher selects a per-user state directory. Avoid the
+    // shared temporary fallback used by manual layer-only launches.
+    static const fs::path dir = [] {
+#ifdef _WIN32
+        auto root = _wgetenv(L"BG3PT_DATA");
+#else
+        auto root = std::getenv("BG3PT_DATA");
+#endif
+        if (!root || !*root || !envInt("BG3PT_FORWARD_CACHE", 1))
+            return fs::path{};
+        return dataDir() / "forward-cache";
+    }();
+    return dir;
+}
 constexpr std::array bindingTypes = {SSBO, Scene, SSBO, SSBO,      SSBO,
                                      SSBO, SSBO,  SSBO, ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER};
 }
@@ -133,7 +150,25 @@ std::shared_ptr<ForwardVariant> Forward::create(const VkGraphicsPipelineCreateIn
         std::lock_guard compiler(compilers[key % compilers.size()]);
         std::string err;
         const auto& light = forwardKind(material->code) == ForwardKind::Particle ? particle : library;
-        auto words = lightMaterial(material->code, light, layout->index, err);
+        // A cache hit skips linking, optimization and the intermediate
+        // validation. Check the final SPIR-V on both paths.
+        auto create = [&](const std::vector<u32>& words) {
+            VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            mi.codeSize = words.size() * 4;
+            mi.pCode = words.data();
+            VkShaderModule handle{};
+            if (d.vk.CreateShaderModule(d.handle, &mi, nullptr, &handle) != VK_SUCCESS)
+                return false;
+            cacheEntry->handle = handle;
+            return true;
+        };
+        ForwardCacheEntry saved(cacheDirectory(), material->code, light, layout->index);
+        auto words = saved.read();
+        if (!words.empty() && create(words)) {
+            log("forward shader %016llx linked using set %u cache=1", id(material->hash), layout->index);
+            return;
+        }
+        words = lightMaterial(material->code, light, layout->index, err);
         if (words.empty()) {
             if (envInt("BG3PT_CAPTURE_SHADERS")) {
                 std::error_code ec;
@@ -143,12 +178,10 @@ std::shared_ptr<ForwardVariant> Forward::create(const VkGraphicsPipelineCreateIn
             log("forward shader %016llx rejected: %s", id(material->hash), err.c_str());
             return;
         }
-        VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        mi.codeSize = words.size() * 4;
-        mi.pCode = words.data();
-        if (d.vk.CreateShaderModule(d.handle, &mi, nullptr, &cacheEntry->handle) != VK_SUCCESS)
+        if (!create(words))
             return;
-        log("forward shader %016llx linked using set %u", id(material->hash), layout->index);
+        saved.write(words);
+        log("forward shader %016llx linked using set %u cache=0", id(material->hash), layout->index);
     });
     VkShaderModule module = cacheEntry->handle;
     if (!module)

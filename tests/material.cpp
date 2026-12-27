@@ -1,4 +1,6 @@
 #include "material.hpp"
+#include "forward_cache.hpp"
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -56,6 +58,91 @@ std::set<std::pair<uint32_t, uint32_t>> reads(const Code& words, ForwardKind kin
     }
     return result;
 }
+void checkCache(const Code& library, const Code& particle) {
+    auto root = fs::temp_directory_path() /
+                ("bg3pt-link-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (!fs::create_directory(root))
+        throw std::runtime_error("cache test directory");
+    struct Cleanup {
+        fs::path dir;
+        ~Cleanup() {
+            std::error_code ec;
+            fs::remove_all(dir, ec);
+        }
+    } cleanup{root};
+    const Code input{1, 2, 3}, other{1, 2, 4};
+    auto entry = [&] { return ForwardCacheEntry(root, input, library, 6); };
+    auto miss = [](const ForwardCacheEntry& file) {
+        if (!file.read().empty())
+            throw std::runtime_error("accepted a stale or damaged cached module");
+    };
+    auto first = entry();
+    miss(first);
+    first.write(library);
+    if (first.read() != library || entry().read() != library)
+        throw std::runtime_error("forward cache did not round-trip");
+    miss(ForwardCacheEntry(root, input, particle, 6));
+    miss(ForwardCacheEntry(root, other, library, 6));
+    miss(ForwardCacheEntry(root, input, library, 3));
+    auto path = fs::directory_iterator(root)->path();
+    miss(ForwardCacheEntry(path, input, library, 6));
+    miss(ForwardCacheEntry({}, input, library, 6));
+
+    // The temp file belongs to a concurrent writer. Ignore it,
+    // preserving the usable entry.
+    auto temp = path;
+    temp += ".tmp";
+    {
+        std::ofstream busy(temp);
+        busy << "busy";
+    }
+    entry().write(particle);
+    if (entry().read() != library || fs::file_size(temp) != 4)
+        throw std::runtime_error("cache writer collision");
+    fs::remove(temp);
+
+    // Check truncation and accidental damage separately. A broken SPIR-V
+    // module with a matching checksum still needs to fail validation.
+    fs::resize_file(path, fs::file_size(path) - 4);
+    miss(entry());
+    entry().write(library);
+    {
+        std::ofstream tail(path, std::ios::binary | std::ios::app);
+        tail.put(1);
+    }
+    miss(entry());
+    entry().write(library);
+    {
+        std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
+        f.seekp(-1, std::ios::end);
+        f.put(char((library.back() >> 24) ^ 1));
+    }
+    miss(entry());
+    Code invalid = library;
+    invalid[0] = 0;
+    entry().write(invalid);
+    miss(entry());
+    entry().write(library);
+    if (entry().read() != library)
+        throw std::runtime_error("failed to restore a damaged entry");
+
+    // Several unusable slots in a row must not evict other entries or
+    // prevent the next launch from locating the first usable one.
+    for (unsigned i = 0; i != 5; ++i) {
+        for (auto& f : fs::directory_iterator(root))
+            fs::resize_file(f.path(), 0);
+        miss(entry());
+        entry().write(library);
+        if (entry().read() != library)
+            throw std::runtime_error("forward cache probe chain");
+    }
+    unsigned occupied = 0;
+    for (auto& f : fs::directory_iterator(root))
+        occupied += fs::file_size(f) == 0;
+    if (occupied != 5)
+        throw std::runtime_error("unrecognized forward cache files were overwritten");
+}
+
 int main(int argc, char** argv) try {
     if (argc == 4 && std::string_view(argv[1]) == "--albedo") {
         std::string why;
@@ -118,8 +205,10 @@ int main(int argc, char** argv) try {
     if (!validateForwardLibrary(library, error) ||
         !validateForwardLibrary(particle, error, ForwardKind::Particle))
         throw std::runtime_error("invalid forward library " + error);
-    if (argc == 2)
+    if (argc == 2) {
+        checkCache(library, particle);
         return 0;
+    }
     unsigned matched = 0, passed = 0;
     for (const auto& item : fs::directory_iterator(argv[2])) {
         if (item.path().extension() != ".spv")

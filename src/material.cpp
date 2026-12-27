@@ -1038,6 +1038,12 @@ static Code linkMaterial(View material, View lighting, Id set, std::string& why,
         return fail("material validation failed");
     return result;
 }
+bool validateLinkedMaterial(std::span<const uint32_t> code) {
+    spvtools::ValidatorOptions opts;
+    opts.SetScalarBlockLayout(true);
+    spvtools::SpirvTools check(target);
+    return check.Validate(code.data(), code.size(), opts);
+}
 Code lightMaterial(View material, View lighting, Id set, std::string& why) {
     return linkMaterial(material, lighting, set, why, Adaptation::Forward);
 }

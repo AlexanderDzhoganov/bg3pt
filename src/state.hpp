@@ -1,5 +1,6 @@
 #pragma once
 #include "dispatch.hpp"
+#include "hash.hpp"
 #include "program.hpp"
 #include "spirv.hpp"
 #include <algorithm>
@@ -36,13 +37,6 @@ template <class T> inline unsigned long long id(T v) {
 }
 template <class Handle> void* dispatchKey(Handle h) {
     return *reinterpret_cast<void* const*>(h);
-}
-inline u64 hashBytes(const void* ptr, size_t size) {
-    u64 h = 14695981039346656037ull;
-    const auto* p = static_cast<const unsigned char*>(ptr);
-    for (size_t i = 0; i < size; ++i)
-        h = (h ^ p[i]) * 1099511628211ull;
-    return h;
 }
 
 const fs::path& dataDir();
