@@ -84,9 +84,8 @@ float4 directAt(float3 L,float3 ray,float z,float jitter,float g,float transmiss
 float2 openColumn(float2 p,int2 first,uint z,uint4 ends) {
     uint2 at=uint2(p)-uint2(first);
     uint k=at.x+at.y*2;
-    if(z<=ends[k])return p;
-    uint row=k^1,col=k^2;
-    uint i=z<=ends[row]?row:(z<=ends[col]?col:(k^3));
+    uint i=openCorner(k,z,ends);
+    if(i==k)return p;
     float2 target=first+float2(i&1,i>>1);
     return insideFootprint(target+frac(p),target+1);
 }

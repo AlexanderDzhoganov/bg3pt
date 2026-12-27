@@ -19,7 +19,7 @@ struct Reprojection { float4 row[12]; };
 [[vk::push_constant]] ConstantBuffer<FogFilter> config;
 #include "beam.hlsli"
 
-float3 accumulate(float3 L,float3 center,uint2 extent) {
+float3 accumulate(float3 L,float3 center,float2 offset) {
     float3 location;
     float scale;
     if(!previousPosition(center,location,scale))return L;
@@ -37,11 +37,7 @@ float3 accumulate(float3 L,float3 center,uint2 extent) {
     // one-axis and diagonal interpolations. The corners rotate every
     // four frames. Large light changes retain the regular response.
     if(still && config.detail>0){
-        float2 offset=beamOffset(config.frame,uint(center.z));
-        // A partial tile always measures its lone row or column.
         float2 corner=frac(center.xy*0.5)*2-1;
-        if((extent.x&1) && uint(center.x)+1==extent.x)corner.x=offset.x;
-        if((extent.y&1) && uint(center.y)+1==extent.y)corner.y=offset.y;
         float agreement=dot(corner,offset);
         float update=agreement>.25?0.11:(agreement<-.25?0.015:0.035);
         const float3 Y=float3(.2126,.7152,.0722);
@@ -55,7 +51,20 @@ float3 accumulate(float3 L,float3 center,uint2 extent) {
 void main(uint3 id:SV_DispatchThreadID) {
     uint3 size,field,coarse;
     scattering.GetDimensions(size.x,size.y,size.z);
-    if(any(id>=size) || id.z>uint(round(endSlice[id.xy]*255)))return;
+    if(any(id>=size))return;
+    float2 beam=0;
+    if(config.flags&2) {
+        uint2 first=id.xy&~1u;
+        uint4 ends=uint4(round(endSlice.GatherRed(linearClamp,(first+1.0)/size.xy).wzxy*255));
+        uint2 corner=id.xy-first;
+        uint at=corner.x+2*corner.y;
+        if(id.z>ends[at])return;
+        uint2 planned=min(first+beamCorner(config.frame,id.z),size.xy-1)-first;
+        uint sampleAt=openCorner(planned.x+2*planned.y,id.z,ends);
+        // Keep the regular tent for interpolation. If this column got
+        // a redirected ray, use its exact centre and measurement weight.
+        beam=float2(at==sampleAt?corner:planned)-.5;
+    }else if(id.z>uint(round(endSlice[id.xy]*255)))return;
     incident.GetDimensions(field.x,field.y,field.z);
     float3 center=float3(id)+0.5;
     // Reconstruct radiance from a small tent on the incident grid. W
@@ -67,11 +76,7 @@ void main(uint3 id:SV_DispatchThreadID) {
     if(config.flags&2) {
         // Account for the measured corner when reconstructing. A sample
         // at this texel's exact centre passes through at full weight.
-        float2 offset=beamOffset(config.frame,id.z);
-        float2 coord=(center.xy-offset)*.5;
-        // The last texel of an odd grid has a one-wide footprint.
-        if(id.x+1==size.x && (size.x&1))coord.x=field.x-0.5;
-        if(id.y+1==size.y && (size.y&1))coord.y=field.y-0.5;
+        float2 coord=(center.xy-beam)*.5;
         sample=incident.SampleLevel(linearClamp,float3(coord/field.xy,uvw.z),0);
         if(sample.w<=0)sample=incident[uint3(id.xy/2,id.z)];
     }else{
@@ -92,7 +97,7 @@ void main(uint3 id:SV_DispatchThreadID) {
     float4 gi=indirect.SampleLevel(linearClamp,c-dz,0)+indirect.SampleLevel(linearClamp,c+dz,0);
     L+=gi.rgb/max(gi.w,0.001);
     bool reuse=(config.flags&1) && repro.row[9].w==0;
-    if(reuse)L=accumulate(L,center,size.xy);
+    if(reuse)L=accumulate(L,center,beam);
     // Truncating R11G11B10 at every history step progressively removes
     // energy, especially from blue. Round before the formatted write.
     uint3 bits=f32tof16(clamp(L,0,64000));

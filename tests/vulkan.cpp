@@ -4862,6 +4862,87 @@ struct SceneTest {
             run(fieldB, fieldA, 2, true, 1, 8);
             restir.volumeMode = 8;
         }
+        // Trace one ray per tile, with every nonempty combination of
+        // clipped columns. Checkerboard light makes a half-texel shift
+        // mix in the wrong neighbour even when every ray has weight one.
+        {
+            constexpr u32 w2 = (x + 1) / 2, h2 = (y + 1) / 2, count = w2 * h2 * z;
+            auto& field = *restir.fogField;
+            GpuBuffer upload{d};
+            require(upload.create(count * 8 + x * y, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true),
+                    "direct fog upload");
+            auto data = static_cast<uint16_t*>(upload.ptr);
+            for (u32 j = 0; j < count; ++j) {
+                data[4 * j] = ((j % (w2 * h2)) & 1) ? 0x3c00 : 0x3800; // 1 or 0.5
+                data[4 * j + 1] = data[4 * j + 2] = 0;
+                data[4 * j + 3] = 0x3c00; // valid
+            }
+            auto ends = reinterpret_cast<uint8_t*>(data + count * 4);
+            for (u32 py = 0; py < y; ++py)
+                for (u32 px = 0; px < x; ++px) {
+                    u32 tile = (py / 2) * (x / 2) + px / 2;
+                    u32 mask = 1 + (tile % 15);
+                    if (px == x - 1 || py == y - 1)
+                        mask = 1; // also exercise the partial tiles
+                    ends[py * x + px] = (mask >> ((py & 1) * 2 + (px & 1))) & 1 ? 255 : 0;
+                }
+            f.begin();
+            clear(field.filtered[0], {});
+            clear(fieldA, {.75f, 0, 0, 0});
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageExtent = field.size;
+            vkCmdCopyBufferToImage(c.handle, upload.buffer, field.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+            copy.bufferOffset = count * 8;
+            copy.imageExtent = limit.size;
+            vkCmdCopyBufferToImage(c.handle, upload.buffer, limit.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+            barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            f.submit();
+            VkDescriptorImageInfo linear{restir.linearClamp, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+            Arg args[] = {setup, motion,  v.viewport, field,  fieldA, end,
+                          end,   v.scale, v.scale,    linear, fieldB, field.filtered[0]};
+            for (u32 reuse : {0u, 1u}) {
+                Restir::FogFilter filter{};
+                filter.flags = 2 | reuse;
+                filter.detail = 1;
+                f.begin();
+                restir.volumeFilter.run(c.handle, groups(x, 8), groups(y, 4), groups(z, 4), args, &filter);
+                barrier(d, c.handle, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+                copy.bufferOffset = 0;
+                copy.imageExtent = fieldB.size;
+                vkCmdCopyImageToBuffer(c.handle, fieldB.image, VK_IMAGE_LAYOUT_GENERAL, readback.buffer, 1,
+                                       &copy);
+                barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+                f.submit();
+                auto pixels = static_cast<u32*>(readback.ptr);
+                float worst = 0;
+                for (u32 j = 0; j < count; ++j) {
+                    u32 layer = j / (w2 * h2), gx = j % w2, gy = j / w2 % h2;
+                    u32 phase = layer ^ (layer >> 2);
+                    u32 px = std::min(gx * 2 + ((phase ^ (phase >> 1)) & 1), x - 1);
+                    u32 py = std::min(gy * 2 + ((phase >> 1) & 1), y - 1);
+                    // The tracer prefers the same row, then the same column.
+                    for (u32 step : {0u, 1u, 2u, 3u}) {
+                        u32 i = px ^ (step & 1), k = py ^ (step >> 1);
+                        if (i >= x || k >= y || layer > ends[k * x + i])
+                            continue;
+                        float ray = (gx + gy) & 1 ? 1.f : .5f;
+                        float expected = reuse ? .75f + .11f * (ray - .75f) : ray;
+                        float got = red(pixels[(layer * y + k) * x + i]);
+                        worst = std::max(worst, std::abs(got - expected));
+                        break;
+                    }
+                }
+                std::cout << "direct fog corner reuse=" << reuse << " max error=" << worst << "\n";
+                require(worst < .008f, "redirected fog ray lost its position or history weight");
+            }
+            f.begin();
+            clear(limit, {1, 0, 0, 0});
+            f.submit();
+        }
         // A single valid light column surrounded by clipped samples
         // should be attenuated only by the corresponding sample weight.
         // At resolve its color divided by that weight must be unchanged.

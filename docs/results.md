@@ -140,6 +140,12 @@ A Vulkan test with a 13 × 9 × 7 grid lowers a uniform light from 1 to 0.90625,
 | 0.90625 | 0.00128 | 0.00164 |
 | 1 | 0.00068 | 0.00021 |
 
+### Direct light through small gaps
+
+The renderer traces one direct ray per 2 × 2 group of fog columns at each depth. When a wall covers the chosen column, another visible column in that group receives the ray. Both the reconstruction and the stationary history weight now follow that measurement. The change uses the same ray budget.
+
+A Vulkan test alternates incident brightness of 1 and 0.5 between groups. All 15 nonempty visibility patterns occur in the grid, which also has a partial row and column. The old reconstruction missed the measured brightness by up to 0.25. With the new filter, the maximum error before history reuse is 0. A second pass starts from a uniform history of 0.75 and checks the 11% update on the measured column. The largest error was 0.0041 on both the RTX 3090 and the RTX 4090 under Linux. This isolates the filter from noise in the lighting estimate.
+
 ### Indirect light in fog
 
 A lit probe can point at a surface whose back faces the next fog cell. Reconnecting that path contributes zero, just like sampling a dark surface. Previously a failed reconnection could remove the draw from the average entirely and brighten the remaining directions. The estimator now counts every probe that took a sample. A probe fully hidden behind a wall still adds no draw.
