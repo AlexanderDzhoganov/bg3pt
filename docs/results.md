@@ -341,6 +341,21 @@ The matching Vulkan test places a two-texel card 6 mm above the receiver. Its tr
 
 At the docks, the earlier run lost up to 18 masks per frame and reported a loss on all 610 frames. The opacity of these surfaces depends on a painted vertex weight. BG3PT now interpolates that weight on the triangle and evaluates the cutout on the appropriate layer. During the new run the camera turned for 33 of the 60 seconds. Both this run and the Arcane Tower run used a Linux RTX 3090. Use the separate RTX 4090 timings below for performance.
 
+### Cellar, campsite, Reithwin and Elfsong
+
+Four saved positions were loaded directly on Linux with an RTX 3090, native 3840 × 2160 DLAA and a 24 FPS limit. The table compares display luma on a 0–255 scale at matched surface patches in a stock and a traced screenshot. The last column counts frames in a separate camera turn.
+
+| Scene | Patches | Stock mean | Traced mean | Mean absolute difference | Turn frames |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Risen Road Toll House basement (`cellar`) | 1,806 | 18.41 | 19.16 | 2.93 | 978 |
+| Underground campsite (`stonecamp`) | 2,186 | 56.48 | 64.18 | 8.51 | 828 |
+| West of the House of Healing (`healing`) | 1,730 | 28.23 | 38.96 | 14.75 | 712 |
+| Elfsong Tavern rooms (`elfsong`) | 2,035 | 35.50 | 41.15 | 6.40 | 712 |
+
+All 3,230 frames recorded traced lighting, clouds, volume lighting and Ray Reconstruction. No tracked stock lighting, missing masks, dropped camera draws or caster overflows appeared. The campsite missed one aerial pass. Eight camera jumps there reset fog history and five reset Ray Reconstruction.
+
+The Reithwin mean hides a very dark patch of ground in the lower left. At one sample the first ray hit was 3.73 m in front of the visible ground. All 32 independent paths there returned zero indirect light. This is a useful check for foreground objects that the game cuts away.
+
 ### Last Light Inn and the Rosymorn waypoint
 
 An RTX 4090 comparison used a save at the gate to Last Light Inn and a separate party sent to `WAYP_CRE_Monastery`. Both cameras ran at native 3840 × 2160 with DLAA. The first two columns compare summed diffuse and specular light on matched surfaces before reconstruction. The last two use the median along the camera rays. Lighting ratios are traced divided by stock.
