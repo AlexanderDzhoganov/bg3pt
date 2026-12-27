@@ -118,7 +118,16 @@ struct RigidPool {
     static constexpr u32 addressLimit = (0x1000000 - blockTag) * blockSize;
     static constexpr u32 blockIndex(u32 offset) { return blockTag + offset / blockSize; }
     Device& d;
-    GpuBuffer storage{d};
+    // BLAS addresses may be referenced by earlier command buffers.
+    // Append storage in place and keep all blocks alive with the pool.
+    struct Block : GpuBuffer {
+        using GpuBuffer::GpuBuffer;
+        VkDeviceSize next{};
+    };
+    std::vector<std::unique_ptr<Block>> storage;
+    VkDeviceSize budget{}, committed{};
+    Block* grow(VkDeviceSize bytes);
+    Block* spaceFor(VkDeviceSize bytes);
     Kernel gather{d}, terrain{d};
     InstanceMatrices matrices{d};
     bool deviceTransforms = envInt("BG3PT_GPU_INSTANCES", 1);

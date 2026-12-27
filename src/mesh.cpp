@@ -857,6 +857,33 @@ RigidPool::~RigidPool() {
         if (slot->blas)
             d.vk.DestroyAccelerationStructureKHR(d.handle, slot->blas, nullptr);
 }
+RigidPool::Block* RigidPool::grow(VkDeviceSize bytes) {
+    auto block = std::make_unique<Block>(d);
+    constexpr auto usage = deviceAddress | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
+    if (!block->create(bytes, usage))
+        return nullptr;
+    committed += bytes;
+    return storage.emplace_back(std::move(block)).get();
+}
+RigidPool::Block* RigidPool::spaceFor(VkDeviceSize bytes) {
+    // When a large page does not fit, smaller meshes can still use
+    // the end of the block. The number of blocks is bounded by the
+    // original budget, at most seven for a 24M triangle pool.
+    for (auto& block : storage)
+        if (bytes <= block->size - block->next)
+            return block.get();
+    if (bytes > budget - committed)
+        return nullptr;
+    constexpr VkDeviceSize step = 256ull << 20;
+    auto* block = grow(std::min(budget - committed, std::max(bytes, step)));
+    if (!block) {
+        // Other applications may have claimed the headroom. Fall back
+        // to recycling idle pages without retrying for every draw.
+        budget = committed;
+        log("rigid arena limited to %llu MiB after allocation failure", id(budget >> 20));
+    }
+    return block;
+}
 bool RigidPool::init(u32 start, u32 count, u32 instanceCount) {
     if (start % blockSize || start > addressLimit || count > addressLimit - start)
         return false;
@@ -871,18 +898,19 @@ bool RigidPool::init(u32 start, u32 count, u32 instanceCount) {
     if (!gather.create("gather", {SSBO, SSBO, SSBO, SSBO, SSBO}, 64) ||
         (useTerrain && !terrain.create("terrain", {SSBO, SSBO, SSBO, ReadImage, ReadImage}, 64)))
         return false;
-    // The heap size is an upper bound. Even a large card can be shared.
-    // Retry an unavailable arena at the smaller card budget.
-    constexpr auto usage = deviceAddress | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
-    if (!storage.create(u64(count) * 88, usage)) {
-        if (count <= smallBudget || !storage.create(u64(smallBudget) * 88, usage))
+    // Leave room for smaller locations. Keep the original triangle
+    // and memory limits for dense scenes, committing more on demand.
+    constexpr u32 firstBlock = 8 * 1024 * 1024;
+    if (!grow(u64(std::min(count, firstBlock)) * 88)) {
+        if (count <= smallBudget || !grow(u64(smallBudget) * 88))
             return false;
         log("reducing rigid mesh budget after allocation failure");
         count = smallBudget;
     }
     limit = count;
-    log("rigid mesh pool triangles=%u instances=%u BLAS arena=%llu MiB", limit, maxInstances,
-        id(storage.size >> 20));
+    budget = u64(count) * 88;
+    log("rigid mesh pool triangles=%u instances=%u BLAS arena=%llu MiB initial=%llu MiB", limit, maxInstances,
+        id(budget >> 20), id(committed >> 20));
     return true;
 }
 RigidPool::Slot* RigidPool::find(const Shape& s) {
@@ -967,7 +995,7 @@ RigidPool::Slot* RigidPool::acquire(Geometry& g, const Shape& s, u64 frame, bool
     // retired meshes from an earlier room or the main menu.
     u32 available = caster ? limit * 7 / 8 : limit;
     bool canGrow = cursor <= available && count <= available - cursor;
-    bool pressure = !canGrow || tail > storage.size * 7 / 8;
+    bool pressure = !canGrow || tail > budget * 7 / 8;
     // On larger heaps, keep mesh pages seen earlier in the orbit. A
     // visible horizon can change in a few frames and return a second
     // later. Once the reserve is reached the normal LRU still applies.
@@ -990,10 +1018,11 @@ RigidPool::Slot* RigidPool::acquire(Geometry& g, const Shape& s, u64 frame, bool
         }
         if (size.buildScratchSize + d.scratchAlignment > g.scratch.size)
             return nullptr;
-        if (tail + size.accelerationStructureSize <= storage.size) {
+        const auto bytes = roundUp(size.accelerationStructureSize);
+        if (auto* block = spaceFor(bytes)) {
             VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
-            ci.buffer = storage.buffer;
-            ci.offset = tail;
+            ci.buffer = block->buffer;
+            ci.offset = block->next;
             ci.size = size.accelerationStructureSize;
             ci.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
             auto entry = std::make_unique<Slot>();
@@ -1010,7 +1039,8 @@ RigidPool::Slot* RigidPool::acquire(Geometry& g, const Shape& s, u64 frame, bool
             entry->capacity = count;
             entry->offset = first + cursor;
             entry->scratch = size.buildScratchSize;
-            tail = roundUp(tail + size.accelerationStructureSize);
+            block->next += bytes;
+            tail += bytes;
             cursor += count;
             reuse = slots.emplace_back(std::move(entry)).get();
         } else
@@ -1480,9 +1510,9 @@ void RigidPool::assemble(Geometry& g, Command& c, u32 transientBase, std::option
                     }
                 }
                 log("rigid arena slots=%u padding=%u idle=%u largest=%u usedMiB=%llu recycled=%u "
-                    "casterMiss=%u hostPlacements=%zu",
+                    "casterMiss=%u hostPlacements=%zu committedMiB=%llu blocks=%zu",
                     u32(slots.size()), padding, cold, largest, id(tail >> 20), recycled, casterMiss,
-                    seen.size());
+                    seen.size(), id(committed >> 20), storage.size());
             }
             added = recycled = casterMiss = 0;
         }

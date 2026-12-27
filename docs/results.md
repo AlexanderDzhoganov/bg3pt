@@ -509,6 +509,14 @@ The following 60-second runs used the same route with CPU sampling off, no BG3PT
 
 All 14,850 frames had replacement lighting, volume history, aerial perspective and Ray Reconstruction. No missing masks, missed draws, rejected casters, RR resets or tracked stock lighting passes were reported. On 47 frames the cloud pass was late. The renderer used the preceding cloud field. The second baseline run had a long stall outside the timed stages. Other workloads shared the machine, so the results do not isolate the cause of the stall. Both optimized runs averaged above 60 FPS and both dipped below 60 during the turn.
 
+### Memory for static ray tracing geometry
+
+BG3PT used to reserve the full 2,112 MiB for static mesh acceleration structures at startup at the 25,165,824-triangle limit. It now starts with 704 MiB and adds blocks of 256 MiB as needed, up to the same limit. It keeps existing addresses valid for frames still on the GPU. Blocks stay allocated across level changes. The initial allocation is 1,408 MiB smaller. The saving later depends on which areas have loaded.
+
+Across 71 earlier diagnostic logs with usage readings, the median of the highest reported values was 1,412 MiB. The highest was 1,696 MiB. The readings are periodic samples of this pool, so they can miss peaks and exclude other GPU allocations. The log now reports `committedMiB` beside `usedMiB` so they can be checked separately.
+
+The Vulkan regression creates two blocks, checks the first acceleration structure's address after growth and checks that a smaller request can use a gap in the first block. It also simulates a failed allocation and checks that existing storage remains available without repeated allocation attempts.
+
 ### Returning grass patches
 
 When a grass patch comes back into view, BG3PT updates it immediately and picks a frame in the three-frame cycle for later updates. Previously the scheduler could overlook work assigned to slots after the patch it found. That put too many updates on one frame. It now counts all active patches except the slot being assigned. Patches that stay visible keep their previous schedule.

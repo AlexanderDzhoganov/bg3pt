@@ -6054,6 +6054,52 @@ struct SceneTest {
     void rigidScene() {
         if (!geo.pool.limit)
             return;
+        {
+            // Let one BLAS fill the first block except for one aligned
+            // gap. A second mesh must grow the pool without moving the
+            // first address. Keep the gap available for smaller requests.
+            RigidPool cache{d};
+            cache.first = geo.pool.first;
+            cache.limit = geo.pool.limit;
+            cache.budget = 2 * 1024 * 1024;
+            auto* first = cache.grow(1024 * 1024);
+            require(first && cache.committed == first->size, "initial rigid storage");
+            Shape shape{};
+            shape.vertex = 1;
+            shape.count = 512;
+            auto* a = cache.acquire(geo, shape, 1);
+            require(a && first->next && first->next + 256 < first->size && first->next % 256 == 0,
+                    "first rigid BLAS allocation");
+            auto address = a->address;
+            auto firstEnd = first->next;
+            first->next = first->size - 256;
+            ++shape.vertex;
+            shape.cutout = true;
+            auto* b = cache.acquire(geo, shape, 2);
+            require(b && b != a && b->address && b->address != address && cache.storage.size() == 2 &&
+                        cache.committed == cache.budget && cache.tail == 2 * firstEnd,
+                    "rigid storage failed to grow");
+            require(cache.spaceFor(256) == first && !cache.spaceFor(first->size) &&
+                        cache.storage.size() == 2 && cache.committed == cache.budget,
+                    "rigid block gaps or capacity");
+            // Simulate an unavailable device-local memory type during
+            // growth. Future draws should recycle existing pages, without
+            // repeating failed allocations or losing the last small gap.
+            cache.budget += first->size;
+            auto types = d.memProps.memoryTypeCount;
+            d.memProps.memoryTypeCount = 0;
+            auto* unavailable = cache.spaceFor(first->size);
+            d.memProps.memoryTypeCount = types;
+            require(!unavailable && !cache.spaceFor(first->size) && cache.budget == cache.committed &&
+                        cache.spaceFor(256) == first && cache.storage.size() == 2,
+                    "rigid allocation failure discarded the pool");
+            VkAccelerationStructureDeviceAddressInfoKHR query{
+                VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
+            query.accelerationStructure = a->blas;
+            require(cache.acquire(geo, a->shape, 3) == a && a->address == address &&
+                        d.vk.GetAccelerationStructureDeviceAddressKHR(d.handle, &query) == address,
+                    "growing rigid storage invalidated a resident mesh");
+        }
         GpuBuffer vb{d}, ib{d}, xf{d};
         require(
             vb.create(4 * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true) &&
