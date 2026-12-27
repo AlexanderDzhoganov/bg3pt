@@ -534,6 +534,12 @@ bool Restir::create(u32 w, u32 h, bool performance) {
     if (envInt("BG3PT_SPECIALIZE_RESOLVE", 1) &&
         !resolveFull.create("resolve", resolveBindings, sizeof(Push), VK_NULL_HANDLE, {}, &specialization))
         log("Using dynamic lighting resolve for all modes");
+    // The GI pair uses constant 0 for corrected reuse with one previous
+    // receiver. Constant 1 selects the same pilot layout as the resolve.
+    if (hasGIQueue && giReuse == 2 && spatial == 1 && envInt("BG3PT_SPECIALIZE_GI", 1) &&
+        (!giPrepareFull.create("gi_prepare", giLayout, sizeof(Push), VK_NULL_HANDLE, {}, &specialization) ||
+         !giFinishFull.create("gi_finish", giLayout, sizeof(Push), VK_NULL_HANDLE, {}, &specialization)))
+        log("Using dynamic GI queue for all modes");
     const std::initializer_list<VkDescriptorType> fogLayout{
         UBO,        UBO,  UBO,       UBO,  SSBO,  SSBO, SSBO, SSBO,       SSBO,     ReadImage,
         WriteImage, SSBO, ReadImage, SSBO, Scene, SSBO, SSBO, WriteImage, ReadImage};
@@ -578,10 +584,10 @@ bool Restir::create(u32 w, u32 h, bool performance) {
     width = w;
     height = h;
     log("ReSTIR DI %ux%u GI %ux%u history=%llu MiB spatial=%u local=%u edgeReuse=%u roulette=%u "
-        "sampleGlossy=%u queueGI=%u specializedResolve=%u",
+        "sampleGlossy=%u queueGI=%u specializedResolve=%u specializedGI=%u",
         w, h, tilesX, tilesY, id((history[0].direct.size + history[0].indirect.size) >> 19), spatial,
         candidates, u32(edgeReuse), u32(multiBounce && roulette), u32(sampleGlossy),
-        u32(hasGIQueue && queueGI), u32(resolveFull.pipeline != VK_NULL_HANDLE));
+        u32(hasGIQueue && queueGI), u32(resolveFull.pipeline != VK_NULL_HANDLE), u32(specializedGI()));
     return true;
 }
 void Restir::rememberSky(Command& c) {
@@ -1079,10 +1085,13 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
                                          v.fiber,
                                          work};
         if (queueGI && hasGIQueue && multiBounce) {
-            giPrepare.run(cb, groups(tilesX, 8), groups(tilesY, 8), 1, inputs, &gi);
+            const bool fixed = specializedGI();
+            const auto& prepare = fixed ? giPrepareFull : giPrepare;
+            const auto& finish = fixed ? giFinishFull : giFinish;
+            prepare.run(cb, groups(tilesX, 8), groups(tilesY, 8), 1, inputs, &gi);
             barrier(d, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, queueStages,
                     queueAccess);
-            giFinish.bind(cb, inputs, &gi);
+            finish.bind(cb, inputs, &gi);
             d.vk.CmdDispatchIndirect(cb, work.buffer, 32);
             // Resolve can now recycle the same memory for its reflection queue.
             barrier(d, cb, queueStages, queueAccess, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,

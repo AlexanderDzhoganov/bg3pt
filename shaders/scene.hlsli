@@ -23,13 +23,16 @@ struct Constants {
 #else
 [[vk::push_constant]] ConstantBuffer<Constants> params;
 #endif
-// Only the primary resolve can opt into this pipeline. Other passes
-// and the fallback use the live push constants for every setting.
+// Resolve and queued GI can use a fixed pilot layout. Keep the
+// inline path independent of the specialization constants.
 #ifdef BG3PT_SPECIALIZE_RESOLVE
 [[vk::constant_id(0)]] const bool standardResolve=false;
-[[vk::constant_id(1)]] const bool threePixelTiles=false;
 #else
 static const bool standardResolve=false;
+#endif
+#if defined(BG3PT_SPECIALIZE_RESOLVE) || defined(BG3PT_GI_PREPARE) || defined(BG3PT_GI_FINISH)
+[[vk::constant_id(1)]] const bool threePixelTiles=false;
+#else
 static const bool threePixelTiles=false;
 #endif
 uint lightingMode(){return standardResolve?8u:params.mode;}

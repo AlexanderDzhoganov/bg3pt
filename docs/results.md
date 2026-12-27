@@ -756,6 +756,25 @@ On the 3090 we ran the layouts in both orders and averaged the two 84-frame medi
 
 These are small changes to one pass. On the 3090 the median reduction across the entire synthetic lighting workload was 0.5%.
 
+### GI reuse with one previous receiver
+
+The default GI queue samples one receiver from the previous frame. Both compute passes can use that fixed sample count. With a 3 × 3 tile, they can also use constant divisors to locate the pilot. Changing the reuse policy, spatial budget or fixed tile dimensions selects the general queue. The two passes switch together. An environment path supplies a direction, so the support test now checks the previous normal and material without reconstructing the previous position.
+
+The Vulkan test compares the lighting pixels and all eight words of each GI reservoir with the general queue and inline tracing. It runs with complete and partial tiles, with and without roulette. A deliberately broken version always sampled the neighboring disk and failed the pixel comparison.
+
+In the [isolated benchmark](build.md#isolated-lighting-timing) on a Linux RTX 3090 at 2560 × 1440, we ran the previous queue and the new shaders in groups of eight frames in both orders. We discarded the first two frames per group. Each row covers zero, one and two local lights, each with and without material stripes. Values are medians across the six cases. The change column uses the paired percentage differences within each case.
+
+| GI tile | Blocker | Paired groups per case | Previous | Updated | Change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 3 × 3 | None | 48 | 124 µs | 111 µs | −10.2% |
+| 3 × 3 | Opaque | 48 | 247 µs | 231 µs | −6.4% |
+| 3 × 3 | Cutout | 48 | 382 µs | 349 µs | −8.4% |
+| 2 × 2 | None | 24 | 193 µs | 172 µs | −10.7% |
+| 2 × 2 | Opaque | 24 | 452 µs | 436 µs | −3.8% |
+| 2 × 2 | Cutout | 24 | 736 µs | 664 µs | −9.5% |
+
+With identical shaders and material stripes, the median paired change was under 0.1% for each blocker. A separate 3 × 3 run with three, four and nine lights measured savings of 6.0–9.8%. These timings cover GI alone and exclude scene construction, direct lighting, reflections, reconstruction and display.
+
 ### Finishing reflections
 
 Resolve now writes the miss distance for each queued reflection. A later hit replaces it even if the ray returns no light. For an invalid direction or a black result, the reflection pass skips the second read and write of the lighting textures. Reflected paths that need another bounce store each field across 16 jobs. A shorter final tile keeps the same memory budget.

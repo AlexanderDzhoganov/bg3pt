@@ -217,7 +217,7 @@ struct Restir {
             : GpuImage(d), paths(d), indirect(d), filtered{GpuImage(d), GpuImage(d)} {}
     };
     Device& d;
-    Kernel giPrepare{d}, giFinish{d};
+    Kernel giPrepare{d}, giFinish{d}, giPrepareFull{d}, giFinishFull{d};
     Kernel indirect{d}, resolve{d}, resolveFull{d}, refine{d}, continuation{d};
     Kernel volume{d}, volumeFilter{d}, emitters{d};
     std::shared_ptr<MediumField> fogField;
@@ -279,13 +279,20 @@ struct Restir {
     bool queueGI = envInt("BG3PT_QUEUE_GI", 1) != 0;
     bool hasGIQueue{}, resolveTiles3{};
     bool create(u32 w, u32 h, bool performance = false);
+    bool pilotLayoutMatches() const {
+        // A live stride change can invalidate the baked pilot coordinates.
+        return !resolveTiles3 || (strideX == 3 && strideY == 3);
+    }
+    bool specializedGI() const {
+        // Both shaders must agree on which pixel owns each queued path.
+        return giReuse == 2 && spatial == 1 && pilotLayoutMatches() && giPrepareFull.pipeline &&
+               giFinishFull.pipeline;
+    }
     const Kernel& resolveKernel(int mode, u32 rig) const {
         // Match standardResolve in scene, direct and area. Keep custom
         // budgets and supplementary emitters on the dynamic path.
         const bool standard = mode == 8 && !rig && candidates == 4 && spatial == 1;
-        // A live stride change can invalidate the baked pilot coordinates.
-        bool tileMatch = !resolveTiles3 || (strideX == 3 && strideY == 3);
-        return standard && tileMatch && resolveFull.pipeline ? resolveFull : resolve;
+        return standard && pilotLayoutMatches() && resolveFull.pipeline ? resolveFull : resolve;
     }
     bool prepareMedium(Command&);
     bool fog(Command&, Geometry&);

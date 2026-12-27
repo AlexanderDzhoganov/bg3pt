@@ -1907,6 +1907,30 @@ struct SceneTest {
         if (!restir.hasGIQueue)
             return;
         const bool savedQueue = restir.queueGI, savedRoulette = restir.roulette;
+        const bool fixed = restir.specializedGI();
+        if (envInt("BG3PT_SPECIALIZE_GI", 1) && envInt("BG3PT_GI_REUSE", 2) == 2 &&
+            envInt("BG3PT_SPATIAL", 1) == 1)
+            require(fixed, "missing specialized GI pair");
+        if (fixed) {
+            for (int policy : {0, 1, 3}) {
+                restir.giReuse = policy;
+                require(!restir.specializedGI(), "ignored live GI reuse change");
+            }
+            restir.giReuse = 2;
+            for (u32 budget : {0u, 2u, 4u}) {
+                restir.spatial = budget;
+                require(!restir.specializedGI(), "ignored live GI spatial change");
+            }
+            restir.spatial = 1;
+            if (restir.resolveTiles3) {
+                for (auto stride : {&restir.strideX, &restir.strideY}) {
+                    *stride = 2;
+                    require(!restir.specializedGI(), "ignored live pilot layout change");
+                    *stride = 3;
+                }
+            }
+            require(restir.specializedGI(), "GI specialization did not recover");
+        }
         const auto first = restir.pass;
         const auto previous = restir.previous;
         const auto frame = camera.frame;
@@ -1936,6 +1960,16 @@ struct SceneTest {
             auto queued = capture(true, frames);
             require(plain.first == queued.first, "compaction changed indirect pilot paths");
             require(plain.second == queued.second, "compaction changed packed GI reservoirs");
+            if (fixed) {
+                // Reject the whole pair if either specialized kernel is unavailable.
+                Kernel saved{d};
+                auto& stage = frames == 1 ? restir.giPrepareFull : restir.giFinishFull;
+                std::swap(saved.pipeline, stage.pipeline);
+                require(!restir.specializedGI(), "accepted an incomplete GI pair");
+                auto dynamic = capture(true, frames);
+                std::swap(saved.pipeline, stage.pipeline);
+                require(dynamic == queued, "specialization changed GI radiance or reservoirs");
+            }
         }
         restir.queueGI = savedQueue;
         restir.roulette = savedRoulette;
