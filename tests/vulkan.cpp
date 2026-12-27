@@ -1214,7 +1214,7 @@ struct SceneTest {
     GpuImage diffuse{d}, specular{d};
     Vec *world{}, *lights{}, *eyeRows{};
     float* exposure{};
-    GpuImage *primaryDepth{}, *primaryBase{}, *primaryMaterial{}, *primaryFiber{};
+    GpuImage *primaryDepth{}, *primaryBase{}, *primaryMaterial{}, *primaryFiber{}, *primaryNormal{};
     u32* cell{};
     explicit SceneTest(Fixture& f) : f(f) {}
     void* buffer(Descriptor& out, u32 bytes, VkDescriptorType type = SSBO) {
@@ -1288,6 +1288,7 @@ struct SceneTest {
             std::memcpy(&light[3][3], &mask, 4);
         }
         image(v.normal, VK_FORMAT_R16G16_SFLOAT, {0.5f, 0.5f, 0, 0});
+        primaryNormal = images.back().get();
         image(v.base, VK_FORMAT_R8G8B8A8_UNORM, {128.f / 255, 128.f / 255, 128.f / 255, 0});
         primaryBase = images.back().get();
         image(v.material, VK_FORMAT_R8G8B8A8_UNORM, {128.f / 255, 0, 0, 0});
@@ -7257,9 +7258,62 @@ struct SceneTest {
         float across = center();
         std::cout << "strand direct diffuse=" << parallel << '/' << perpendicular << " specular=" << along
                   << '/' << across << "\n";
-        require(perpendicular > 0.02f && std::abs(parallel / perpendicular - 0.6f) < 0.04f,
+        // For the default normal (-Z) the incident direction in the
+        // cross section is head-on for X strands and 0.6 for Y strands.
+        const float projected = .6f * (1.f + .9f) / (1.f + .9f * .6f);
+        require(perpendicular > 0.02f && std::abs(parallel / perpendicular - projected) < .04f,
                 "hair did not follow projected cylinder area");
         require(across > along + 0.01f, "hair highlight ignored fiber direction");
+        // Swap the lit and unlit sides of a card while keeping the
+        // strand, light, eye, pigment and Fresnel fixed. The two sides
+        // should add up to the response of two unoriented bundles.
+        auto side = [&](float x) {
+            f.begin();
+            clear(*primaryNormal, {.5f + .5f * x / 1.7777f, .5f, 0, 0});
+            f.submit();
+            render(6);
+            float d = average();
+            render(6, 1, true, true);
+            return std::pair{d, center()};
+        };
+        auto [lit, highlight] = side(1);
+        auto [shade, reflected] = side(-1);
+        auto [restored, gloss] = side(0);
+        std::cout << "strand card diffuse=" << lit << '/' << shade << " specular=" << highlight << '/'
+                  << reflected << "\n";
+        require(shade > 0 && std::abs((lit - shade) / (lit + shade) - .72f) < .02f &&
+                    std::abs((lit + shade) * .77f / perpendicular - 1) < .02f &&
+                    std::abs(restored / perpendicular - 1) < .01f,
+                "incorrect directional fiber scattering");
+        require(reflected > 0 && std::abs((highlight - reflected) / (highlight + reflected) - .464f) < .03f &&
+                    std::abs(gloss / across - 1) < .01f,
+                "incorrect directional fiber highlights");
+        if (envInt("BG3PT_PROBE")) {
+            // The probe draws an independent GI sample from each of
+            // 64 x 36 lanes. Its throughput estimates the white furnace
+            // integral before visibility, resampling or reconstruction.
+            f.c.trace = 721;
+            render(8);
+            f.c.trace = 0;
+            auto& probe = f.d.trace.probe;
+            require(probe && f.d.vk.GetEventStatus(f.d.handle, probe->done) == VK_EVENT_SET,
+                    "fiber probe readback");
+            constexpr u32 lanes = 64 * 36;
+            auto p = static_cast<Vec*>(probe->samples.ptr) + 516 + 128 + 8 * lanes + 1;
+            double mean = 0, second = 0, peak = 0;
+            for (u32 j = 0; j < lanes; ++j) {
+                double w = p[j][1];
+                require(w >= 0 && std::isfinite(w) && p[j][0] > 0, "missing fiber direction sample");
+                mean += w / lanes;
+                second += w * w / lanes;
+                peak = std::max(peak, w);
+            }
+            double sigma = std::sqrt(std::max(0., second - mean * mean));
+            std::cout << "fiber sample mean=" << mean << " deviation=" << sigma << " peak=" << peak << "\n";
+            require(std::abs(mean - .5) < .04 && sigma < .3 && peak < 1.65,
+                    "incorrect fiber sampling distribution");
+            probe->flush(0);
+        }
         // Compare a weakly scattering dye with the reference above.
         // Gray and dyed fibers should keep the same response in their
         // strongest channel. Black fibers have no diffuse return.

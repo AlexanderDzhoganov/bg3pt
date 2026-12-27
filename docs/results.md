@@ -240,6 +240,23 @@ At the rear camera the ratio of traced to stock pre-exposure fell from 1.24 to 1
 
 The 4K comparison at the wreck sampled 2,253 matched locations with a mean absolute brightness difference of 6.73. Looking up the shafts, the difference was 7.13 over 2,030 locations. Two 64-frame turns at 24 FPS gave 99th-percentile changes of 2.37% and 2.14% for traced fog with at least 80% overlap. None of those 167,257 pairs fell below 40% of the previous signal or rose above 250%. With under 5% overlap the 99th percentiles were 4.30% and 6.76%. This measures incident light in sampled segments, so a good result can still miss a visible defect in the final image. The shafts look warmer and the surrounding smoke looks darker than stock.
 
+### The direction of light on a hair bundle
+
+A strand can run in the same direction on opposite sides of a head. Using the strand axis alone gave those surfaces the same response, even when only one side faced the sun. The [revised model](design.md#hair-and-fabric) also uses the surface normal.
+
+For Tav at the wreck on the RTX 3090 we recorded the image and the material mask from the same frame at native 4K DLAA. The first three columns of measurements give the median of the per-frame mean brightness on an 8-bit scale. The last two give the mean absolute difference from stock across four horizontal groups of hair samples. The party and the flames can move between frames.
+
+| View | Stock | Earlier | Revised | Earlier error | Revised error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Behind | 141.8 | 156.9 | 145.3 | 19.3 | 7.8 |
+| Front | 145.3 | 147.6 | 143.9 | 10.2 | 5.7 |
+
+The rear comparison used 6 stock, 6 earlier and 8 revised frames. The front used 5, 6 and 6. The four-group error still improved when dropping any one frame. At the rear, the left quarter remained too bright (141 versus 130) and the right quarter too dark (151 versus 158).
+
+At the Lodge the result was mixed. In three frames per mode, the red hair went from 76.6 to 91.6 against 84.8 in the game. The quarter errors averaged 9.0 before and 9.4 after, with brighter highlights. A nearby character’s brown hair still looked too dark. The samples here are too small to establish an improvement across dyes.
+
+A separate Vulkan test sampled 2,304 directions under uniform white illumination. With the new response held fixed, the standard deviation of the estimated light fell from 0.436 to 0.252 when the sampler favored the outer face of the bundle. This measures a single draw before visibility, reservoir reuse and reconstruction.
+
 ### Foliage and fog in daylight
 
 The [leaf transmission model](design.md#light-through-leaves) reads a profile from the clustered material table. The Vulkan test selected the last of 256 profiles. Increasing the thickness from zero to three diffusion lengths reduced the red signal from 0.254 to 0.074, a ratio of 0.292 against the analytic 0.288. Updating the profile to black removed the transmitted signal. The tests also exercise colored GI, invalid entries and replay after a rejected cluster sequence.

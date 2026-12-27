@@ -3,7 +3,7 @@
 
 // The fifth material class stores a world-space strand direction as two
 // octahedral 12-bit coordinates in RGB8. The G-buffer surface normal still
-// describes the card. Only use the fiber axis for the scattering law.
+// describes the outer surface of the bundle, independently of the axis.
 float3 strandAxis(uint bits) {
     uint2 enc=uint2(((bits&255)<<4)|((bits>>12)&15),(((bits>>8)&15)<<8)|((bits>>16)&255));
     float2 xy=float2(enc)*(2.0/4095)-1;
@@ -55,6 +55,18 @@ Lobes fiberResponse(Surface s,float3 l) {
     float R=longitudinal(y+0.065*cosO,width)*c*0.25;
     float TT=longitudinal(y-0.032*cosO,0.8*width)*sq(1-h2)*(4*INV_PI/3);
     float TRT=longitudinal(y-0.098*cosO,2*width)*sq(h2)*(4*INV_PI/3);
+    // Resolve which side of a bundle the light strikes. Project l and
+    // v onto the cross section, keeping the length of the projected
+    // card normal so fibers along the normal have no preferred side.
+    float nt=dot(s.n,t);
+    float side=clamp((dot(s.n,l)-nt*sinI)/max(.001,cosI),-1,1);
+    float eye=clamp((dot(s.n,s.v)-nt*sinO)/max(.001,cosO),-1,1);
+    // Mean cos(phi) under R, TT and TRT is 1/3, -2/3 and 2/3.
+    // Subtract the corresponding mean of side before redistributing
+    // each lobe, preserving its angular integral at fixed elevation.
+    R*=1+.58*(side-eye/3);
+    TT*=1+.58*(side+eye*(2.0/3));
+    TRT*=1+.58*(side-eye*(2.0/3));
     Lobes f;
     f.specular=fiberEscape*F*R+fiberInternal(s,F,TT,TRT);
     // Reserve the TT share before estimating the broad lobe. Light that
@@ -70,8 +82,9 @@ Lobes fiberResponse(Surface s,float3 l) {
     float weight=min(available,13*peak)*saturate(1.5-3*peak);
     weight*=saturate(20*s.scatter)*(1-smoothstep(.28,.48,s.scatter));
     // Both estimates cover the same paths. Use their envelope, with
-    // cosI / pi^2 integrating to one over the sphere.
-    f.diffuse=max(multi,shallow*weight)*through*(cosI*INV_PI*INV_PI);
+    // cosI / pi^2 integrating to one over the sphere. The signed
+    // side term averages to zero on each ring around the strand.
+    f.diffuse=max(multi,shallow*weight)*through*(cosI*INV_PI*INV_PI)*(1+.9*side);
     return f;
 }
 // The same attachment carries the authored sheen RGB on woven
@@ -94,16 +107,26 @@ float3 clothResponse(Surface s,float3 base,float nH,float nL,float nV) {
     // of the pile can return light even at a nearly normal half-vector.
     return base*(1-0.90*clothCover(sheen))+sheen*(density*projection+0.20*INV_PI*nL);
 }
-// Draw a uniform sphere mixed with a band about the specular cone.
-// A nonzero density in every direction is needed for transmission.
+// Draw elevation from a broad sphere and a band about the specular
+// cone. Retain support on the far side for transmitted light.
 float3 sampleFiber(Surface s,float2 u,float choice,out float pdf){
     float3 t=strandAxis(s.fiber);
     float center=-dot(t,s.v);
     float radius=2*fiberWidth(s.rough)+0.08;
     float lo=max(-1,center-radius),hi=min(1,center+radius);
-    float z=choice<0.5?lerp(lo,hi,u.y):2*u.y-1;
+    const float narrow=.375;
+    bool cone=choice<narrow;
+    float z=cone?lerp(lo,hi,u.y):2*u.y-1;
     float band=(z>=lo && z<=hi)?1/(hi-lo):0;
-    pdf=(band+0.5)*(0.25*INV_PI);
-    return tangentSample(t,float3(uniformDisk(float2(u.x,max(0,1-z*z))),z));
+
+    // Pair opposite azimuths at this elevation. The residual random
+    // number is uniform within each branch. Favor the exposed side of
+    // the bundle with the same factor in the joint density.
+    float pick=cone?choice/narrow:(choice-narrow)/(1-narrow);
+    float3 radial=tangentSample(t,float3(uniformDisk(float2(u.x,1)),0));
+    float bias=.68*clamp(dot(radial,s.n),-1,1);
+    float side=2*pick-1<bias?1:-1;
+    pdf=lerp(.5,band,narrow)*(.5*INV_PI)*(1+side*bias);
+    return t*z+radial*(side*sqrt(saturate(1-z*z)));
 }
 #endif
