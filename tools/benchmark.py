@@ -242,6 +242,8 @@ def analyze(rows):
         "frames_with_volume_history": (sum(row.get("volume_history", 0) > 0 for row in rows)
                                        if "volume_history" in rows[0] else None),
         "rr_resets": sum(row.get("rr_reset", 0) for row in rows) if "rr_reset" in rows[0] else None,
+        "rr_early_camera": sum(row["rr_early"] for row in rows) if "rr_early" in rows[0] else None,
+        "rr_previous_camera": sum(row["rr_previous"] for row in rows) if "rr_previous" in rows[0] else None,
         "gpu_reconstruction": gpu,
         "recovered_masks": sum(r.get("recovered_masks", 0) for r in rows),
         "frames_with_recovered_masks": sum(r.get("recovered_masks", 0) > 0 for r in rows),

@@ -667,6 +667,23 @@ In the wide view, 1,831 of 2,304 probe positions had four or fewer local lights.
 
 ## Moving-camera diagnostics
 
+### Keeping the camera current in Ray Reconstruction
+
+The game sometimes records Ray Reconstruction before deferred lighting. On the RTX 4090, RR saw the previous frame’s camera in 156 of 6,002 frames across five native 4K DLAA tests. In all 156 frames, at least one depth, G-buffer or motion pass already had the same camera as the later lighting pass. In a separate 828-frame turn at the stone campsite on the RTX 3090, fog history reset on all eight sudden camera moves, but RR reset on only five.
+
+RR now accepts an earlier pass’s camera if that pass matched deferred lighting on the previous frame and the current readings agree. Lighting and RR use the same camera cut test. A translation of 2 m or more resets both view histories. A translation shorter than one 4 m cloud shadow cell can still use the world-space sky when its worker records late. A frame gap, a change of mode or an explicit reset rules that out.
+
+We repeated the stone campsite test with native 4K DLAA at a 24 FPS limit on the RTX 4090. These runs check recording order and history resets.
+
+| Camera | Frames | RR using an early pass | Cuts | Cuts with early RR | Late cloud records |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Turning | 1,200 | 30 | 11 | 2 | 1 |
+| Turning and zooming | 2,305 | 54 | 7 | 1 | 1 |
+
+Both runs reset RR and fog on exactly the same frames. RR never used the previous camera. Surface lighting, clouds, fog, aerial perspective and RR ran on every frame. There were no missed camera draws, missing opacity masks or known stock lighting programs. These counters cannot measure ghosting or flicker in the final image.
+
+### Outdoor turns
+
 At 1280 × 720 with DLSS Quality and a 30 FPS limit, the outdoor camera turned in both directions twice. These are correctness checks with other GPU clients active. They do not measure performance at 4K.
 
 | Configuration | Frames | Main structure rebuilds | Refits | Frames with missing masks |

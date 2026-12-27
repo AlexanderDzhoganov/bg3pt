@@ -692,6 +692,66 @@ void checkDepthCoverage() {
             "static mesh workers did not accumulate");
     std::cout << "independent depth worker and coverage lifetime passed\n";
 }
+void checkEarlyCamera() {
+    // Match the view, projection, jitter and absolute camera origin used
+    // by the two command workers, including the origin outside the matrix.
+    float data[56]{};
+    data[0] = data[5] = data[10] = data[15] = data[16] = data[21] = data[27] = 1;
+    data[24] = .000125f;
+    data[25] = -.00025f;
+    data[52] = 110;
+    data[53] = -12;
+    auto read = [&](u64 frame) {
+        CameraSnapshot v;
+        require(v.read(reinterpret_cast<const std::byte*>(data), frame), "invalid camera");
+        return v;
+    };
+    auto a = read(22);
+    require(!a.projection[8] && !a.projection[9] && a.jitter[0] == data[24] && a.jitter[1] == data[25] &&
+                a.position[0] == data[52],
+            "projection jitter or camera position");
+    EarlyCamera history;
+    CameraSnapshot result{};
+    history.observe(EarlyCamera::Depth, a);
+    history.observe(EarlyCamera::GBuffer, a);
+    require(!history.get(22, result), "unconfirmed camera");
+    history.confirm(a);
+    require(!history.get(23, result), "stale camera");
+    data[52] += 2.1f;
+    auto b = read(23);
+    history.observe(EarlyCamera::Depth, b);
+    require(history.get(23, result) && result.same(b) && result.since(a).cut, "early camera cut");
+    history.observe(EarlyCamera::GBuffer, b);
+    history.observe(EarlyCamera::GBuffer, a);
+    require(history.get(23, result) && result.same(b), "matching command workers");
+    auto different = b;
+    different.jitter[1] = 0;
+    history.observe(EarlyCamera::Depth, different);
+    require(!history.get(23, result), "conflicting depth cameras");
+    history.confirm(b);
+    data[52] += .2f;
+    auto c = read(24);
+    history.observe(EarlyCamera::Depth, c);
+    require(!history.get(24, result), "untrusted worker");
+    history.observe(EarlyCamera::GBuffer, c);
+    require(history.get(24, result) && result.same(c) && !result.since(b).cut, "continuous camera");
+    history.confirm(c);
+    auto d = read(25);
+    history.observe(EarlyCamera::Depth, d);
+    d.position[1] += .1f;
+    history.observe(EarlyCamera::GBuffer, d);
+    require(!history.get(25, result), "conflicting command workers");
+    history.clear();
+    history.observe(EarlyCamera::Motion, c);
+    history.confirm(c);
+    history.observe(EarlyCamera::Motion, d);
+    require(history.get(25, result) && result.same(d), "motion worker before geometry");
+    history.clear();
+    history.observe(EarlyCamera::GBuffer, d);
+    require(!history.get(25, result) && d.since(b).cut, "track survived reset or frame gap");
+    data[52] = std::numeric_limits<float>::quiet_NaN();
+    require(!d.read(reinterpret_cast<const std::byte*>(data), 26) && !d.frame, "nonfinite camera");
+}
 void checkWindLayout() {
     WindPool pool;
     pool.period = 3;
@@ -4284,10 +4344,23 @@ struct SceneTest {
         cameraAir(7);
         cameraAir(8);
         // Keep the GPU sky when cloud lighting is recorded second. Reject
-        // a genuinely stale atlas and never borrow across a camera cut.
+        // a stale atlas and let camera collisions reset fog independently.
         restir.cloudFrame = d.frame.load();
         render(8, 1, false);
         require((restir.weatherFlags & 8) != 0, "sky lost to worker recording order");
+        auto eye = camera.position[0];
+        camera.position[0] = eye + 2.4f;
+        restir.cloudFrame = d.frame.load();
+        render(8, 1, false);
+        require(restir.cameraCut && !restir.permitHistory && (restir.weatherFlags & 8) != 0,
+                "abrupt dolly should keep the sky and reset view history");
+        camera.position[0] = eye + 7;
+        restir.cloudFrame = d.frame.load();
+        render(8, 1, false);
+        require(restir.cameraCut && (restir.weatherFlags & 8) == 0, "sky bridged a large camera jump");
+        camera.position[0] = eye;
+        restir.cloudFrame = d.frame.load() + 1;
+        render(8);
         restir.cloudFrame = d.frame.load() - 1;
         render(8, 1, false);
         require((restir.weatherFlags & 8) == 0, "stale sky reused after a gap");
@@ -6853,6 +6926,7 @@ int main() try {
     checkTransformUploads();
     checkMaterialReuse();
     checkDepthCoverage();
+    checkEarlyCamera();
     checkPassSelection();
     checkWindLayout();
     {

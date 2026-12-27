@@ -153,6 +153,7 @@ struct Feature {
         std::shared_ptr<Targets> active;
         Guides* g;
         CameraSnapshot camera;
+        bool early = false, cut = false;
         {
             std::lock_guard guard(r.guideMutex);
             active = r.active;
@@ -164,6 +165,10 @@ struct Feature {
             if (!g->initialized || !camera.frame || camera.frame + 1 < frame || g->width != width ||
                 g->height != height)
                 return false;
+            if (camera.frame < frame && r.earlyCamera.get(frame, camera)) {
+                early = true;
+                cut = camera.since(active->camera).cut;
+            }
         }
         auto src = imageOf(p, NVSDK_NGX_Parameter_Color);
         auto dst = imageOf(p, NVSDK_NGX_Parameter_Output);
@@ -179,8 +184,8 @@ struct Feature {
         time = now;
         auto mode = r.mode.load();
         auto hostReset = get<int>(p, NVSDK_NGX_Parameter_Reset);
-        int reset =
-            !calls || frame != last + 1 || mode != previousMode || hostReset || r.resetFrame.load() >= frame;
+        cut |= r.resetFrame.load() >= frame;
+        int reset = !calls || frame != last + 1 || mode != previousMode || hostReset || cut;
         if (hostReset) {
             // The game can request a reset after the lighting work for this
             // frame has already been recorded. Drop reuse on the next one.
@@ -212,15 +217,17 @@ struct Feature {
         result = a.evaluate(cb, rr, params, nullptr);
         if (tracing || reset || calls % 600 == 0 || NVSDK_NGX_FAILED(result))
             log("NGX RR evaluate 0x%x frame=%llu matrices=%llu reset=%d evaluations=%llu SR fallbacks=%llu "
-                "host=%d cut=%d gap=%d",
+                "host=%d cut=%d gap=%d early=%d",
                 result, id(frame - 1), id(camera.frame - 1), reset, id(calls + 1), id(skipped), hostReset,
-                int(r.resetFrame.load() >= frame), int(frame != last + 1));
+                int(cut), int(frame != last + 1), int(early));
         if (NVSDK_NGX_FAILED(result)) {
             r.disable(generation);
             return false;
         }
-        if (reset)
-            ++r.d.cmd(cb).stats.rrReset;
+        auto& stats = r.d.cmd(cb).stats;
+        stats.rrReset += reset;
+        stats.rrEarly += early;
+        stats.rrPrevious += camera.frame < frame;
         ++calls;
         previousMode = mode;
         last = frame;

@@ -224,7 +224,7 @@ enum class RebuildCause : u32 {
 // into the current frame at queue submission.
 struct FrameCounts {
     u32 replacements{}, emitterLists{}, volume{}, cloud{}, forward{}, skips{}, missed{}, rr{}, sr{}, stock{};
-    u32 aerial{}, lateCloud{}, volumeHistory{}, rrReset{};
+    u32 aerial{}, lateCloud{}, volumeHistory{}, rrReset{}, rrEarly{}, rrPrevious{};
     u32 width{}, height{}, outWidth{}, outHeight{}, quality{}, mode{}, rebuilds{}, refits{};
     u32 missingMasks{}, recoveredMasks{}, displacements{}, transientTriangles{}, entered{}, hidden{},
         enteredOpaque{};
@@ -375,7 +375,7 @@ struct Command {
         bool prepass{}, alphaTest{}, masked{}, casterPass{}, aoPass{}, particles{}, dissolve{}, panel{},
             foliage{};
         bool strands{}, leafAtZero{}, transmission{}, dyed{}, transparent{}, cameraFade{}, extraUV{};
-        bool boundsOnly{}, treeCaster{};
+        bool boundsOnly{}, treeCaster{}, cameraRead{};
         u32 stone{}, attributeStart{}, virtualCutoff{};
         AlphaSource alphaSource{};
         const AlphaInput* alphaInput{};

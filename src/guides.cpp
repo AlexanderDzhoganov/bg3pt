@@ -27,6 +27,7 @@ u64 Renderer::resolution(u32 w, u32 h, bool rr, u32 outputW, u32 outputH) {
     useRR = rr;
     rrActive = false;
     lightingFrame = 0;
+    earlyCamera.clear();
     resetFrame.store(d.frame.load() + 2);
     inputSize.store((u64(w) << 32) | h);
     // A native 1440p view and a 4K Quality view have the same input
@@ -54,7 +55,93 @@ void Renderer::disable(u64 epoch) {
     enabled = false;
     lightingFrame = 0;
     active.reset();
+    earlyCamera.clear();
     ++generation;
+}
+bool CameraSnapshot::read(const std::byte* ptr, u64 number) {
+    std::memcpy(view, ptr, 64);
+    std::memcpy(projection, ptr + 64, 64);
+    std::memcpy(position, ptr + 208, 12);
+    frame = 0;
+    for (float v : view)
+        if (!std::isfinite(v))
+            return false;
+    for (float v : projection)
+        if (!std::isfinite(v))
+            return false;
+    for (float v : position)
+        if (!std::isfinite(v))
+            return false;
+    if (projection[0] <= 0 || projection[11] != 1.f || projection[15] != 0.f)
+        return false;
+    jitter[0] = projection[8];
+    jitter[1] = projection[9];
+    projection[8] = projection[9] = 0.f;
+    frame = number;
+    return true;
+}
+bool CameraSnapshot::same(const CameraSnapshot& v) const {
+    return frame && frame == v.frame && !std::memcmp(view, v.view, sizeof(view)) &&
+           !std::memcmp(projection, v.projection, sizeof(projection)) &&
+           !std::memcmp(jitter, v.jitter, sizeof(jitter)) &&
+           !std::memcmp(position, v.position, sizeof(position));
+}
+// Ray Reconstruction can be recorded before lighting. Both recording
+// orders have to agree about where a continuous camera move ends.
+CameraSnapshot::Motion CameraSnapshot::since(const CameraSnapshot& previous) const {
+    Motion m{};
+    for (u32 j = 0; j < 3; ++j) {
+        const float delta = previous.position[j] - position[j];
+        m.distance2 += delta * delta;
+        m.cosine += previous.view[j * 4 + 2] * view[j * 4 + 2];
+    }
+    const bool continuous = previous.frame && previous.frame + 1 == frame && m.cosine > 0.8f &&
+                            std::abs(previous.projection[0] - projection[0]) < 0.08f;
+    m.cut = !continuous || !(m.distance2 < 4);
+    m.skyCut = !continuous || !(m.distance2 < 16);
+    return m;
+}
+void EarlyCamera::clear() {
+    std::lock_guard lock(mutex);
+    last = 0;
+    samples = {};
+}
+void EarlyCamera::observe(Source source, const CameraSnapshot& camera) {
+    std::lock_guard lock(mutex);
+    auto& s = samples[source];
+    if (camera.frame <= last || camera.frame < s.camera.frame)
+        return;
+    if (camera.frame == s.camera.frame) {
+        s.conflict |= !s.camera.same(camera);
+        return;
+    }
+    s.camera = camera;
+    s.conflict = false;
+}
+void EarlyCamera::confirm(const CameraSnapshot& camera) {
+    std::lock_guard lock(mutex);
+    if (!camera.frame || camera.frame <= last)
+        return;
+    last = camera.frame;
+    for (auto& s : samples)
+        s.confirmed = !s.conflict && s.camera.same(camera) ? last : 0;
+}
+bool EarlyCamera::get(u64 frame, CameraSnapshot& camera) {
+    std::lock_guard lock(mutex);
+    if (!last || frame != last + 1)
+        return false;
+    const CameraSnapshot* found = nullptr;
+    for (auto& s : samples) {
+        if (s.camera.frame != frame || s.confirmed != last)
+            continue;
+        if (s.conflict || (found && !found->same(s.camera)))
+            return false;
+        found = &s.camera;
+    }
+    if (!found)
+        return false;
+    camera = *found;
+    return true;
 }
 bool Renderer::recordGuides(Command& c, const Inputs& v) {
     std::lock_guard lock(guideMutex);
@@ -89,20 +176,13 @@ bool Renderer::recordGuides(Command& c, const Inputs& v) {
                     id(v.camera.buffer.offset), id(v.camera.buffer.range));
             return false;
         }
-        std::memcpy(camera.view, p, 64);
-        std::memcpy(camera.projection, p + 64, 64);
-        if (!std::isfinite(camera.projection[0]) || camera.projection[0] <= 0 ||
-            camera.projection[11] != 1.f || camera.projection[15] != 0.f) {
+        if (!camera.read(p, d.frame.load() + 1)) {
             if (shouldReportInputs(c))
                 log("unsupported projection frame=%llu x=%g w=%g/%g", id(d.frame.load()),
                     camera.projection[0], camera.projection[11], camera.projection[15]);
             return false;
         }
-        camera.jitter[0] = camera.projection[8];
-        camera.jitter[1] = camera.projection[9];
-        camera.projection[8] = camera.projection[9] = 0.f;
-        std::memcpy(camera.position, p + 208, 12);
-        camera.frame = d.frame.load() + 1;
+        earlyCamera.confirm(camera);
     }
     int current = mode.load();
     if (current >= 6) {

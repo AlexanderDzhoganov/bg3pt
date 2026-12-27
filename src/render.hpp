@@ -121,6 +121,33 @@ struct CameraSnapshot {
     float view[16]{}, projection[16]{};
     float position[3]{}, jitter[2]{};
     u64 frame{};
+    bool read(const std::byte*, u64);
+    bool same(const CameraSnapshot&) const;
+    struct Motion {
+        float distance2{}, cosine{};
+        bool cut{}, skyCut{};
+    };
+    Motion since(const CameraSnapshot& previous) const;
+};
+// The depth, motion and G-buffer workers can publish a view before the
+// lighting worker. Only use sources confirmed against the previous
+// frame and reject conflicting views within a pass or across passes.
+struct EarlyCamera {
+    enum Source { Depth, GBuffer, Motion, Count };
+    void observe(Source, const CameraSnapshot&);
+    void confirm(const CameraSnapshot&);
+    bool get(u64 frame, CameraSnapshot&);
+    void clear();
+
+  private:
+    struct Sample {
+        CameraSnapshot camera;
+        u64 confirmed{};
+        bool conflict{};
+    };
+    std::mutex mutex;
+    std::array<Sample, Count> samples{};
+    u64 last{};
 };
 struct History {
     Device& d;
@@ -342,6 +369,7 @@ struct Renderer {
     Kernel inspect{d};
     Kernel guidesKernel{d};
     std::mutex guideMutex;
+    EarlyCamera earlyCamera;
 
     std::atomic<bool> useRR{false};
     std::atomic<bool> rrActive{false};

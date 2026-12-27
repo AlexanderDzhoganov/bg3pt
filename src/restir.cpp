@@ -930,43 +930,42 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
         p.flags |= 1u << 31;
     if (mode != 10 && giReuse >= 2)
         p.flags |= 512u;
-    float translation = 0, cosine = 0;
+    const auto motionDelta = camera.since(previous);
     for (int j = 0; j < 3; ++j) {
         p.previousForward[j] = previous.view[j * 4 + 2];
         float px = previous.projection[0], py = previous.projection[5];
         p.previousRight[j] = previous.view[j * 4] / (std::abs(px) > 1.e-6f ? px : 1.f);
         p.previousUp[j] = previous.view[j * 4 + 1] / (std::abs(py) > 1.e-6f ? py : 1.f);
         p.previousOrigin[j] = previous.position[j] - camera.position[j];
-        translation += p.previousOrigin[j] * p.previousOrigin[j];
-        cosine += previous.view[j * 4 + 2] * camera.view[j * 4 + 2];
     }
     p.previousRight[3] = previous.jitter[0];
     p.previousUp[3] = previous.jitter[1];
-    cameraCut = previous.frame + 1 != camera.frame || !(translation < 4 && cosine > 0.8f) ||
-                !(std::abs(previous.projection[0] - camera.projection[0]) < 0.08f);
+    cameraCut = motionDelta.cut;
     if (cameraCut && d.trace.detail && previous.frame)
         log("camera discontinuity frame=%llu previous=%llu distance=%.3f cosine=%.4f projection=%.4f",
-            id(camera.frame), id(previous.frame), std::sqrt(translation), cosine,
+            id(camera.frame), id(previous.frame), std::sqrt(motionDelta.distance2), motionDelta.cosine,
             camera.projection[0] - previous.projection[0]);
-    p.history = !reset && g.motionValid && !cameraCut && p.mode == lastMode;
+    const bool continuous = !reset && g.motionValid && p.mode == lastMode;
+    p.history = continuous && !cameraCut;
     permitHistory = p.history;
     // Projection jitter leaves the view transform unchanged. Keep the
     // regular moving filter while turning or translating, then let the
     // two levels of fog history catch up before favouring fine detail.
     if (!permitHistory)
         fogMotion = 14;
-    else if (translation > .000225f || cosine < .99995f)
+    else if (motionDelta.distance2 > .000225f || motionDelta.cosine < .99995f)
         fogMotion = 15;
     else if (fogMotion)
         --fogMotion;
     // BG3 records clouds and deferred lighting on separate workers. They
     // submit in that order, but the lighting worker can enter here before
     // this frame's cloud worker. The barrier below observes the GPU write
-    // in either recording order. Continue using this atlas for one frame
-    // only within an uninterrupted sequence in the same mode. A camera
-    // cut, resolution change, gap or relight invalidates the fallback.
+    // in either recording order. Fog and surface history must restart on
+    // a camera collision. The atmosphere is world-space and the near
+    // shadow grid has a 4 m cell, so a smaller translation alone need
+    // not switch off the sky. Never bridge a reset, frame gap or relight.
     const u64 frame = d.frame.load() + 1;
-    const bool lateCloud = cloudFrame && cloudFrame + 1 == frame && p.history;
+    const bool lateCloud = cloudFrame && cloudFrame + 1 == frame && continuous && !motionDelta.skyCut;
     if (aerialLighting && cloudMode == p.mode && (cloudFrame == frame || lateCloud))
         p.flags |= 8u;
     if ((p.flags & 8u) && authoredClouds && v.solarMask[0].image.imageView &&

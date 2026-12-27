@@ -481,6 +481,23 @@ bool Renderer::beginDraw(Command& c, u32 vertices, u32 instances, u32 first, int
         else
             pass.start(d.vk, c.handle);
     }
+    if (!c.raster.cameraRead && (c.raster.capture || c.raster.prepass || c.raster.motion) && useRR.load()) {
+        CameraSnapshot view;
+        {
+            std::shared_lock tracker(d.mutex);
+            auto uniform = c.gfxSets.read(d, 0, 2).buffer;
+            if (auto p = d.mapped(uniform, 224)) {
+                c.raster.cameraRead = true;
+                view.read(p, d.frame.load() + 1);
+            }
+        }
+        if (view.frame) {
+            auto slot = c.raster.capture   ? EarlyCamera::GBuffer
+                        : c.raster.prepass ? EarlyCamera::Depth
+                                           : EarlyCamera::Motion;
+            earlyCamera.observe(slot, view);
+        }
+    }
     auto meshKey = [&] {
         u64 key = (id(c.vertices[0]) + c.vertexOffsets[0]) * 0x9e3779b97f4a7c15ull;
         if (indexed)

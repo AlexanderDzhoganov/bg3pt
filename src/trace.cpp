@@ -243,6 +243,8 @@ void FrameCounts::add(const FrameCounts& c) {
     lateCloud += c.lateCloud;
     volumeHistory += c.volumeHistory;
     rrReset += c.rrReset;
+    rrEarly += c.rrEarly;
+    rrPrevious += c.rrPrevious;
     forward += c.forward;
     skips += c.skips;
     missed += c.missed;
@@ -406,7 +408,7 @@ void Trace::writeTimings(Device& d) {
         for (auto name : stages)
             out << '\t' << name << "_begin_ns";
     }
-    out << '\n';
+    out << "\trr_early\trr_previous\n";
     for (auto& row : samples) {
         auto& c = row.counts;
         u64 end = 0;
@@ -443,7 +445,7 @@ void Trace::writeTimings(Device& d) {
             for (u32 stage = 1; stage < gpuPassCount; ++stage)
                 out << '\t' << starts[stage];
         }
-        out << '\n';
+        out << '\t' << c.rrEarly << '\t' << c.rrPrevious << '\n';
     }
     out.close();
     std::error_code ec;
