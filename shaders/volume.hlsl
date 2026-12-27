@@ -26,13 +26,17 @@ float3 indirectScattering(Surface s,uint3 cell,float3 forward,float g,float tran
         if(any(neighbor<0)||any(neighbor>=int3(probeExtent())))continue;
         PackedGI b=candidates[probeIndex(uint3(neighbor))];
         if(!(b.b.w&31))continue;
-        if(!b.b.x){r.stream.mass+=1;continue;}
+        // Every active probe sampled a direction. A finite path that
+        // cannot reconnect is a zero contribution, just like a black
+        // path. Dropping its draw would amplify the remaining sky rays.
+        r.stream.mass+=1;
+        if(!b.b.x)continue;
         Path p=unpackGI(b);
         Connection c=connect(s,p);
         if(c.jacobian<0.15 || c.jacobian>6)continue;
         float w=f16tof32(b.b.y&65535);
         float t=phase(c.direction,forward,g)*luminance(p.radiance);
-        if(choose(r.stream,t,t*w*c.jacobian,1,rng))r.path=p;
+        if(choose(r.stream,t,t*w*c.jacobian,0,rng))r.path=p;
     }
     float weight=finalize(r.stream);
     if(!(weight>0))return 0;

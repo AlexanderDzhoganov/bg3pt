@@ -191,6 +191,19 @@ struct LightingProbe {
     void flush(u64 capture);
 };
 struct Restir {
+    // Shared layout of Constants in scene.hlsli.
+    struct Push {
+        u32 width, height, frame, history;
+        float previousOrigin[3];
+        u32 mode;
+        u32 tilesX, tilesY, strideX, strideY;
+        u32 cells, listSize, lightCount, projectorCount;
+        u32 candidates, spatial, flags, alphaBase;
+        u32 cookieCount;
+        float previousForward[3];
+        float previousRight[4], previousUp[4];
+    };
+    static_assert(sizeof(Push) == 128);
     // Shared push constants for the coarse reconstruction and final fog grid.
     struct FogFilter {
         u32 flags{}, frame{};

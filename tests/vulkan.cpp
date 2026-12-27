@@ -5250,6 +5250,72 @@ struct SceneTest {
         world[10] = {};
         q[20][2] = 0;
         run(fieldA, fieldB, 1, true, 0, 7);
+        {
+            // The first brick proposes a visible unit sky. Its X neighbour
+            // proposes black, its Y neighbour an endpoint facing away, and
+            // its Z neighbour is clipped. Only the clipped brick represents
+            // no draw at all. Read the estimate before either spatial filter.
+            auto& field = *restir.fogField;
+            Restir::Push p{};
+            p.width = w;
+            p.height = h;
+            p.mode = 7;
+            p.tilesX = groups(x, 4);
+            p.tilesY = groups(y, 4);
+            p.strideX = groups(z, 4);
+            p.alphaBase = geo.maxTriangles;
+            Descriptor paths{};
+            auto data = static_cast<u32*>(buffer(paths, p.tilesX * p.tilesY * p.strideX * 32));
+            data[1] = std::bit_cast<u32>(1.f); // +Y
+            data[4] = 0x7fffffffu;             // RGBE(1,1,1)
+            data[5] = 0x3c00;                  // W = 1
+            data[7] = 512 | 1;                 // environment, one draw
+            data[8 + 7] = 1;
+            auto hit = data + p.tilesX * 8;
+            hit[1] = std::bit_cast<u32>(16.f);
+            hit[3] = 0xff80; // +Y
+            hit[4] = data[4];
+            hit[5] = data[5];
+            hit[7] = 1;
+            auto& current = restir.history[(restir.pass - 1) & 1];
+            Arg inputs[] = {v.lighting,
+                            v.camera,
+                            v.viewport,
+                            setup,
+                            v.scale,
+                            v.clusters,
+                            v.indices,
+                            v.lights,
+                            light,
+                            end,
+                            field,
+                            current.direct,
+                            restir.lastDepth,
+                            paths,
+                            geo.top,
+                            geo.stream,
+                            geo.textures.atlas,
+                            field.indirect,
+                            field.filtered[0]};
+            f.begin();
+            restir.volume.run(c.handle, 1, 1, 1, inputs, &p);
+            barrier(d, c.handle, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageExtent = {2, 2, 2};
+            vkCmdCopyImageToBuffer(c.handle, field.indirect.image, VK_IMAGE_LAYOUT_GENERAL, readback.buffer,
+                                   1, &copy);
+            barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+            f.submit();
+            auto pixels = static_cast<uint16_t*>(readback.ptr);
+            // Dividing a normal half by two drops one exponent step.
+            require(pixels[0] > 0x800 && pixels[0] < 0x7c00 && pixels[4] + 0x400 == pixels[0] &&
+                        pixels[16] == pixels[0],
+                    "fog probe coverage and black path weight");
+            require(pixels[8] == pixels[4], "failed fog reconnection amplified a sky sample");
+        }
         plane(4, 100);
         world[1] = oldSun;
         double bounce = 0;

@@ -140,6 +140,12 @@ A Vulkan test with a 13 × 9 × 7 grid lowers a uniform light from 1 to 0.90625,
 | 0.90625 | 0.00128 | 0.00164 |
 | 1 | 0.00068 | 0.00021 |
 
+### Indirect light in fog
+
+A lit probe can point at a surface whose back faces the next fog cell. Reconnecting that path contributes zero, just like sampling a dark surface. Previously a failed reconnection could remove the draw from the average entirely and brighten the remaining directions. The estimator now counts every probe that took a sample. A probe fully hidden behind a wall still adds no draw.
+
+A Vulkan test reads the unfiltered result for a single visible sky sample. Adding a black sample or an unusable surface connection must halve the result. Adding a clipped probe must leave the result unchanged. The earlier shader failed the surface case.
+
 ### Hair at the wreck
 
 The strand shader and RR guide now apply transmittance once for light passing through a strand and twice for paths with one internal reflection. In a synthetic test, halving the strand transmittance left 50.3% of the transmitted signal.
