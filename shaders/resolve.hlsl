@@ -193,7 +193,9 @@ void main(uint2 launch:SV_DispatchThreadID) {
     diffuse[pixel]=sanitize(diff);
     specular[pixel]=sanitize(spec);
     if(params.flags&1){
-        guideDiffuse[pixel]=float4(background?0.5:s.diffuse,1);
+        float3 albedo=s.diffuse;
+        [branch] if(s.kind==5)albedo=fiberDiffuseAlbedo(s);
+        guideDiffuse[pixel]=float4(background?0.5:albedo,1);
         guideSpecular[pixel]=float4(background?0:specularAlbedo(s),1);
         guideNormal[pixel]=background?0:float4(s.n,s.rough);
         guideDistance[pixel]=hit;

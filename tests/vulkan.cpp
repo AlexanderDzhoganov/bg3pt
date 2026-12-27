@@ -7317,10 +7317,47 @@ struct SceneTest {
         // Compare a weakly scattering dye with the reference above.
         // Gray and dyed fibers should keep the same response in their
         // strongest channel. Black fibers have no diffuse return.
+        // Read the guide that RR receives. The light, strand axis and
+        // Fresnel term are fixed in the dye tests, so the ratio of
+        // diffuse radiances should match the ratio of albedos.
+        auto diffuseGuide = [&] {
+            f.begin();
+            auto cb = f.c.handle;
+            g.diffuse.transition(cb, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageOffset = {int(w / 2), int(h / 2), 0};
+            copy.imageExtent = {1, 1, 1};
+            vkCmdCopyImageToBuffer(cb, g.diffuse.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer,
+                                   1, &copy);
+            g.diffuse.transition(cb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            barrier(d, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+            f.submit();
+            auto p = static_cast<const uint8_t*>(readback.ptr);
+            return Vec{p[0] / 255.f, p[1] / 255.f, p[2] / 255.f, p[3] / 255.f};
+        };
+        // For grey pigment 128/255 and full scatter the reference
+        // reflectance is (0.8*p + 0.2*sqrt(p)) * (1 - 0.41^2).
+        constexpr float grey = .452f;
         auto broad = [&](float red, float scatter, bool dyed = false) {
             setup(true, scatter / 255, 1, red / 255, dyed);
             render(6);
-            return average() / perpendicular;
+            float ratio = average() / perpendicular;
+            auto guide = diffuseGuide();
+            std::cout << "strand guide=" << guide[0] << "/" << guide[1] << " expected red=" << ratio * grey
+                      << "\n";
+            require(std::abs(guide[0] - ratio * grey) < .008f && guide[1] == guide[2] && guide[3] == 1,
+                    "incorrect fiber diffuse guide");
+            if (scatter == 0 || red == 0)
+                require(guide[0] == 0 && guide[1] == 0, "fiber guide without pigment or scattering");
+            else if (dyed)
+                require(guide[0] > guide[1] && guide[1] > 0, "missing hair guide tint");
+            else
+                require(guide[0] == guide[1], "tinted grey hair guide");
+            return ratio;
         };
         float dyed = broad(15, 13, true);
         float gray = broad(15, 13);

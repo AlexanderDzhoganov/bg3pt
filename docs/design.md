@@ -83,6 +83,8 @@ The shader uses the diffuse color as an approximation of single-pass transmittan
 
 For dark hair with a weak scatter value, the original broad lobe loses most of the light on the outside of the bundle. A second estimate models a shorter path through the dye. It uses the brighter of the two responses in each channel. Both stay within the energy left after reserving the transmitted share. This is an empirical fit. It fades out for black, pale and strongly scattering hair, and contributes nothing when scatter is zero.
 
+The [diffuse guide for Ray Reconstruction](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS_RR.md#411-diffuse-albedo) describes the linear reflectance of the bundle. Hair uses the same broad reflectance estimate as the lighting shader, before Fresnel and directional weighting. Feeding the single-pass pigment into that guide made weakly scattering dark dyes look less reflective to the denoiser than to the lighting estimator. A Vulkan test reads the guide back and checks it against the diffuse response at a fixed angle for grey, tinted and non-scattering strands.
+
 On classes 6 and 7 the same RGB channels can instead carry a colored fabric sheen. The layer evaluates a sine-power microfacet lobe with a simplified visibility term, following the distribution in [Estevez and Kulla, Production Friendly Microfacet Sheen BRDF](https://fpsunflower.github.io/ckulla/data/s2017_pbs_imageworks_sheen.pdf). The underlying response returns as the sheen fades toward metal trim. Tests swap the red and green channels of this attachment while holding the other material inputs fixed.
 
 ## Transport and reconstruction

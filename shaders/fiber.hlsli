@@ -36,6 +36,24 @@ float3 fiberInternal(Surface s,float3 F,float tt,float trt) {
     float back=(s.fiber>>24)*(1.0/255);
     return fiberEscape*(1-F)*(1-F)*T*(back*tt+T*F*trt);
 }
+// The guide and the broad lobe share the same reflectance. The
+// pigment alone describes a single traversal through a strand.
+float3 fiberDiffuseAlbedo(Surface s) {
+    float3 pigment=s.diffuse;
+    // Reserve the TT share before estimating the broad lobe. Light that
+    // crosses only half the pigment is attenuated by sqrt(pigment).
+    float available=1-sq(fiberEscape);
+    float3 halfPath=sqrt(pigment);
+    float3 multi=lerp(pigment,halfPath,0.20)*min(s.scatter,available);
+    // A weak scatter channel on dyed cards can suppress even the outer
+    // strands. Approximate their shorter paths, keeping part of the dye
+    // chroma. Taper this fit away on black, pale or high-scatter fibers.
+    float peak=max(pigment.r,max(pigment.g,pigment.b));
+    float3 shallow=lerp(halfPath,pigment*rsqrt(max(.001,peak)),.4);
+    float weight=min(available,13*peak)*saturate(1.5-3*peak);
+    weight*=saturate(20*s.scatter)*(1-smoothstep(.28,.48,s.scatter));
+    return max(multi,shallow*weight);
+}
 Lobes fiberResponse(Surface s,float3 l) {
     float3 t=strandAxis(s.fiber);
     float sinI=clamp(dot(t,l),-1,1);
@@ -49,7 +67,6 @@ Lobes fiberResponse(Surface s,float3 l) {
     float width=fiberWidth(s.rough);
     float3 F=s.f0+(1-s.f0)*fifth(1-sqrt(saturate(0.5+0.5*dot(l,s.v))));
     float3 through=1-F;
-    float3 pigment=s.diffuse;
     // Each azimuthal profile integrates to one. The primary reflection
     // stays uncoloured. Passing through pigment tints both internal paths.
     float R=longitudinal(y+0.065*cosO,width)*c*0.25;
@@ -69,22 +86,9 @@ Lobes fiberResponse(Surface s,float3 l) {
     TRT*=1+.58*(side-eye*(2.0/3));
     Lobes f;
     f.specular=fiberEscape*F*R+fiberInternal(s,F,TT,TRT);
-    // Reserve the TT share before estimating the broad lobe. Light that
-    // crosses only half the pigment is attenuated by sqrt(pigment).
-    float available=1-sq(fiberEscape);
-    float3 halfPath=sqrt(pigment);
-    float3 multi=lerp(pigment,halfPath,0.20)*min(s.scatter,available);
-    // A weak scatter channel on dyed cards can suppress even the outer
-    // strands. Approximate their shorter paths, keeping part of the dye
-    // chroma. Taper this fit away on black, pale or high-scatter fibers.
-    float peak=max(pigment.r,max(pigment.g,pigment.b));
-    float3 shallow=lerp(halfPath,pigment*rsqrt(max(.001,peak)),.4);
-    float weight=min(available,13*peak)*saturate(1.5-3*peak);
-    weight*=saturate(20*s.scatter)*(1-smoothstep(.28,.48,s.scatter));
-    // Both estimates cover the same paths. Use their envelope, with
-    // cosI / pi^2 integrating to one over the sphere. The signed
+    // cosI / pi^2 integrates to one over the sphere. The signed
     // side term averages to zero on each ring around the strand.
-    f.diffuse=max(multi,shallow*weight)*through*(cosI*INV_PI*INV_PI)*(1+.9*side);
+    f.diffuse=fiberDiffuseAlbedo(s)*through*(cosI*INV_PI*INV_PI)*(1+.9*side);
     return f;
 }
 // The same attachment carries the authored sheen RGB on woven
