@@ -27,8 +27,11 @@ float3 accumulate(float3 L,float3 center,float2 offset) {
     // blur an otherwise stationary beam through the trilinear history.
     float3 motion=abs(location-center);
     bool still=(config.flags&2) && all(motion<float3(.16,.16,.001));
-    if(still)location=center;
-    float3 old=sampleHistory(previous,location);
+    // previousPosition already checked this column and depth. At a
+    // texel centre all other taps would have zero weight.
+    float3 old;
+    [branch] if(still)old=previous[uint3(center)];
+    else old=sampleHistory(previous,location);
     if(!all(isfinite(old)))return L;
     float3 prior=old*scale;
     float weight=lerp(0.11,0.158,config.settling);

@@ -140,6 +140,10 @@ A Vulkan test with a 13 × 9 × 7 grid lowers a uniform light from 1 to 0.90625,
 | 0.90625 | 0.00128 | 0.00164 |
 | 1 | 0.00068 | 0.00021 |
 
+The filter can read one history cell directly during stationary interleaved sampling. The reprojection already checked the centre column and its depth. A Vulkan test places a bright red stripe beside dark columns, offsets the projection by one eighth of a cell in each direction and checks all seven depth slices. The adjacent columns stay dark. A quarter-cell pan still uses the visibility-weighted filter.
+
+In an isolated 427 × 240 × 128 test on the RTX 4090, median filter time on a fixed view went from 0.427 to 0.410 ms. With a reprojection offset it went from 0.419 to 0.418 ms. Each version ran four times with 76 timed frames per case, using both open and striped depth limits. Checksums of the visible cells on slice 61 matched in all four cases. These timings cover the filter alone.
+
 ### Direct light through small gaps
 
 The renderer traces one direct ray per 2 × 2 group of fog columns at each depth. When a wall covers the chosen column, another visible column in that group receives the ray. Both the reconstruction and the stationary history weight now follow that measurement. The change uses the same ray budget.

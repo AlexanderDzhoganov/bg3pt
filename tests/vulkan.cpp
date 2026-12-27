@@ -4818,6 +4818,20 @@ struct SceneTest {
             }
             repro[8][0] = 1.f / x;
 
+            // Projection jitter fits within the centre cell. A nearby
+            // column must stay dark in both directions of the jitter.
+            auto interleave = restir.interleave;
+            restir.interleave = true;
+            repro[11][2] = .125f / x;
+            run(fieldA, fieldB, 1, false, -1);
+            repro[11][2] = -.125f / x;
+            run(fieldB, fieldA, 1, false, -1);
+            for (u32 j = 0; j < x * y * z; ++j)
+                require(j % x == x - 2 ? red(pixels[j]) > .55f : red(pixels[j]) == 0,
+                        "projection jitter blurred a stationary shaft");
+            repro[11][2] = 0;
+            restir.interleave = interleave;
+
             // Reproject a quarter texel right and down. Three columns
             // are visible, with weights 9, 3 and 3. Only one of the
             // latter two contains the stripe. The hidden column would
