@@ -6,6 +6,7 @@
 #include "bounce.hlsli"
 #include "medium.hlsli"
 [[vk::binding(9)]] Texture2D<float> endSlice;
+[[vk::binding(10),vk::image_format("rgba16f")]] RWTexture3D<float4> incident;
 [[vk::binding(13)]] RWStructuredBuffer<PackedGI> candidates;
 
 [numthreads(4,4,4)]
@@ -23,21 +24,26 @@ void main(uint3 id:SV_DispatchThreadID) {
     // foreground geometry cannot reject all the rays behind its edge.
     // Use the deepest valid column when the first one ends too soon.
     float last=round(endSlice[uint2(xy)]*255);
-    if(base>last+2){
+    if(base>last){
         uint2 best=first;
         [unroll]for(uint j=0;j<16;++j){
             uint2 p=first+min(uint2(j&3,j>>2),span-1);
             float limit=round(endSlice[p]*255);
             if(limit>last){last=limit;best=p;}
         }
-        if(base>last+2){
+        if(base>last){
             candidates[index]=(PackedGI)0;
             return;
         }
         xy=insideFootprint(best+frac(xy),best+1);
     }
     float2 uv=froxelUV(xy,size);
-    float z=base+random01(seed)*min(4.0,last+3-base);
+    // The limit is the final visible slice, inclusive. Sampling even
+    // one slice past it can start a ray on the far side of the blocker.
+    uint3 extent;
+    incident.GetDimensions(extent.x,extent.y,extent.z);
+    float stop=min(min(base+4,last+1),float(extent.z));
+    float z=min(base+random01(seed)*(stop-base),asfloat(asuint(stop)-1));
     float3 ray=froxelRay(uv);
     float3 axis=normalize(ray);
     float g=clamp(grid.row[20].z,-0.95,0.95);

@@ -5576,7 +5576,13 @@ struct SceneTest {
         // in layer one. On frame 6902397 the X jitter in brick 2 is
         // 1 - 2^-24, so 8 + 4*jitter rounds to the opening at (12,0).
         {
-            uploadLimits([&](u32 i) { return i && i != 8 && i % x % 4 == 0 && i / x % 4 == 0 ? z - 1 : 0; });
+            // The second layer starts at slice 4. A column ending on slice
+            // 2 or 3 cannot seed it. Brick 1 has one visible slice.
+            uploadLimits([&](u32 i) {
+                if (i % x % 4 || i / x % 4 || !i || i == 8)
+                    return i % x < 8 ? 2u : 3u;
+                return i == 4 ? 4u : z - 1;
+            });
             auto savedPass = restir.pass;
             restir.pass = 6902397;
             for (int trial = 0; trial < 8; ++trial) {
@@ -5593,11 +5599,15 @@ struct SceneTest {
                         VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
                 f.submit();
                 auto words = static_cast<u32*>(reservoir.ptr);
+                auto mass = [&](u32 j) { return words[j * 8 + 7] & 31u; };
+                if (!trial)
+                    std::cout << "fog probes by last slice 2=" << mass(0) << " 3=" << mass(2)
+                              << " 4=" << mass(1) << "\n";
                 for (u32 j = 0; j < bricks; ++j)
-                    require((words[j * 8 + 7] & 31u) == u32(j != 0 && j != 2),
-                            "volume edge proposal coverage");
+                    require(mass(j) == u32(j != 0 && j != 2), "probe behind fog depth limit");
             }
             restir.pass = savedPass + 8;
+            uploadLimits([&](u32 i) { return i && i != 8 && i % x % 4 == 0 && i / x % 4 == 0 ? z - 1 : 0; });
             // Above layer zero, column (4,4) is the only opening in an
             // otherwise closed 2x2 footprint. Point its camera ray along
             // the sun. At g=0.5 the forward phase is exactly six times

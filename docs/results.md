@@ -78,6 +78,10 @@ Repeating two 64-frame turns with both modes limited to 24 FPS gave a 99th perce
 
 ### Fog at foreground edges
 
+The indirect fog pass traces one proposal per 4 × 4 × 4 block. The old shader allowed rays to start up to two slices past the visible fog. A ray starting behind an object could then compete with visible paths. Proposals now stay inside the visible part of the block. When the chosen column is closed, the pass tries the deepest open column in that block. It skips fully hidden blocks and clips the final block to the volume depth.
+
+A Vulkan test uses a 13 × 9 × 7 grid. The second layer of blocks starts at slice 4. Two blocks end at slices 2 and 3 and a third has just one open column ending at 4. The old shader produced proposals for both hidden blocks. Across eight frames the revised shader produced none for those blocks and kept a proposal for every open block, including the partial right and bottom edges.
+
 A moving edge can hide one corner of a four-column lighting sample. The history filter now blends the visible corners with their original relative weights. The two depth slices of the sunlight pass each check their own sampling position. The previous shader could trace the sun from inside the object even after choosing an open column for bounced light.
 
 The nearest column can also be the one that disappears. Dropping the whole footprint at that point caused a sudden loss of light at moving edges. The revised filter keeps the visible taps even when the nearest one is hidden. It retains the usual amount of history while at least half the footprint remains, then fades toward the current measurement. Each tap also fades over the final half slice before its depth limit.
