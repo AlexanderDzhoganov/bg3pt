@@ -252,6 +252,14 @@ We loaded the same save twice on a Linux RTX 3090 at 3840 × 2160 with DLAA. For
 
 A separate comparison used the final image and the same 1,798 patches across all four screenshots. Mean absolute brightness error fell from 22.49 to 16.65 on a 0–255 scale. The two stock images differed by 1.31. On 945 shaded patches the error fell from 27.67 to 18.88. Shaded surfaces still look cooler than stock. The revised mean differences were −7.32 red, +2.60 green and +7.19 blue.
 
+### Opacity during area loads
+
+Several materials pack multiple images onto a 256 × 256 page. During a load, the previous set can still be in use when a new set arrives. BG3PT now gives these materials priority on 96 pages, up from 32. Ordinary masks can use 128 × 128 pages or borrow the larger pages when both pools fill. The allocation size and 16-frame retention period are unchanged.
+
+On the Linux RTX 3090 at 4K DLAA, earlier loads of Jannath’s Estate and the upstairs room at the Devil’s Fee lost 40 and 23 packed masks respectively. A retest of each area lost none. These failures depend on streaming order. At the Estate, ordinary masks on small pages increased from 8 to 18 in one view. The mean absolute brightness difference from stock on 1,767 matched patches changed from 16.58 to 16.65 on a 0–255 scale.
+
+Two 34-second turns produced 390 and 617 frames respectively. Every frame used replacement lighting, volume history and Ray Reconstruction. There were no missing packed masks or missed camera draws. A separate depth material arrived late in one Estate frame and another arrived late while loading the second area. Cloud data was one frame old on 16 of the 1,007 moving frames.
+
 ### Instance counts in diagnostic captures
 
 Of 47 frame traces with matching lighting probes, 24 had an instance count that differed from the recorded acceleration structure build. A draw worker could replace the CPU list before the probe read its size. In the village frame, for example, the trace showed 5,471 instances while the probe reported 5,722. This can assign blockers to the wrong group and affects earlier instance counts. The lighting rays themselves traversed the GPU scene.

@@ -538,10 +538,24 @@ void checkMaterialReuse() {
                     "ordinary opacity lost under pressure");
             smallMask |= TextureCache::width(slot) == 128;
         }
-        auto layers = atlas.acquire(5000, true, 101, true);
-        require(smallMask && layers > TextureCache::reserved && layers <= TextureCache::large,
-                "packed opacity displaced into a small slot");
-        require(atlas.ids.size() == TextureCache::large + 1, "active alpha tile evicted");
+        // Three generations of 32 packed masks can coexist during
+        // streaming, even when ordinary alpha arrived first.
+        for (u32 j = 0; j < 96; ++j) {
+            auto slot = atlas.acquire(5000 + j, true, 101 + j / 32, true);
+            require(slot > TextureCache::reserved && slot <= TextureCache::large &&
+                        atlas.slots[slot].key == 5000 + j,
+                    "packed opacity displaced into a small slot");
+        }
+        require(smallMask && atlas.ids.size() == TextureCache::large + 96, "active alpha tile evicted");
+        require(!atlas.acquire(6000, true, 101 + TextureCache::keepFrames, true),
+                "overwrote a recently used page");
+        require(atlas.acquire(6000, true, 102 + TextureCache::keepFrames, true),
+                "expired packed pages unavailable");
+        // Even the preferred large pages remain usable as a last resort.
+        TextureCache ordinary{device};
+        ordinary.slots.resize(TextureCache::limit + 1);
+        for (u32 k = 1; k <= TextureCache::limit - TextureCache::reserved; ++k)
+            require(ordinary.acquire(k, true, 100), "ordinary opacity hard limit");
     }
     TextureCache cache{device};
     cache.slots.resize(27);

@@ -1247,13 +1247,16 @@ u32 TextureCache::acquire(u64 key, bool masked, u64 frame, bool packed) {
             }
             return oldest;
         };
-        // Layered cards and packed panels address a whole 256x256 page.
-        // Leave them headroom in dense streets. Ordinary alpha can use
-        // either page size and must not disappear when the large pool fills.
+        // A load or camera turn can replace several sets of streamed
+        // textures within keepFrames. Layered cards and packed panels
+        // need whole 256x256 pages. Ordinary alpha can use either size
+        // and can still borrow this space when both pools fill.
         if (end == split || packed)
             index = available(reserved + 1, split);
         else if (masked) {
-            constexpr u32 first = reserved + 1 + 32;
+            constexpr u32 packedReserve = 96;
+            constexpr u32 first = reserved + 1 + packedReserve;
+            static_assert(first <= large);
             index = available(first, split);
             if (!index)
                 index = available(split, end);
