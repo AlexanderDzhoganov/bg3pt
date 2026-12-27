@@ -5,6 +5,17 @@
 // Settling and detail both lie in [0,1] and are shared by all cells.
 struct FogFilter { uint flags, frame; float settling, detail; };
 
+// The final 4x4x2 brick can end before its nominal centre. Map
+// the shortened interval to one texel when reprojecting history
+// and when reconstructing the fine grid from filtered samples.
+float3 indirectUVW(float3 location,float3 fine,float3 coarse){
+    const float3 span=float3(4,4,2);
+    float3 cell=location/span;
+    float3 pad=max(0,coarse-.5-(fine-.5)/span);
+    cell+=pad*saturate((cell-(coarse-1.5))/(1-pad));
+    return cell/coarse;
+}
+
 // Both fields share the same camera transform. Keep the reprojection in
 // full-grid units. A coarser tile can be partial at the viewport edge.
 float distanceAt(float slice){

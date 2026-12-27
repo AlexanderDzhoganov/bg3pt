@@ -66,14 +66,8 @@ float4 stabilize(float4 current,uint3 id,uint3 size) {
     // itself would shift the lighting every frame on a still camera.
     location+=center-anchor;
     if(any(location<0)||any(location*repro.row[9].xyz>=1))return current;
-    // A clipped final brick has its centre at the last fine texel.
-    // Map that shorter interval back to a full texel of the history
-    // texture. Otherwise a still camera blends the penultimate brick
-    // into the outermost one again every frame.
-    float3 grid=location/span;
-    float3 pad=max(0,size-.5-(rcp(repro.row[9].xyz)-.5)/span);
-    grid+=pad*saturate((grid-(size-1.5))/(1-pad));
-    float4 old=prior.SampleLevel(linearClamp,grid/size,0);
+    float3 uvw=indirectUVW(location,rcp(repro.row[9].xyz),size);
+    float4 old=prior.SampleLevel(linearClamp,uvw,0);
     if(!(old.w>0.001) || !all(isfinite(old)))return current;
     float3 motion=(location-center)/span;
     // The tap has already been reprojected in 3D and depth tested.

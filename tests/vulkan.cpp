@@ -4902,11 +4902,10 @@ struct SceneTest {
             VkDescriptorImageInfo linear{restir.linearClamp, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
             Arg args[] = {setup, motion,  v.viewport, field,  fieldA, end,
                           end,   v.scale, v.scale,    linear, fieldB, field.filtered[0]};
-            for (u32 reuse : {0u, 1u}) {
+            auto reconstruct = [&](u32 flags) {
                 Restir::FogFilter filter{};
-                filter.flags = 2 | reuse;
+                filter.flags = flags;
                 filter.detail = 1;
-                f.begin();
                 restir.volumeFilter.run(c.handle, groups(x, 8), groups(y, 4), groups(z, 4), args, &filter);
                 barrier(d, c.handle, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
@@ -4917,7 +4916,11 @@ struct SceneTest {
                 barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
                 f.submit();
-                auto pixels = static_cast<u32*>(readback.ptr);
+                return static_cast<u32*>(readback.ptr);
+            };
+            for (u32 reuse : {0u, 1u}) {
+                f.begin();
+                auto pixels = reconstruct(2 | reuse);
                 float worst = 0;
                 for (u32 j = 0; j < count; ++j) {
                     u32 layer = j / (w2 * h2), gx = j % w2, gy = j / w2 % h2;
@@ -4939,9 +4942,37 @@ struct SceneTest {
                 std::cout << "direct fog corner reuse=" << reuse << " max error=" << worst << "\n";
                 require(worst < .008f, "redirected fog ray lost its position or history weight");
             }
+            // Light the last column, row and slab of the indirect field
+            // in red, green and blue. Their centres are 12.5, 8.5 and
+            // 6.5 on this grid. Check the ramp from each neighbour.
+            auto& indirect = field.filtered[0];
+            auto out = indirect.size;
+            for (u32 j = 0; j < out.width * out.height * out.depth; ++j) {
+                data[4 * j] = j % out.width + 1 == out.width ? 0x3c00 : 0;
+                data[4 * j + 1] = j / out.width % out.height + 1 == out.height ? 0x3c00 : 0;
+                data[4 * j + 2] = j / (out.width * out.height) + 1 == out.depth ? 0x3c00 : 0;
+                data[4 * j + 3] = 0x3c00;
+            }
             f.begin();
             clear(limit, {1, 0, 0, 0});
-            f.submit();
+            clear(field, {});
+            indirect.transition(c.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+            copy.imageExtent = out;
+            vkCmdCopyBufferToImage(c.handle, upload.buffer, indirect.image, VK_IMAGE_LAYOUT_GENERAL, 1,
+                                   &copy);
+            barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            auto pixels = reconstruct(0);
+            for (u32 j = 0; j < x * y * z; ++j) {
+                float r = std::max(0.f, (j % x - 9.5f) / 2.5f);
+                float g = std::max(0.f, (j / x % y - 5.5f) / 2.5f);
+                auto ramp = [](float depth) { return std::clamp((depth - 5.f) / 1.5f, 0.f, 1.f); };
+                float center = j / (x * y) + .5f;
+                float b = .5f * (ramp(center - 1.2f) + ramp(center + 1.2f));
+                require(std::abs(red(pixels[j]) - r) < .008f && std::abs(red(pixels[j] >> 11) - g) < .008f &&
+                            std::abs(red((pixels[j] >> 22) << 1) - b) < .016f,
+                        "misplaced indirect light in a partial brick");
+            }
         }
         // A single valid light column surrounded by clipped samples
         // should be attenuated only by the corresponding sample weight.

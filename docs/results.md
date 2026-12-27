@@ -166,6 +166,8 @@ A 13 × 9 × 7 Vulkan test gives the visible tiles green history and leaves thei
 
 On an RTX 4090, a synthetic 427 × 240 × 128 fog grid had median GPU times of 0.479 ms for the previous pipeline, 0.487 ms with the redirected direct rays and 0.490 ms with both changes. Four runs per version covered flat and striped depth maps with both stationary and moving projections. These timings cover medium preparation and fog lighting.
 
+A later fix uses the same tile centres in the final reconstruction. The depth filter now applies both offsets in fine slices before looking up the coarser samples. In a separate test, only the last column carries red, the last row green and the last slab blue. At the bottom right the old coordinates gave the outermost tile just 62.5% of the weight on each screen axis. The GPU test checks all 819 cells against the expected color ramps, including both depth taps.
+
 ### Hair at the wreck
 
 The strand shader and RR guide now apply transmittance once for light passing through a strand and twice for paths with one internal reflection. In a synthetic test, halving the strand transmittance left 50.3% of the transmitted signal.

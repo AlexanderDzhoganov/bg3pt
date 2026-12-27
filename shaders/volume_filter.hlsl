@@ -92,9 +92,10 @@ void main(uint3 id:SV_DispatchThreadID) {
     // The indirect estimate varies more slowly with position than
     // sun visibility. Blend adjacent depth slabs before normalizing.
     indirect.GetDimensions(coarse.x,coarse.y,coarse.z);
-    float3 c=center/float3(4*coarse.xy,2*coarse.z);
-    float3 dz=float3(0,0,0.6/coarse.z);
-    float4 gi=indirect.SampleLevel(linearClamp,c-dz,0)+indirect.SampleLevel(linearClamp,c+dz,0);
+    float3 dz=float3(0,0,1.2);
+    float3 nearTap=indirectUVW(center-dz,size,coarse);
+    float3 farTap=indirectUVW(center+dz,size,coarse);
+    float4 gi=indirect.SampleLevel(linearClamp,nearTap,0)+indirect.SampleLevel(linearClamp,farTap,0);
     L+=gi.rgb/max(gi.w,0.001);
     bool reuse=(config.flags&1) && repro.row[9].w==0;
     if(reuse)L=accumulate(L,center,beam);
