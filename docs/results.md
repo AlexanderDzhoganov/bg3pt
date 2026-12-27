@@ -509,6 +509,19 @@ The following 60-second runs used the same route with CPU sampling off, no BG3PT
 
 All 14,850 frames had replacement lighting, volume history, aerial perspective and Ray Reconstruction. No missing masks, missed draws, rejected casters, RR resets or tracked stock lighting passes were reported. On 47 frames the cloud pass was late. The renderer used the preceding cloud field. The second baseline run had a long stall outside the timed stages. Other workloads shared the machine, so the results do not isolate the cause of the stall. Both optimized runs averaged above 60 FPS and both dipped below 60 during the turn.
 
+### Returning grass patches
+
+When a grass patch comes back into view, BG3PT updates it immediately and picks a frame in the three-frame cycle for later updates. Previously the scheduler could overlook work assigned to slots after the patch it found. That put too many updates on one frame. It now counts all active patches except the slot being assigned. Patches that stay visible keep their previous schedule.
+
+A CPU replay used patch sizes and slot order from two Bloomridge Park captures. It simulated every patch coming back after a gap, then repeated the test with 5,000 shuffled orders for each capture. In each trial we counted triangles on the busiest of the three scheduled frames after the initial update.
+
+| Patches | Triangles | Median before → after | 95th percentile before → after |
+| ---: | ---: | ---: | ---: |
+| 37 | 2,339,854 | 917,847 → 814,499 | 1,096,582 → 880,056 |
+| 31 | 2,031,301 | 811,714 → 712,261 | 983,479 → 782,685 |
+
+These counts measure the balance of scheduled work. Actual frame times also depend on how often the patches leave the camera and how much other geometry changes.
+
 ### GI visibility queries
 
 Sky connections and connections to finite surfaces now use the same ray query loop. Each keeps its own origin, direction and distance limits. This lets adjacent pixels that chose different kinds of paths traverse the scene together.

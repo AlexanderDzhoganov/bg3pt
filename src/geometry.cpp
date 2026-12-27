@@ -143,11 +143,8 @@ bool WindPool::schedule(MeshBatch& batch, u32 triangles, u32 end, u32 available)
             return false;
     std::lock_guard lock(mutex);
     u32 best = size;
-    std::array<u32, 3> costs{};
     for (u32 i = 0; i < size; ++i) {
         auto& slot = slots[i];
-        if (slot.seen && slot.seen + 1 >= w.frame)
-            costs[slot.phase] += slot.count;
         if (slot.capacity < triangles || slot.seen >= w.frame)
             continue;
         if (slot.count == triangles && slot.source == w.source) {
@@ -176,8 +173,18 @@ bool WindPool::schedule(MeshBatch& batch, u32 triangles, u32 end, u32 available)
         return false;
     WindBatch::Job job{best, slot.base, triangles, w.source.shape.tile, {}};
     if (refresh) {
-        if (!refit)
+        if (!refit) {
+            // A returning patch can match a slot near the start of the
+            // array. Count the whole active set, excluding the previous
+            // occupant of this slot, only when we need a new phase.
+            std::array<u32, 3> costs{};
+            for (u32 i = 0; i < size; ++i) {
+                const auto& other = slots[i];
+                if (i != best && other.seen && other.seen + 1 >= w.frame)
+                    costs[other.phase] += other.count;
+            }
             slot.phase = u32(std::min_element(costs.begin(), costs.begin() + period) - costs.begin());
+        }
         w.queued += triangles;
         job.input = end - w.queued;
         job.refit = refit;

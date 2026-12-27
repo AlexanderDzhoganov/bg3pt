@@ -815,6 +815,28 @@ void checkWindLayout() {
     mesh.origin[2] = 0;
     pool.period = 0;
     require(skipped(), "disabled wind pool accepted a draw");
+
+    // Three patches leave the camera together, then return in reverse
+    // order. A slot lookup can stop early, but phase selection must see
+    // all the work already scheduled, even in later slots.
+    WindPool patches;
+    patches.period = patches.size = 3;
+    for (u32 i = 0; i < patches.size; ++i) {
+        patches.slots[i].base = 1000 + i * 128;
+        patches.slots[i].capacity = 128;
+    }
+    for (u32 n : {1, 3, 4, 5, 6, 7}) {
+        w.frame = n;
+        w.time = Clock::time_point{} + std::chrono::milliseconds(16 * n);
+        w.jobs.clear();
+        w.queued = w.triangles = 0;
+        for (u32 i = 0; i < patches.size; ++i) {
+            w.source.offset = 1024 * (n == 1 ? i : 2 - i);
+            require(patches.schedule(mesh, 120, 512, 512), "returning wind patch declined");
+        }
+        require(w.queued == (n <= 3 ? 360u : 120u), "returning wind patches update together");
+        patches.recorded(w);
+    }
 }
 
 void checkPassSelection() {
