@@ -110,6 +110,8 @@ Two settings let you compare the lighting at launch. In the title cave, four add
 
 On cards with at least 20 GB of VRAM, BG3PT spreads ray-traced grass updates across three frames. The blades you see still animate every frame. If shadows lag behind the grass, try `BG3PT_WIND_FRAMES=1`. Set it to `0` to free the extra grass buffers on the next launch.
 
+For regular play with the default light sampling settings, BG3PT uses a specialized version of the main lighting shader. If you see a difference after updating, try `BG3PT_SPECIALIZE_RESOLVE=0` before launch. This keeps the same light samples and switches back to the general shader. Diagnostic modes, custom sampling budgets and areas with extra spherical emitters use the general shader automatically.
+
 An optional frame limiter is available when replacement is active. Set `BG3PT_FRAME_LIMIT` to a positive integer in FPS before launch, or put a rate in a file named `limit` next to `mode`. Use 0 for uncapped rendering, the default. The file overrides the launch setting and persists until you remove it. Changes take effect after up to 32 frames outside timed runs.
 
 On Linux the launcher checks the CPU affinity it inherited. When all CPUs are available and the processor has a distinct high-capacity L3 cache, BG3PT lets the game threads share the cores attached to that cache. Look for `CPU affinity policy=cache` in the log. This helped with contention on our Ryzen 9 9950X3D. Set `BG3PT_CPU_AFFINITY=game` to leave BG3's assignments alone. Set it to `inherit` to let the workers use the launcher's original CPU set. These options only affect threads of the launched game.

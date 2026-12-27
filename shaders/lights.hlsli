@@ -143,7 +143,7 @@ struct Incident {
 // their separate surface and participating-medium shadow controls. A
 // shadowing source only ever uses visibility from the ray-traced scene.
 float shadowStrength(uint flags,float weight,bool volume) {
-    if(params.mode==12)return 1;
+    if(lightingMode()==12)return 1;
     return (flags&(volume?2u:1u))?saturate(weight):0;
 }
 // A positive bias mixes an inverse-square lamp with a constant fill.
@@ -153,7 +153,7 @@ float shadowStrength(uint flags,float weight,bool volume) {
 // Pure inverse-square lights remain fully occluded behind walls.
 float lampShadowWeight(Light l,float invR2,bool volume) {
     float linked=shadowStrength(l.shadowFlags,l.shadowWeight,volume);
-    if(l.bias<0 || params.mode==13)return linked;
+    if(l.bias<0 || lightingMode()==13)return linked;
     if(l.bias==0)return 1;
     return lerp(1,linked,l.bias/(4*invR2+l.bias));
 }
@@ -170,7 +170,7 @@ float strandVisibility(Surface s,float3 l,float lengthToLight,float fixture) {
     ray.TMin=offset*.5;
     ray.TMax=max(offset,lengthToLight-2*offset);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(scene,RAY_FLAG_NONE,params.mode==11?3:7,ray);
+    q.TraceRayInline(scene,RAY_FLAG_NONE,lightingMode()==11?3:7,ray);
     float span=0;
     while(q.Proceed()){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
@@ -197,7 +197,7 @@ float strandVisibility(Surface s,float3 l,float lengthToLight,float fixture) {
 #endif
 float localVisibility(Surface s,float3 l,float distance,float fixture=0) {
 #ifdef BG3PT_FIBER
-    [branch] if(s.kind==5 && params.mode!=12)return strandVisibility(s,l,distance,fixture);
+    [branch] if(s.kind==5 && lightingMode()!=12)return strandVisibility(s,l,distance,fixture);
 #endif
     return unblocked(s,l,distance,false,fixture)?1:0;
 }

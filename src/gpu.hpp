@@ -77,7 +77,8 @@ struct Kernel {
     Kernel(const Kernel&) = delete;
     ~Kernel();
     bool create(const char* name, std::initializer_list<VkDescriptorType> bindings, u32 bytes = 0,
-                VkDescriptorSetLayout textures = VK_NULL_HANDLE, std::span<const u32> linked = {});
+                VkDescriptorSetLayout textures = VK_NULL_HANDLE, std::span<const u32> linked = {},
+                const VkSpecializationInfo* specialization = nullptr);
     void bind(VkCommandBuffer cb, std::span<const Arg> inputs, const void* push = nullptr) const;
     void run(VkCommandBuffer cb, u32 gx, u32 gy, u32 gz, std::span<const Arg> inputs,
              const void* push = nullptr) const;

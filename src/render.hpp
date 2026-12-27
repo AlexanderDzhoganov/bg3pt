@@ -177,7 +177,8 @@ struct Restir {
     };
     Device& d;
     Kernel giPrepare{d}, giFinish{d};
-    Kernel indirect{d}, resolve{d}, refine{d}, continuation{d}, volume{d}, volumeFilter{d}, emitters{d};
+    Kernel indirect{d}, resolve{d}, resolveFull{d}, refine{d}, continuation{d};
+    Kernel volume{d}, volumeFilter{d}, emitters{d};
     std::shared_ptr<MediumField> fogField;
     Kernel volumeGI{d}, volumeSmooth{d}, volumeMedium{d};
     std::shared_ptr<GpuImage> fogMaterial;
@@ -237,6 +238,12 @@ struct Restir {
     bool queueGI = envInt("BG3PT_QUEUE_GI", 1) != 0;
     bool hasGIQueue{};
     bool create(u32 w, u32 h, bool performance = false);
+    const Kernel& resolveKernel(int mode, u32 rig) const {
+        // Match standardResolve in scene, direct and area. Keep custom
+        // budgets and supplementary emitters on the dynamic path.
+        const bool standard = mode == 8 && !rig && candidates == 4 && spatial == 1;
+        return standard && resolveFull.pipeline ? resolveFull : resolve;
+    }
     bool prepareMedium(Command&);
     bool fog(Command&, Geometry&);
     bool assign(Command&);

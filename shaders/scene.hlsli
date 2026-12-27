@@ -23,6 +23,14 @@ struct Constants {
 #else
 [[vk::push_constant]] ConstantBuffer<Constants> params;
 #endif
+// Only the primary resolve can opt into this pipeline. Other passes
+// and the fallback use the live push constants for every setting.
+#ifdef BG3PT_SPECIALIZE_RESOLVE
+[[vk::constant_id(0)]] const bool standardResolve=false;
+#else
+static const bool standardResolve=false;
+#endif
+uint lightingMode(){return standardResolve?8u:params.mode;}
 [[vk::binding(0)]] ConstantBuffer<Lighting> world;
 [[vk::binding(1)]] ConstantBuffer<Camera> cam;
 [[vk::binding(2)]] ConstantBuffer<Viewport> viewport;
@@ -193,7 +201,7 @@ Hit intersect(float3 origin,float3 direction,float limit,uint flags=RAY_FLAG_NON
     ray.TMin=0.001;
     ray.TMax=max(0.001,limit);
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(scene,flags,params.mode==11?3:7,ray);
+    q.TraceRayInline(scene,flags,lightingMode()==11?3:7,ray);
     CHECK_CUTOUT(q,ray,params.size)
     Hit h;
     h.distance=65504;
@@ -230,7 +238,7 @@ bool unblocked(Surface s,float3 direction,float lengthToLight,bool solar=false,f
     ray.TMin=offset*0.5;
     ray.TMax=max(offset,lengthToLight-2*offset);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(scene,RAY_FLAG_NONE,params.mode==11?3:(solar?15:7),ray);
+    q.TraceRayInline(scene,RAY_FLAG_NONE,lightingMode()==11?3:(solar?15:7),ray);
     // A lantern cover can sit inside the emitter. Keep the whole ray
     // for solid geometry and at least its near half for cutouts.
     float limit=max(ray.TMax*.5,ray.TMax-fixture);

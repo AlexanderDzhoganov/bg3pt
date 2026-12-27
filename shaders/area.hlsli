@@ -93,7 +93,7 @@ float3 colonyEmission(uint i){
 }
 Lobes areaLighting(Surface s,bool medium,float3 forward,float g,inout uint rng,bool secondary=false) {
     Lobes dark=(Lobes)0;
-    if(params.mode==10 || !((params.flags>>10)&0xfffffu))return dark;
+    if(standardResolve || params.mode==10 || !((params.flags>>10)&0xfffffu))return dark;
     bool forge=inForge(),colony=inColony();
     if(!forge && !colony && !inMenuSet())return dark;
     float zone=1;

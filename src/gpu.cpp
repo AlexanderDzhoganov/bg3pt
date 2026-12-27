@@ -172,7 +172,8 @@ std::vector<u32> loadShader(const char* name) {
     return code;
 }
 bool Kernel::create(const char* name, std::initializer_list<VkDescriptorType> bindings, u32 bytes,
-                    VkDescriptorSetLayout textures, std::span<const u32> linked) {
+                    VkDescriptorSetLayout textures, std::span<const u32> linked,
+                    const VkSpecializationInfo* specialization) {
     if (set || bindings.size() > limit || !d.vk.CmdPushDescriptorSetKHR)
         return false;
     std::vector<u32> loaded;
@@ -215,6 +216,7 @@ bool Kernel::create(const char* name, std::initializer_list<VkDescriptorType> bi
     ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     ci.stage.module = m;
     ci.stage.pName = "main";
+    ci.stage.pSpecializationInfo = specialization;
     auto result = d.vk.CreateComputePipelines(d.handle, nullptr, 1, &ci, nullptr, &pipeline);
     d.vk.DestroyShaderModule(d.handle, m, nullptr);
     return ok(result, name);

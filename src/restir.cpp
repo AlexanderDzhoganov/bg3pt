@@ -534,6 +534,14 @@ bool Restir::create(u32 w, u32 h, bool performance) {
         !refine.create("refine", resolveBindings, sizeof(Push)) ||
         !continuation.create("continuation", resolveBindings, sizeof(Push)))
         return false;
+    // Specializing the ordinary play path lets the driver drop the
+    // diagnostic views and the three location-specific emitter sets.
+    const VkBool32 standard = VK_TRUE;
+    const VkSpecializationMapEntry entry{0, 0, sizeof(standard)};
+    const VkSpecializationInfo specialization{1, &entry, sizeof(standard), &standard};
+    if (envInt("BG3PT_SPECIALIZE_RESOLVE", 1) &&
+        !resolveFull.create("resolve", resolveBindings, sizeof(Push), VK_NULL_HANDLE, {}, &specialization))
+        log("Using dynamic lighting resolve for all modes");
     const std::initializer_list<VkDescriptorType> fogLayout{
         UBO,        UBO,  UBO,       UBO,  SSBO,  SSBO, SSBO, SSBO,       SSBO,     ReadImage,
         WriteImage, SSBO, ReadImage, SSBO, Scene, SSBO, SSBO, WriteImage, ReadImage};
@@ -577,10 +585,10 @@ bool Restir::create(u32 w, u32 h, bool performance) {
     width = w;
     height = h;
     log("ReSTIR DI %ux%u GI %ux%u history=%llu MiB spatial=%u local=%u edgeReuse=%u roulette=%u "
-        "sampleGlossy=%u queueGI=%u",
+        "sampleGlossy=%u queueGI=%u specializedResolve=%u",
         w, h, tilesX, tilesY, id((history[0].direct.size + history[0].indirect.size) >> 19), spatial,
         candidates, u32(edgeReuse), u32(multiBounce && roulette), u32(sampleGlossy),
-        u32(hasGIQueue && queueGI));
+        u32(hasGIQueue && queueGI), u32(resolveFull.pipeline != VK_NULL_HANDLE));
     return true;
 }
 void Restir::rememberSky(Command& c) {
@@ -1133,7 +1141,7 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
         VkDescriptorImageInfo{linearClamp, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED},
         old.indirect,
         v.fiber};
-    resolve.run(cb, groups(width, 8), groups(height, 8), 1, resolveArgs, &p);
+    resolveKernel(mode, rig).run(cb, groups(width, 8), groups(height, 8), 1, resolveArgs, &p);
     if (timing)
         d.trace.stamp(d, c, GpuPass::Resolve, false);
     if (c.trace)

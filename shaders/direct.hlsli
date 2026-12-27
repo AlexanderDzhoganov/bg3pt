@@ -11,16 +11,18 @@ void reuseDI(inout DI r,Surface s,Cell c,uint tag,int2 p,uint cap,inout uint rng
 }
 Lobes directLighting(Surface s,uint2 pixel,inout uint rng) {
     Cell c=cellAt(pixel,s.depth);
-    DI r=initialDI(s,c,params.candidates,rng);
+    uint budget=standardResolve?4u:params.candidates;
+    uint spatial=standardResolve?1u:params.spatial;
+    DI r=initialDI(s,c,budget,rng);
     // If every local emitter is in the new reservoir, the selection
     // already follows the full target distribution. Reusing an older
     // subset adds no coverage and can carry stale support across a change.
-    bool sampled=c.count>params.candidates;
+    bool sampled=c.count>budget;
     uint tag=sampled?directTag(c,s):0;
     if(params.history!=0 && tag!=0) {
         int2 p=previousPixel(pixel);
         reuseDI(r,s,c,tag,p,10,rng);
-        [loop] for(uint j=0;j<params.spatial;++j) {
+        [loop] for(uint j=0;j<spatial;++j) {
             int2 offset=int2(round(uniformDisk(random2(rng))*8));
             reuseDI(r,s,c,tag,p+offset,3,rng);
         }

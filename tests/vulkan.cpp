@@ -6879,6 +6879,44 @@ int main() try {
         scene.refitQuality();
         scene.stageQueries();
         scene.plane(4, 100);
+        if (envInt("BG3PT_SPECIALIZE_RESOLVE", 1)) {
+            // Replay full lighting through the fallback with the same
+            // random sequence, empty history and receiver geometry.
+            auto& light = scene.restir;
+            require(light.resolveFull.pipeline && light.resolve.pipeline &&
+                        light.resolveFull.pipeline != light.resolve.pipeline,
+                    "lighting resolve pipelines");
+            auto budget = light.candidates, neighbors = light.spatial;
+            light.candidates = 4;
+            light.spatial = 1;
+            require(&light.resolveKernel(8, 0) == &light.resolveFull &&
+                        &light.resolveKernel(6, 0) == &light.resolve &&
+                        &light.resolveKernel(8, 1024) == &light.resolve,
+                    "lighting resolve selection");
+            light.spatial = 0;
+            require(&light.resolveKernel(8, 0) == &light.resolve, "ignored spatial budget");
+            light.spatial = 1;
+            light.candidates = 2;
+            require(&light.resolveKernel(8, 0) == &light.resolve, "ignored local budget");
+            light.candidates = 4;
+            scene.cell[1] = 2;
+            auto previous = light.previous;
+            scene.render(8);
+            auto pixels = static_cast<const u32*>(scene.readback.ptr);
+            std::vector<u32> first(pixels, pixels + w * h);
+            require(scene.average() > 0, "empty full lighting result");
+            --light.pass;
+            --scene.camera.frame;
+            light.previous = previous;
+            Kernel saved{fixture.d};
+            std::swap(saved.pipeline, light.resolveFull.pipeline);
+            scene.render(8);
+            std::swap(saved.pipeline, light.resolveFull.pipeline);
+            light.candidates = budget;
+            light.spatial = neighbors;
+            for (u32 j = 0; j < w * h; ++j)
+                require(pixels[j] == first[j], "specialized lighting differs from dynamic mode 8");
+        }
         for (int i : {0, 1, 2}) {
             scene.cell[1] = i;
             scene.render(6, 8);

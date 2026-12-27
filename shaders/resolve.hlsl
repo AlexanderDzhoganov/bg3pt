@@ -1,3 +1,4 @@
+#define BG3PT_SPECIALIZE_RESOLVE
 #include "resolve_io.hlsli"
 [[vk::binding(30)]] StructuredBuffer<PackedGI> previousGI;
 
@@ -134,29 +135,29 @@ void main(uint2 pixel:SV_DispatchThreadID) {
     float3 diff=0,spec=0;
     float hit=65504;
     bool background=sky(s);
-    if(background||s.kind==1||params.mode==14){
+    if(background||s.kind==1||lightingMode()==14){
         nextDI[idx]=uint4(0,0,0,0);
     }else{
         Lobes di=directLighting(s,pixel,rng);
         Lobes gi=(Lobes)0;
-        if(params.mode!=6 && params.mode!=9 && params.mode!=10)gi=indirectLighting(s,pixel,hit,rng);
-        if(params.mode==7)di=(Lobes)0;
+        if(lightingMode()!=6 && lightingMode()!=9 && lightingMode()!=10)gi=indirectLighting(s,pixel,hit,rng);
+        if(lightingMode()==7)di=(Lobes)0;
         float3 T;
         float3 haze=airLookup(pixel,s.depth,T);
         diff=(di.diffuse+gi.diffuse)*T+haze;
         spec=(di.specular+gi.specular)*T;
         // The engine applies skin reflectance after its separable SSS pass.
         if(s.kind==3)diff/=max(0.015,s.diffuse);
-        if(params.mode==6 && s.rough<0.26 && (params.flags&1)){
+        if(lightingMode()==6 && s.rough<0.26 && (params.flags&1)){
             hit=intersect(s.p+s.n*offsetFor(s.p),reflect(-s.v,s.n),350).distance;
         }
     }
-    if(params.mode==9) {
+    if(lightingMode()==9) {
         Cell c=cellAt(pixel,s.depth);
         spec=float3(c.points,c.spots,c.count-c.points-c.spots)*0.18;
         diff=0;
     }
-    if(params.mode==10 && !background){
+    if(lightingMode()==10 && !background){
         RayDesc shadow;
         float eps=offsetFor(s.p);
         shadow.Origin=s.p+s.n*eps;

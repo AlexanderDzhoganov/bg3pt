@@ -490,6 +490,25 @@ The same 2560 × 1440 test with 3 × 3 pilots and sampled glossy paths gave the 
 
 Empty cells were slightly slower. Savings were largest for long lists. In snapshots from the game, about 87% of the sampled receivers in the Devil’s Fee and Undercity views had at least six local lights. The Wreck view had about 9%. These snapshots tell us where the change can matter. They do not predict the change in frame rate.
 
+### Specializing the main lighting shader
+
+When starting the renderer, BG3PT asks Vulkan to compile an extra version of the lighting resolve with full lighting, four local light proposals and one spatial neighbour. This lets the driver remove diagnostic views and branches for additional emitters. Custom budgets, diagnostics and views with those emitters still use the general pipeline. It also serves as the fallback if the specialized pipeline fails to compile. Set `BG3PT_SPECIALIZE_RESOLVE=0` to skip the extra compilation.
+
+The Vulkan test replays the same random sequence with empty history and two local lights. The two paths produced identical output bits for every pixel on the RTX 4090 and RTX 3090 in that test.
+
+These RTX 4090 timings use the same build with specialization off and on, at 2560 × 1440 with 3 × 3 pilots and sampled glossy paths. Each configuration covers two surface layouts and three visibility cases. Each run measured 84 frames after warmup. We took the median of the runs for each case, then averaged the six cases. There were two runs per case for 0–2 lights and three for 3–9 lights.
+
+| Lights per cell | General resolve | Specialized resolve | Lighting before | Lighting after | Lighting change |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.3353 ms | 0.3282 ms | 0.4648 ms | 0.4577 ms | -1.51% |
+| 1 | 0.4514 ms | 0.4339 ms | 0.5901 ms | 0.5734 ms | -2.83% |
+| 2 | 0.5057 ms | 0.4864 ms | 0.6477 ms | 0.6294 ms | -2.82% |
+| 3 | 0.5173 ms | 0.4978 ms | 0.6638 ms | 0.6436 ms | -3.04% |
+| 4 | 0.5158 ms | 0.4997 ms | 0.6607 ms | 0.6452 ms | -2.35% |
+| 9 | 0.7116 ms | 0.6815 ms | 0.8594 ms | 0.8290 ms | -3.54% |
+
+These are synthetic GPU times for lighting alone. They exclude scene construction, Ray Reconstruction and the rest of the game.
+
 ### Ray Reconstruction on Linux
 
 The [standalone NGX test](build.md#isolating-ray-reconstruction) used the game's Linux client and synthetic guides on the RTX 4090. The output was 3840 × 2160. The table shows two GPU medians per preset, once in each test order. Each run discarded 40 warmup frames and measured 378 Quality frames or 248 DLAA frames. The preset numbers are the [NVIDIA SDK hints](https://github.com/NVIDIA/DLSS/blob/v310.9.16/include/nvsdk_ngx_defs_dlssd.h).
