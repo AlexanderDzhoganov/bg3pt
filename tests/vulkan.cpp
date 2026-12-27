@@ -7301,6 +7301,31 @@ void benchmarkGeometry(SceneTest& scene, u32 rounds) {
     require(!errors, "geometry validation errors");
 }
 
+void checkResolve(SceneTest& scene) {
+    auto& light = scene.restir;
+    require(&light.resolveKernel(8, 0) == &light.resolveFull, "missing tiled resolve");
+    scene.cell[1] = 2;
+    auto previous = light.previous;
+    scene.render(8);
+    auto pixels = static_cast<const u32*>(scene.readback.ptr);
+    auto direct = static_cast<const u32*>(scene.reservoir.ptr);
+    std::vector<u32> first(pixels, pixels + w * h);
+    std::vector<u32> ids(direct, direct + 4 * w * h);
+    require(scene.average() > 0, "empty full lighting result");
+    --light.pass;
+    --scene.camera.frame;
+    light.previous = previous;
+    Kernel saved{scene.d};
+    std::swap(saved.pipeline, light.resolveFull.pipeline);
+    scene.render(8);
+    std::swap(saved.pipeline, light.resolveFull.pipeline);
+    require(std::equal(first.begin(), first.end(), pixels),
+            "specialized lighting differs from dynamic mode 8");
+    require(std::equal(ids.begin(), ids.end(), direct), "specialized resolve changed DI reservoirs");
+    std::cout << "lighting resolve matches dynamic at " << light.strideX << "x" << light.strideY
+              << " stride on " << w << "x" << h << "\n";
+}
+
 double reference(int count) {
     // Integrate all delta lights on the unoccluded plane in double precision.
     constexpr double pi = 3.141592653589793;
@@ -7352,6 +7377,24 @@ int main() try {
             w = 2560;
             h = 1440;
         }
+        if (!frames && !envInt("BG3PT_BENCHMARK_GEOMETRY") && !envInt("BG3PT_TEST_LAYER") &&
+            envInt("BG3PT_SPECIALIZE_RESOLVE", 1)) {
+            // Several complete 64x256 blocks and partial groups on both
+            // axes. Check the lit pixels and all DI reservoir words.
+            auto oldWidth = w, oldHeight = h;
+            w = 197;
+            h = 531;
+            {
+                SceneTest tiled(fixture);
+                tiled.init();
+                tiled.plane(4, 100);
+                tiled.restir.candidates = 4;
+                tiled.restir.spatial = 1;
+                checkResolve(tiled);
+            }
+            w = oldWidth;
+            h = oldHeight;
+        }
         SceneTest scene(fixture);
         if (int rounds = std::clamp(envInt("BG3PT_BENCHMARK_GEOMETRY"), 0, 24)) {
             scene.init(512 * 1024);
@@ -7397,25 +7440,9 @@ int main() try {
             light.candidates = 2;
             require(&light.resolveKernel(8, 0) == &light.resolve, "ignored local budget");
             light.candidates = 4;
-            scene.cell[1] = 2;
-            auto previous = light.previous;
-            scene.render(8);
-            auto pixels = static_cast<const u32*>(scene.readback.ptr);
-            std::vector<u32> first(pixels, pixels + w * h);
-            require(scene.average() > 0, "empty full lighting result");
-            --light.pass;
-            --scene.camera.frame;
-            light.previous = previous;
-            Kernel saved{fixture.d};
-            std::swap(saved.pipeline, light.resolveFull.pipeline);
-            scene.render(8);
-            std::swap(saved.pipeline, light.resolveFull.pipeline);
+            checkResolve(scene);
             light.candidates = budget;
             light.spatial = neighbors;
-            for (u32 j = 0; j < w * h; ++j)
-                require(pixels[j] == first[j], "specialized lighting differs from dynamic mode 8");
-            std::cout << "lighting resolve matches dynamic at " << light.strideX << "x" << light.strideY
-                      << " stride\n";
         }
         for (int i : {0, 1, 2}) {
             scene.cell[1] = i;

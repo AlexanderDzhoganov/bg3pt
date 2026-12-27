@@ -126,8 +126,23 @@ Lobes indirectLighting(Surface s,uint2 pixel,out float distance,inout uint rng) 
     return reused;
 }
 
+// Process full 8-by-32 blocks of workgroups together. Nearby rays then
+// visit nearby geometry and material data. Preserve lane coordinates and
+// leave partial blocks alone, including any threads past the viewport.
+uint2 resolvePixel(uint2 launch) {
+    if(!standardResolve)return launch;
+    uint2 group=launch>>3;
+    uint2 full=(params.size>>3)&~uint2(7,31);
+    if(any(group>=full))return launch;
+    uint i=(group.y&31)*full.x+group.x;
+    uint2 block=uint2((i>>8)<<3,group.y&~31u);
+    uint2 local=uint2(i&7,(i>>3)&31);
+    return ((block+local)<<3)|(launch&7);
+}
+
 [numthreads(8,8,1)]
-void main(uint2 pixel:SV_DispatchThreadID) {
+void main(uint2 launch:SV_DispatchThreadID) {
+    uint2 pixel=resolvePixel(launch);
     if(any(pixel>=params.size))return;
     uint idx=pixel.y*params.size.x+pixel.x;
     uint rng=hash32(idx+hash32(params.frame));

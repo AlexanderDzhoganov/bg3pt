@@ -621,6 +621,24 @@ In the game, one 60-second turn through [Bloomridge Park](#bloomridge-park-at-4k
 
 In the same run, 219 of 3,811 GPU completion intervals exceeded the benchmark’s 16.67 ms threshold. The renderer rebuilt geometry after a visibility change in 364 intervals. Of those, 98 exceeded the threshold, with a median of 16.30 ms and a p99 of 17.93 ms across all 364. Another 50 intervals included a periodic refresh, with seven over the threshold. These counts include the rest of the frame. The [benchmark report](build.md) separates rebuild causes so each group can be compared under the same camera movement.
 
+### Keeping nearby rays together
+
+The standard lighting resolve now visits complete blocks of 8 × 32 workgroups together. Each group shades 8 × 8 pixels. The [workgroup ordering technique described by NVIDIA](https://developer.nvidia.com/blog/optimizing-compute-shaders-for-l2-locality-using-thread-group-id-swizzling/) can improve cache reuse. Only the order changes. Pixel coordinates still determine the random seed, pilot location and history address. Partial blocks at the screen edges retain their original order.
+
+We compared both orders in one experimental build on an RTX 4090 in Bloomridge Park at 4K DLSS Quality. Each row is a 32-second camera turn. The middle comparison used shorter blocks, 8 × 16 workgroups. The first and last runs used the original order.
+
+| Order | Frames | Median resolve | Median Ray Reconstruction | FPS | Lowest host 1 s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original | 1,900 | 2.553 ms | 3.818 ms | 59.35 | 40 |
+| 8 × 32 | 1,971 | 2.480 ms | 3.819 ms | 61.58 | 43 |
+| 8 × 16 | 1,925 | 2.489 ms | 3.818 ms | 60.13 | 45 |
+| 8 × 32 | 1,663 | 2.478 ms | 3.812 ms | 51.95 | 35 |
+| Original | 1,499 | 2.551 ms | 3.801 ms | 46.83 | 28 |
+
+The 8 × 32 layout saved about **0.07 ms in the resolve** on both passes. Overall FPS varied substantially. The median gap before the first timed stage grew from 0.51 ms in the first run to 4.38 ms in the last. None of the runs maintained 60 FPS for every second.
+
+An additional Vulkan test compares a 197 × 531 image and all four words of every direct-light reservoir against the general resolve. This viewport includes six complete blocks and partial workgroups on both axes. Both 2 × 2 and 3 × 3 GI strides matched bit for bit on a Linux RTX 3090.
+
 ### Ray Reconstruction on Linux
 
 The [standalone NGX test](build.md#isolating-ray-reconstruction) used the game's Linux client and synthetic guides on the RTX 4090. The output was 3840 × 2160. The table shows two GPU medians per preset, once in each test order. Each run discarded 40 warmup frames and measured 378 Quality frames or 248 DLAA frames. The preset numbers are the [NVIDIA SDK hints](https://github.com/NVIDIA/DLSS/blob/v310.9.16/include/nvsdk_ngx_defs_dlssd.h).
