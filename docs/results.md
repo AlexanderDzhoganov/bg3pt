@@ -13,6 +13,14 @@ Two isolated Linux tests crashed at the title screen before loading a save. Both
 
 The logs show CPU calls to NGX. A successful return does not confirm that the GPU finished the recorded commands. The layer now logs the first Vulkan error it sees during command buffer recording, submission, waits or presentation, including a later device loss. Ordinary timeouts, an unsignaled fence and an out-of-date swapchain do not trigger this message.
 
+### Ray Reconstruction startup
+
+In a 4K DLAA title-screen test on the RTX 4090, BG3 created Super Resolution (SR) on a transfer-only queue. Creating Ray Reconstruction (RR) there as well caused four additional [Vulkan barrier errors](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdPipelineBarrier.html) (02815, 02816, 02819 and 02820). BG3PT now saves the requested device and parameters and creates RR on the command buffer of the first successful SR evaluation. The engine keeps rendering until RR has its inputs. An old feature finishing after a resize cannot reactivate the previous resolution.
+
+The retest reached the cave menu, recorded over 1,200 RR evaluations and exited normally. All four additional errors were gone. The five remaining message IDs also appeared in the stock game, with matching messages after removing object handles. Validation logged at most two instances of each ID. This test does not establish a cause for the crashes above.
+
+One validation run showed stretched geometry in the cave menu. The distortion was still visible after switching to the engine renderer in the same process. A separate stock run with validation and a fresh run of the same BG3PT binary without validation both showed the expected scene. The latter recorded over 1,200 RR evaluations and exited normally. The cause of the distortion is still open.
+
 ### Forward material cache
 
 The Linux linker test processed the same 49 captured game materials in one thread, with final SPIR-V validation on every path. All six runs produced the same per-material checksums.
@@ -677,6 +685,16 @@ The [standalone NGX test](build.md#isolating-ray-reconstruction) used the game's
 | D (4) | 3.95 / 3.96 ms | 9.20 / 9.18 ms |
 
 The default had the lowest median at both input resolutions. All runs returned the expected constant color to within 0.00115 per channel and completed NGX shutdown. These numbers measure the cost of the adapter and reconstruction in isolation. Real game frames include other work and can have different GPU clock speeds. The flat input cannot measure fine detail, ghosting or flicker.
+
+A second series using the updated startup sequence ran in both orders. Each number below is the mean of two run medians. Each run skipped 40 warmup frames and measured 198 Quality frames or 128 DLAA frames. Validation was off for the timings.
+
+| Preset | 4K Quality | 4K DLAA |
+| --- | ---: | ---: |
+| F | 3.79 ms | 8.13 ms |
+| E | 3.86 ms | 9.33 ms |
+| D | 3.93 ms | 9.48 ms |
+
+With both the driver’s built-in RR library (310.9.0) and [the Linux RR library from NVIDIA’s SDK](https://github.com/NVIDIA/DLSS/releases/tag/v310.9.16), Vulkan validation reported two image layout errors (09600) during the first F evaluation at both resolutions in the standalone test. The images were internal to RR. The errors also reproduced with the earlier creation order. Neither the standalone tests with D and E nor the 4K DLAA game test above showed the layout errors. F remains the default. To compare E on Linux, set `BG3PT_RR_PRESET=5` for one launch.
 
 ### Rivington at 4K Quality
 

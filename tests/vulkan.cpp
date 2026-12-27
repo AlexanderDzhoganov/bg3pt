@@ -1987,7 +1987,9 @@ struct SceneTest {
     void resize() {
         Renderer r{d};
         Command recorded{};
-        auto epoch = r.resolution(96, 64, true);
+        auto pending = r.resolution(0, 0, false);
+        require(!r.inputSize && !r.useRR && !r.enabled, "premature RR activation");
+        auto epoch = r.resolution(96, 64, true, 96, 64, pending);
         require(r.matches(96, 64) && r.useRR, "input extent");
         r.active = std::make_shared<Targets>(d);
         require(r.active->guides.create(96, 64), "resize resource");
@@ -1995,6 +1997,7 @@ struct SceneTest {
         recorded.retain(r.active);
         std::weak_ptr<Targets> old = r.active;
         auto next = r.resolution(128, 96, true);
+        require(!r.resolution(96, 64, true, 96, 64, pending), "stale RR activation");
         r.disable(epoch);
         require(r.matches(128, 96) && !r.active && r.useRR && !r.enabled, "out-of-order feature release");
         require(!old.expired() && recorded.targets.size() == 1, "premature release");

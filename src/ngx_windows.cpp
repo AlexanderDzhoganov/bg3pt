@@ -7,36 +7,24 @@
 namespace pt::ngx {
 namespace {
 Api functions;
-decltype(&NVSDK_NGX_VULKAN_CreateFeature) create0{};
-decltype(&NVSDK_NGX_VULKAN_CreateFeature1) create1{};
 thread_local bool internal{};
-thread_local VkDevice explicitDevice{};
 struct Call {
     Call() { internal = true; }
-    ~Call() {
-        internal = false;
-        explicitDevice = nullptr;
-    }
+    ~Call() { internal = false; }
 };
 
-Result NVSDK_CONV invoke(VkCommandBuffer cb, NVSDK_NGX_Feature f, Params* p, Handle** h) {
-    if (explicitDevice && create1)
-        return create1(explicitDevice, cb, f, p, h);
-    return create0(cb, f, p, h);
-}
 Result NVSDK_CONV createHook(VkCommandBuffer cb, NVSDK_NGX_Feature f, Params* p, Handle** h) {
     if (internal)
-        return create0(cb, f, p, h);
+        return functions.create(cb, f, p, h);
     Call scope;
     return create(cb, f, p, h);
 }
 Result NVSDK_CONV createDeviceHook(VkDevice device, VkCommandBuffer cb, NVSDK_NGX_Feature f, Params* p,
                                    Handle** h) {
     if (internal)
-        return create1(device, cb, f, p, h);
+        return functions.create1(device, cb, f, p, h);
     Call scope;
-    explicitDevice = device;
-    return create(cb, f, p, h);
+    return create(cb, f, p, h, device);
 }
 Result NVSDK_CONV evaluateHook(VkCommandBuffer cb, const Handle* h, const Params* p,
                                PFN_NVSDK_NGX_ProgressCallback_C callback) {
@@ -112,9 +100,8 @@ void connectWindows() {
             return;
         }
     }
-    create0 = reinterpret_cast<decltype(create0)>(originals[0]);
-    create1 = reinterpret_cast<decltype(create1)>(originals[1]);
-    functions.create = invoke;
+    functions.create = reinterpret_cast<decltype(functions.create)>(originals[0]);
+    functions.create1 = reinterpret_cast<decltype(functions.create1)>(originals[1]);
     functions.evaluate = reinterpret_cast<decltype(functions.evaluate)>(originals[2]);
     functions.release = reinterpret_cast<decltype(functions.release)>(originals[3]);
     if (MH_ApplyQueued() != MH_OK) {

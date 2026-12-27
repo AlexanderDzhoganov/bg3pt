@@ -398,7 +398,7 @@ struct Renderer {
     std::mutex skyMutex;
     bool initialized{};
     explicit Renderer(Device& d) : d(d) { mode = envInt("BG3PT_MODE", 8); }
-    u64 resolution(u32 w, u32 h, bool rr, u32 outputW = 0, u32 outputH = 0);
+    u64 resolution(u32 w, u32 h, bool rr, u32 outputW = 0, u32 outputH = 0, u64 expected = 0);
     void disable(u64 epoch);
     bool matches(u32 w, u32 h) const { return inputSize.load() == ((u64(w) << 32) | h); }
     void beginPass(Command&);

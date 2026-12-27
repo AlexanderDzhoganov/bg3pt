@@ -15,6 +15,8 @@ extern "C" PUBLIC int bg3ptNgxTestFrame(VkCommandBuffer cmd, int checkOnly) {
     const bool quality4k = envInt("BG3PT_TEST_4K_QUALITY") != 0;
     const u32 width = dlaa ? 3840 : quality4k ? 2560 : 1280, height = dlaa ? 2160 : quality4k ? 1440 : 720;
     const u32 targetW = dlaa || quality4k ? 3840 : 1920, targetH = dlaa || quality4k ? 2160 : 1080;
+    if (checkOnly < 0)
+        return !r.inputSize && !r.useRR && !r.rrActive;
     if (checkOnly)
         return c.stats.rr == 1 && c.stats.sr == 0 && r.rrActive && c.stats.width == width &&
                c.stats.height == height && c.stats.outWidth == targetW && c.stats.outHeight == targetH &&

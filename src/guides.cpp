@@ -21,8 +21,11 @@ void Guides::end(VkCommandBuffer cb) {
     for (auto g : {&diffuse, &specular, &normal, &distance})
         g->transition(cb, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
-u64 Renderer::resolution(u32 w, u32 h, bool rr, u32 outputW, u32 outputH) {
+u64 Renderer::resolution(u32 w, u32 h, bool rr, u32 outputW, u32 outputH, u64 expected) {
     std::lock_guard lock(guideMutex);
+    // A previous SR feature may finish its first evaluation after a resize.
+    if (expected && expected != generation)
+        return 0;
     enabled = false;
     useRR = rr;
     rrActive = false;

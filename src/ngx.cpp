@@ -62,13 +62,23 @@ auto resource(const GpuImage& image) {
 }
 constexpr auto missing = NVSDK_NGX_Result_FAIL_FeatureNotFound;
 
+// Keep the device selection of CreateFeature1 across deferred creation,
+// even when a different worker records the evaluation.
+Result createOn(VkDevice device, VkCommandBuffer cb, NVSDK_NGX_Feature f, Params* p, Handle** out) {
+    auto& a = api();
+    if (device && a.create1)
+        return a.create1(device, cb, f, p, out);
+    return a.create ? a.create(cb, f, p, out) : missing;
+}
+
 struct Feature {
     std::weak_ptr<Renderer> owner;
+    VkDevice explicitDevice{};
     u64 generation = 0;
     Params* params{};
     Handle* rr{};
     u32 width{}, height{}, targetW{}, targetH{};
-    int quality{};
+    int quality{}, flags{};
     u64 calls{}, last{}, skipped{};
     int previousMode = -1;
     Clock::time_point time{};
@@ -83,7 +93,9 @@ struct Feature {
             params = nullptr;
         }
     }
-    bool open(VkCommandBuffer cb, const Params* p) {
+    // Copy the creation parameters before the host reuses its SR block.
+    // This stage must not record any commands in BG3's upload buffer.
+    bool prepare(const Params* p) {
         auto& a = api();
         if (!a.allocate || !a.destroy || !a.evaluate || !a.release)
             return false;
@@ -104,11 +116,13 @@ struct Feature {
             } else
                 log("NGX capabilities returned 0x%x", rc);
         }
-        auto rc = a.allocate(&params);
-        if (NVSDK_NGX_FAILED(rc) || !params) {
+        Params* block = nullptr;
+        auto rc = a.allocate(&block);
+        if (NVSDK_NGX_FAILED(rc) || !block) {
             log("RR parameters failed 0x%x", rc);
             return false;
         }
+        params = block;
         // BG3's DLAA path requests a full-resolution input and output
         // but still passes its SR Quality enum. Tell RR about native AA
         // explicitly so it selects the model and user hint for DLAA.
@@ -118,7 +132,7 @@ struct Feature {
                                     int(NVSDK_NGX_PerfQuality_Value_MaxQuality));
         // SR's sharpening bit was retired. Keep the hardware depth, motion
         // vector, scene-referred colour and exposure conventions of the game.
-        int flags = get<int>(p, NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags) & ~(1 << 5);
+        flags = get<int>(p, NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags) & ~(1 << 5);
         set(params, NVSDK_NGX_Parameter_CreationNodeMask, 1u);
         set(params, NVSDK_NGX_Parameter_VisibilityNodeMask, 1u);
         set(params, NVSDK_NGX_Parameter_Width, width);
@@ -135,15 +149,24 @@ struct Feature {
             native ? NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA
                    : NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Quality,
             u32(envInt("BG3PT_RR_PRESET", 6)));
-        rc = a.create(cb, NVSDK_NGX_Feature_RayReconstruction, params, &rr);
+        return true;
+    }
+    void activate(Renderer& r, VkCommandBuffer cb) {
+        if (!params || rr)
+            return;
+        // SR creation can use a transfer-only queue. RR creation records
+        // shader barriers, so append it to the first successful SR dispatch.
+        // Leave the engine renderer active until that dispatch is recorded.
+        auto rc = createOn(explicitDevice, cb, NVSDK_NGX_Feature_RayReconstruction, params, &rr);
         log("NGX RR creation 0x%x %ux%u -> %ux%u quality=%d flags=0x%x", rc, width, height, targetW, targetH,
             quality, flags);
         if (NVSDK_NGX_FAILED(rc) || !rr) {
             rr = nullptr;
             close();
-            return false;
+            log("RR unavailable, keeping the engine renderer");
+            return;
         }
-        return true;
+        generation = r.resolution(width, height, true, targetW, targetH, generation);
     }
     bool run(Renderer& r, VkCommandBuffer cb, const Params* p, bool tracing, Result& result) {
         auto frame = r.d.frame.load() + 1;
@@ -243,10 +266,8 @@ std::shared_ptr<Feature> featureFor(const Handle* h) {
 }
 } // namespace
 
-Result create(VkCommandBuffer cb, NVSDK_NGX_Feature f, Params* p, Handle** h) {
-    if (!api().create)
-        return missing;
-    auto rc = api().create(cb, f, p, h);
+Result create(VkCommandBuffer cb, NVSDK_NGX_Feature f, Params* p, Handle** h, VkDevice device) {
+    auto rc = createOn(device, cb, f, p, h);
     auto w = get<u32>(p, "Width"), height = get<u32>(p, "Height");
     log("NGX create %d returned 0x%x %ux%u -> %ux%u quality=%d flags=0x%x", f, rc, w, height,
         get<u32>(p, "OutWidth"), get<u32>(p, "OutHeight"), get<int>(p, "PerfQualityValue"),
@@ -256,13 +277,12 @@ Result create(VkCommandBuffer cb, NVSDK_NGX_Feature f, Params* p, Handle** h) {
         if (d.renderer) {
             auto& r = *d.renderer;
             auto entry = std::make_shared<Feature>();
+            entry->explicitDevice = device;
             bool request = envInt("BG3PT_RR", 1);
-            bool ready = request && entry->open(cb, p);
-            if (request && !ready)
+            if (request && !entry->prepare(p))
                 log("RR unavailable, keeping the engine renderer");
             entry->owner = d.renderer;
-            entry->generation = r.resolution(request && !ready ? 0 : w, request && !ready ? 0 : height, ready,
-                                             entry->targetW, entry->targetH);
+            entry->generation = request ? r.resolution(0, 0, false) : r.resolution(w, height, false);
             std::lock_guard guard(featuresMutex);
             features[*h] = entry;
         }
@@ -321,6 +341,8 @@ Result evaluate(VkCommandBuffer cb, const Handle* h, const Params* p,
         if (entry)
             ++entry->skipped;
         rc = api().evaluate(cb, h, p, callback);
+        if (entry && d.renderer && NVSDK_NGX_SUCCEED(rc))
+            entry->activate(*d.renderer, cb);
     }
     if (d.renderer)
         d.renderer->rrActive.store(used);

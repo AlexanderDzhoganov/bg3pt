@@ -28,7 +28,7 @@ ctest --test-dir build/rr -R '^ngx$' --output-on-failure
 BG3PT_RR_PRESET=6 BG3PT_TEST_RR_FRAMES=300 ctest --test-dir build/rr -R '^ngx$' -V
 ```
 
-The example requires local SPIRV-Tools development files. Omit `-DBG3PT_SYSTEM_SPIRV=ON` to build the pinned dependency instead. The quick check runs four 4K Quality frames after an initial SR frame. Set `BG3PT_TEST_DLAA=1` for native 4K. The optional timing run warms up for 40 frames, then measures 16 to 2,000 evaluations. GPU timestamp queries surround the adapter and NGX commands. Input clears, output readback, presentation and all game rendering are excluded. Compare [the isolated timings](results.md#ray-reconstruction-on-linux) with real game runs.
+The example requires local SPIRV-Tools development files. Omit `-DBG3PT_SYSTEM_SPIRV=ON` to build the pinned dependency instead. The quick check submits SR creation on its own and verifies that RR is still inactive. It then submits one SR frame and four 4K Quality RR frames. The test uses a compute-capable queue for both submissions. Set `BG3PT_TEST_DLAA=1` for native 4K. The optional timing run warms up for 40 frames, then measures 16 to 2,000 evaluations. GPU timestamp queries surround the adapter and NGX commands. Input clears, output readback, presentation and all game rendering are excluded. Compare [the isolated timings](results.md#ray-reconstruction-on-linux) with real game runs.
 
 ## Portable builds
 

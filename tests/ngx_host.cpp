@@ -301,6 +301,7 @@ struct Host {
         info.ppEnabledExtensionNames = names.data();
         VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         features.features.shaderStorageImageExtendedFormats = VK_TRUE;
+        features.features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
         info.pNext = &features;
         require(layer.device(d, info, features, true) == VK_SUCCESS, "vkCreateDevice");
         d.vk.gipa = layer.api.pfnGetInstanceProcAddr;
@@ -356,6 +357,30 @@ struct Host {
 #else
         check(NVSDK_NGX_VULKAN_CreateFeature(cmd, NVSDK_NGX_Feature_SuperSampling, params, &sr), "SR create");
 #endif
+        auto submitFrame = [&] {
+            require(d.vk.EndCommandBuffer(cmd) == VK_SUCCESS, "end");
+            VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            submit.commandBufferCount = 1;
+            submit.pCommandBuffers = &cmd;
+            require(d.vk.QueueSubmit(queue, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS, "submit");
+            require(vkQueueWaitIdle(queue) == VK_SUCCESS, "idle");
+        };
+        using Input = int (*)(VkCommandBuffer, int);
+        Input input{};
+        if (layer.active && pt::envInt("BG3PT_TEST_RR")) {
+#ifdef _WIN32
+            input = std::bit_cast<Input>(GetProcAddress(layer.library, "bg3ptNgxTestFrame"));
+#else
+            input = std::bit_cast<Input>(dlsym(layer.library, "bg3ptNgxTestFrame"));
+#endif
+            require(input, "Set BG3PT_NGX_TEST_HELPER=ON for the test layer");
+            // The game can submit SR creation separately on a transfer queue.
+            // End the recording here and check before the compute work starts.
+            submitFrame();
+            require(input(cmd, -1), "RR enabled on the SR creation command buffer");
+            require(vkResetCommandPool(d.handle, pool, 0) == VK_SUCCESS, "reset before SR");
+            require(d.vk.BeginCommandBuffer(cmd, &begin) == VK_SUCCESS, "begin SR evaluation");
+        }
         // A frame without the game G-buffer must use the original SR handle.
         Surface color, depth, motion, output;
         color.create(d, cmd, VK_FORMAT_R16G16B16A16_SFLOAT, 0.2f);
@@ -373,23 +398,8 @@ struct Host {
         eval.InPreExposure = 1.f;
         params->Reset();
         check(NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, sr, params, &eval), "SR evaluate");
-        auto submitFrame = [&] {
-            require(d.vk.EndCommandBuffer(cmd) == VK_SUCCESS, "end");
-            VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-            submit.commandBufferCount = 1;
-            submit.pCommandBuffers = &cmd;
-            require(d.vk.QueueSubmit(queue, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS, "submit");
-            require(vkQueueWaitIdle(queue) == VK_SUCCESS, "idle");
-        };
         submitFrame();
-        if (layer.active && pt::envInt("BG3PT_TEST_RR")) {
-            using Input = int (*)(VkCommandBuffer, int);
-#ifdef _WIN32
-            auto input = std::bit_cast<Input>(GetProcAddress(layer.library, "bg3ptNgxTestFrame"));
-#else
-            auto input = std::bit_cast<Input>(dlsym(layer.library, "bg3ptNgxTestFrame"));
-#endif
-            require(input, "Set BG3PT_NGX_TEST_HELPER=ON for the test layer");
+        if (input) {
             int requested = pt::envInt("BG3PT_TEST_RR_FRAMES");
             require(!requested || (requested >= 16 && requested <= 2000),
                     "BG3PT_TEST_RR_FRAMES must be in [16, 2000]");
