@@ -215,6 +215,8 @@ One indirect fog sample covers four columns by four rows and two depth slices. A
 
 The Vulkan regression opens one of the 16 columns at a time, leaving only the nearer depth slice exposed. The old filter dropped history even when the opening stayed in place. The new one keeps it for a stationary opening and rejects it if that opening moves to a different column. It also checks a partial footprint at the viewport edge.
 
+With both slices open, the centre of a 4 × 4 tile sits on a corner shared by four columns. The filter used to check one column and project from that corner. Moving the projection by an eighth of a column could discard the history of a visible shaft or accept light from an adjacent opening. The shader now projects from the centre of the column it tested. It still applies just the motion to the lighting sample. The test checks retention and rejection with a shift on each axis.
+
 ### Partial tiles at the edge of the fog grid
 
 The last indirect tile can be narrower than four columns, shorter than four rows, or only one slice deep. The spacing between tile centres shrinks at that edge. The filter now maps this shorter interval to the distance between two samples in the history texture. A fixed camera no longer pulls light in from the next tile each frame.

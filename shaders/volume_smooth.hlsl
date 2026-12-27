@@ -27,7 +27,9 @@ struct Reprojection { float4 row[12]; };
 bool visiblePoint(uint3 id,inout float3 anchor) {
     uint2 xy=uint2(anchor.xy);
     uint last=uint(round(currentEnd[xy]*255));
-    if(anchor.z<=last+.5)return true;
+    // The full tile centre lies on four column boundaries. Project
+    // from inside the column we tested even if both slices are open.
+    // A small jitter can otherwise land in a blocked neighbour.
     uint z=id.z*2;
     if(last<z){
         uint2 size;

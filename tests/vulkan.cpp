@@ -5304,8 +5304,10 @@ struct SceneTest {
                         apertures.create(2 * pitch, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true),
                     "indirect history depth maps");
             smoothArgs[10] = now;
-            auto reproject = [&](bool visible, bool history, float dx = 0, int here = -1, int before = -1) {
+            auto reproject = [&](bool visible, bool history, float dx = 0, int here = -1, int before = -1,
+                                 int last = 4, float dy = 0) {
                 repro[11][2] = dx / x;
+                repro[11][3] = dy / y;
                 f.begin();
                 clear(field.indirect, {.5f, 0, 0, .5f});
                 if (here < 0) {
@@ -5331,7 +5333,7 @@ struct SceneTest {
                     auto upload = [&](GpuImage& img, u32 offset, int opening) {
                         auto data = static_cast<uint8_t*>(apertures.ptr) + offset;
                         std::fill_n(data, x * y, 0);
-                        data[(4 + opening / 4) * x + 4 + opening % 4] = 4;
+                        data[(4 + opening / 4) * x + 4 + opening % 4] = last;
                         data[x * y - 1] = 4;
                         img.transition(c.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
                         VkBufferImageCopy region{};
@@ -5399,6 +5401,14 @@ struct SceneTest {
                 reproject(true, true, 0, i, i);
                 reproject(true, true, 0, i, i ^ 1);
             }
+            // With both slices visible the geometric centre lies on
+            // the corner of four columns. A sub-column projection shift
+            // should keep testing the interior of the chosen opening.
+            reproject(true, true, -.125f, 10, 10, 5);
+            reproject(true, true, -.125f, 10, 9, 5);
+            reproject(true, true, 0, 10, 10, 5, -.125f);
+            reproject(true, true, 0, 10, 6, 5, -.125f);
+            repro[11][3] = 0;
             f.begin();
             clear(limit, {1, 0, 0, 0});
             f.submit();
