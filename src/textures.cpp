@@ -3,6 +3,7 @@
 #include "mesh.hpp"
 #include "upload.hpp"
 #include <cmath>
+#include <cstddef>
 #include <tuple>
 
 namespace pt {
@@ -1658,7 +1659,10 @@ u32 TextureCache::find(Command& c) {
                 ++batch.skipped;
                 return 0;
             }
-            key = hashBytes(&item.params, 20);
+            // The same pages can supply different cutout silhouettes.
+            // Include the threshold but exclude the chosen slot width.
+            item.params.cutoff = r.masked ? r.virtualCutoff : 0;
+            key = hashBytes(&item.params, offsetof(TextureBatch::Update::Parameters, size));
             for (u64 x : {pi->serial, ai->serial, u64(r.masked)})
                 key = (key ^ x) * 1099511628211ull;
         }

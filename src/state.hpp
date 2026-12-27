@@ -373,7 +373,7 @@ struct Command {
             foliage{};
         bool strands{}, leafAtZero{}, transmission{}, dyed{}, transparent{}, cameraFade{}, extraUV{};
         bool boundsOnly{}, treeCaster{};
-        u32 stone{}, attributeStart{};
+        u32 stone{}, attributeStart{}, virtualCutoff{};
         AlphaSource alphaSource{};
         const AlphaInput* alphaInput{};
         AlphaInput alphaCopy{};

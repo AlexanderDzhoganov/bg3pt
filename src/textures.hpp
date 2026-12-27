@@ -9,7 +9,7 @@ struct TextureBatch {
         VkDescriptorImageInfo page, pool;
         struct Parameters {
             float rect[4];
-            u32 table, size;
+            u32 table, cutoff, size;
         } params;
         u32 slot;
         bool panel{}, foliage{};

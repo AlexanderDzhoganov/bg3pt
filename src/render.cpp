@@ -387,6 +387,22 @@ void Renderer::bind(Command& c, VkPipelineBindPoint point, VkPipeline pipeline) 
         c.raster.dyed = pair(0x9382fd324ef459c8ull, 0x5a560242e2b39426ull);
         c.raster.boundsOnly = pair(0xacab8b5db1936802ull, 0x4b5c3f94454ab097ull);
         c.raster.treeCaster = pair(0x76a60d2af7639975ull, 0xf57e731ab8ff5d33ull);
+        // Tree depth and shadow materials clip at 2/9 or 1/3 alpha.
+        // Match their G-buffer variants too, so a change of visibility
+        // does not change the silhouette used by the ray tracer. The
+        // first opaque 8-bit values are ceil(255 * cutoff).
+        c.raster.virtualCutoff = 0;
+        if (pair(0x2f91b4ee50d8dd13ull, 0xcd91d90db3cb04cfull) ||
+            pair(0xf3c7fc8a8509c18bull, 0x55ea622457971c9eull) ||
+            pair(0x5baf143898c38983ull, 0x034dd939b0628f45ull) ||
+            pair(0xbfa2a4ed38fbb5dcull, 0xe5fd9a34d4c5821cull) ||
+            pair(0xbfa2a4ed38fbb5dcull, 0x174b1303fce86b99ull))
+            c.raster.virtualCutoff = 57;
+        else if (c.raster.treeCaster || pair(0x00113d0ded4d4846ull, 0xf57e731ab8ff5d33ull) ||
+                 pair(0xd2bca007e448fd15ull, 0x05de65cb81e6d672ull) ||
+                 pair(0x5f34bc72c4d5e3e2ull, 0xaac0193f31425875ull) ||
+                 pair(0x5f34bc72c4d5e3e2ull, 0x80c1a413b814b58cull))
+            c.raster.virtualCutoff = 85;
         c.raster.strands = pair(0x71c4d545fbe9ec0aull, 0x135d3f20f9a1f030ull) ||
                            pair(0x3e54034ae387c1beull, 0x3401af28f1664322ull);
         c.raster.leafAtZero = pair(0x82cda852352a6416ull, 0x1595e7f7c27b5b49ull);

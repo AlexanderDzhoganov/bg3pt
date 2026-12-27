@@ -852,6 +852,20 @@ void checkPassSelection() {
     ++shader->hash;
     r.bind(c, VK_PIPELINE_BIND_POINT_GRAPHICS, c.graphics);
     require(!c.raster.treeCaster, "a different wind material was classified as a tree trunk");
+    auto cutoff = [&](Hash vs, Hash fs) {
+        vertex->hash = vs;
+        shader->hash = fs;
+        r.bind(c, VK_PIPELINE_BIND_POINT_GRAPHICS, c.graphics);
+        return c.raster.virtualCutoff;
+    };
+    require(cutoff(0x2f91b4ee50d8dd13ull, 0xcd91d90db3cb04cfull) == 57 &&
+                cutoff(0xf3c7fc8a8509c18bull, 0x55ea622457971c9eull) == 57,
+            "canopy cutoff must agree between shadow and camera draws");
+    require(cutoff(0x76a60d2af7639975ull, 0xf57e731ab8ff5d33ull) == 85 &&
+                cutoff(0xd2bca007e448fd15ull, 0x05de65cb81e6d672ull) == 85,
+            "trunk cutoff must agree between shadow and camera draws");
+    require(!cutoff(0x2f91b4ee50d8dd13ull, 0xf57e731ab8ff5d33ull),
+            "virtual cutoff leaked to an unrelated shader pair");
 }
 VkBool32 VKAPI_CALL report(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT,
                            const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {
@@ -2021,7 +2035,7 @@ struct SceneTest {
         c.csSets = {};
         std::cout << "light culling, media, off-camera sampling and overflow passed\n";
     }
-    void texturedPlane(float cardDepth = 3.f) {
+    void texturedPlane(float cardDepth = 3.f, u32 cutoff = 0, u32 leftAlpha = 0, u32 rightAlpha = 255) {
         // A two-texel virtual texture, transparent on its left half. The
         // physical image is offset one page to the right in a 2-page pool.
         GpuImage page{d}, pool{d};
@@ -2039,8 +2053,8 @@ struct SceneTest {
         require(d.vk.CreateImageView(d.handle, &ci, nullptr, &array) == VK_SUCCESS, "pool view");
         auto data = static_cast<u32*>(stage.ptr);
         data[0] = data[1] = 0xff001111;
-        data[2] = 0x000000ff;
-        data[3] = 0xff00ff00;
+        data[2] = 0x000000ff | (leftAlpha << 24);
+        data[3] = 0x0000ff00 | (rightAlpha << 24);
         Descriptor meta{};
         auto info = static_cast<Vec*>(buffer(meta, 128));
         info[2] = {1, 1, 0, 0};
@@ -2060,7 +2074,7 @@ struct SceneTest {
         batch->updates.push_back({meta.buffer,
                                   page.descriptor(),
                                   {nullptr, array, VK_IMAGE_LAYOUT_GENERAL},
-                                  {{0, 0, 1, 1}, 0, 256},
+                                  {{0, 0, 1, 1}, 0, cutoff, 256},
                                   1});
         geo.textures.upload(f.c);
         float uv[][2] = {{-12, 0}, {13, 0}, {13, 0}, {-12, 0}, {13, 0}, {-12, 0}};
@@ -2082,6 +2096,15 @@ struct SceneTest {
         float left = average(0, w / 2), right = average(w / 2, w);
         std::cout << "texture alpha transparent=" << left << " opaque=" << right << "\n";
         require(fullyLit(left) && right < 0.003f, "virtual texture alpha and UV interpolation");
+        // Trace both sides of each 8-bit boundary, including the
+        // ordinary half-alpha path after a tree material used the slot.
+        for (u32 cutoff : {57u, 85u, 0u}) {
+            const u32 first = cutoff ? cutoff : 128u;
+            texturedPlane(3.f, cutoff, first - 1, first);
+            render(6);
+            require(fullyLit(average(0, w / 2)) && average(w / 2, w) < .003f,
+                    "virtual texture alpha boundary");
+        }
         // A fallen leaf sits a few millimetres above the paving. Treating
         // a depth near the card as proof of coverage casts a solid outline.
         texturedPlane(3.994f);
