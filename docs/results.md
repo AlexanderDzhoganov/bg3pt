@@ -105,7 +105,7 @@ None of the 302,359 well-matched pairs crossed the 40% or 250% thresholds. Stati
 
 ### Thin shafts and the end of a camera turn
 
-The volume pass samples one corner of each 2 × 2 tile on each depth slice. A steady view now gives that corner more weight than the interpolated samples. The four corners rotate through a full cycle. Large lighting changes keep the ordinary response, and an exposed surface with no visible history uses the current sample immediately. During camera motion the shader relies more on valid reprojected indirect light. After a turn the fine and coarse grids both briefly give extra weight to new light.
+The volume pass samples one corner of each 2 × 2 tile on each depth slice. A steady view now gives that corner more weight than the interpolated samples. The four corners rotate through a full cycle. In this earlier test, large lighting changes kept the ordinary response. The [updated filter](#keeping-light-and-shadow-separate) treats bright and dark samples equally. An exposed surface with no visible history uses the current sample immediately. During camera motion the shader relies more on valid reprojected indirect light. After a turn the fine and coarse grids both briefly give extra weight to new light.
 
 The comparison used a close view of the shafts above the pointed hull at the wreck on Linux, native 3840 × 2160 DLAA with a 24 FPS limit. The [fog diagnostics](build.md#comparing-hair-and-fog) measure incident light before the final composition. For moving comparisons they skip the first frame and require a displacement of at least half a grid cell. The minimum light level was 100 in the diagnostic’s scene units.
 
@@ -158,6 +158,29 @@ A Vulkan test with a 13 × 9 × 7 grid lowers a uniform light from 1 to 0.90625,
 The filter can read one history cell directly during stationary interleaved sampling. The reprojection already checked the centre column and its depth. A Vulkan test places a bright red stripe beside dark columns, offsets the projection by one eighth of a cell in each direction and checks all seven depth slices. The adjacent columns stay dark. A quarter-cell pan still uses the visibility-weighted filter.
 
 In an isolated 427 × 240 × 128 test on the RTX 4090, the median GPU time for fog lighting and filtering on a fixed view went from 0.427 to 0.410 ms. With a reprojection offset it went from 0.419 to 0.418 ms. The timer starts after the density grid is ready and ends after the final history filter. Each version ran four times with 76 timed frames per case, using both open and striped depth limits. Checksums of the visible cells on slice 61 matched in all four cases.
+
+### Keeping light and shadow separate
+
+The steady fog filter used to give a bigger update to a dark sample than to a bright one equally far from the running average. It divided the difference by the sum of the two values. In a partly lit column this could dim the beam and brighten its shadow. The revised filter bases the weight on where the ray was measured. When the camera settles, an exact measurement contributes 11%, interpolation along one axis contributes 3.5%, and interpolation along both axes contributes 1.5%. While the camera moves, the shader keeps the original response.
+
+The Vulkan test alternates incident light between 0.25 and 1.75, giving each of the four sampling positions both values. After 32 frames it averages the next 48. A second test places beams one column wide on every other column. Each frame samples only one side of a 2 × 2 tile, so a filter that forgets the sampling location can turn the stripes into uniform gray.
+
+| Steady view, incident light | Reference | Earlier | Revised |
+| --- | ---: | ---: | ---: |
+| Alternating light, mean | 1 | 0.826 | 1.001 |
+| Lit columns | 1 | 0.429 | 0.740 |
+| Shadowed columns | 0 | 0.380 | 0.261 |
+
+The revised results matched on Linux with an RTX 3090 and an RTX 4090. These measurements use a 13 × 9 × 7 grid before reconstruction. Thin beams still lose contrast. The fixed weights also slow the response when a light really goes out. After 64 dark frames about 3.3% of the original light remains in the test.
+
+At the wreck, the 4090 measured light in the upper-left 16 × 16 columns of the 64 × 36 probe grid, looking toward the sun at native 4K DLAA. We kept columns with mean light above 100, stable depth and more than 80% overlap. For each 64-frame recording at a 10 FPS limit we took the 99th percentile of the change between consecutive frames divided by their average.
+
+| Stationary view | Recordings | Average of the 99th percentiles | Mean coefficient of variation |
+| --- | ---: | ---: | ---: |
+| Earlier filter | 4 | 2.82% | 1.49% |
+| Revised filter | 2 | 2.39% | 1.40% |
+
+This measures the light before the final image. In a separate, shorter check of the displayed shafts, we repeated the 444-line measurement above. Contrast rose from 1.40 to 1.64, compared with 1.40 in stock. The mean absolute error in contrast grew from 0.37 to 0.44. Four stock frames, four earlier traced frames and eight revised frames completed before the test stopped for low free video memory. The traced shafts were still about eight brightness levels darker than stock on an 8-bit scale. The change improves the stationary light estimate, but the displayed beams can have too much contrast. This test did not cover camera motion.
 
 ### Direct light through small gaps
 

@@ -4822,13 +4822,15 @@ struct SceneTest {
             require(restir.fogMotion == 0, "stationary fog history did not settle");
             run(fieldA, fieldB, 1.6f, false, -1);
             auto pixels = static_cast<u32*>(readback.ptr);
-            for (u32 j = 0; j < x * y * z; ++j) {
+            auto cornerWeight = [&](u32 j) {
                 u32 px = j % x, py = j / x % y, layer = j / (x * y);
                 u32 phase = (restir.pass - 1) ^ layer ^ (layer >> 2);
                 bool sameX = px == x - 1 || ((px ^ phase ^ (phase >> 1)) & 1) == 0;
                 bool sameY = py == y - 1 || ((py ^ (phase >> 1)) & 1) == 0;
-                float weight = sameX && sameY ? .11f : sameX || sameY ? .035f : .015f;
-                require(std::abs(red(pixels[j]) - (1 - .4f * weight)) < .007f,
+                return sameX && sameY ? .11f : sameX || sameY ? .035f : .015f;
+            };
+            for (u32 j = 0; j < x * y * z; ++j) {
+                require(std::abs(red(pixels[j]) - (1 - .4f * cornerWeight(j))) < .007f,
                         "stationary beam corner or partial tile weight");
             }
             // A small light change is below one packed step per frame on
@@ -4855,9 +4857,67 @@ struct SceneTest {
                 std::cout << "fog step to " << end << " mean error=" << error << " blue=" << blue << "\n";
                 require(error < .012 && blue < .015, "fog history stuck on a small light change");
             }
+            // Equal time in a shaft and its shadow should keep the mean
+            // radiance. In eight frames each corner sees both intensities
+            // with every sampling weight, including on partial tiles.
             run(fieldB, fieldA, 2, true, 1);
             restir.fogMotion = 0;
-            run(fieldA, fieldB, 1, false, .89f);
+            double energy = 0;
+            for (u32 j = 0; j < 80; ++j) {
+                float gain = (j ^ (j >> 2)) & 1 ? 2.75f : 1.25f;
+                double value = j & 1 ? run(fieldB, fieldA, gain, false, -1)
+                                     : run(fieldA, fieldB, gain, false, -1);
+                if (j >= 32)
+                    energy += value / 48;
+            }
+            std::cout << "alternating fog mean=" << energy << "\n";
+            require(std::abs(energy - 1) < .035, "biased interleaved fog history");
+            // A one-column shaft can be narrower than the 2x2 incident
+            // grid. On slice zero every even column gets unit light and
+            // every odd column is dark. Drive the source in phase with
+            // the measured column, then check the time-averaged image.
+            run(fieldB, fieldA, 1.5f, true, .5f);
+            restir.fogMotion = 0;
+            double lit = 0, shadow = 0;
+            for (u32 j = 0; j < 80; ++j) {
+                u32 phase = restir.pass;
+                float gain = (phase ^ (phase >> 1)) & 1 ? 1.f : 2.f;
+                if (j & 1)
+                    run(fieldB, fieldA, gain, false, -1);
+                else
+                    run(fieldA, fieldB, gain, false, -1);
+                if (j >= 48) {
+                    for (u32 py = 0; py + 1 < y; ++py)
+                        for (u32 px = 0; px + 1 < x; px += 2) {
+                            lit += red(pixels[py * x + px]);
+                            shadow += red(pixels[py * x + px + 1]);
+                        }
+                }
+            }
+            constexpr double samples = 32 * (y - 1) * (x / 2);
+            lit /= samples;
+            shadow /= samples;
+            std::cout << "thin fog beams=" << lit << '/' << shadow << "\n";
+            require(std::abs(lit + shadow - 1) < .02 && lit - shadow > .44,
+                    "stationary shafts lost light or contrast");
+            // Even a completely black sample can be a shadow miss.
+            // At rest its weight also depends only on the footprint.
+            // Verify the transient and convergence after a real blackout.
+            run(fieldB, fieldA, 2, true, 1);
+            restir.fogMotion = 0;
+            for (u32 j = 0; j < 64; ++j) {
+                double value = j & 1 ? run(fieldB, fieldA, 1, false, -1)
+                                     : run(fieldA, fieldB, 1, false, -1);
+                if (j == 0) {
+                    for (u32 i = 0; i < x * y * z; ++i)
+                        require(std::abs(red(pixels[i]) - (1 - cornerWeight(i))) <= 1.f / 128,
+                                "unexpected stationary shadow weight");
+                }
+                if (j == 63) {
+                    std::cout << "fog after blackout=" << value << "\n";
+                    require(value < .05, "stationary shadow did not converge");
+                }
+            }
             restir.interleave = interleave;
         }
         // The last column is half a tile. A constant view with identical

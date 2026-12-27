@@ -38,15 +38,14 @@ float3 accumulate(float3 L,float3 center,float2 offset) {
     // Each depth slice traces one corner of each 2x2 tile per frame.
     // On a steady view trust the actual measurement more than the
     // one-axis and diagonal interpolations. The corners rotate every
-    // four frames. Large light changes retain the regular response.
+    // four frames. A bright and a shadowed draw must see the
+    // same weight. Scaling by the difference divided by the sum
+    // favored dark samples and dimmed partially visible shafts.
     if(still && config.detail>0){
         float2 corner=frac(center.xy*0.5)*2-1;
         float agreement=dot(corner,offset);
-        float update=agreement>.25?0.11:(agreement<-.25?0.015:0.035);
-        const float3 Y=float3(.2126,.7152,.0722);
-        float a=dot(L,Y),b=dot(prior,Y);
-        float change=abs(a-b)/max(.001,a+b);
-        weight=lerp(weight,update,config.detail*(1-smoothstep(.285,.65,change)));
+        float update=agreement>.25?.11:(agreement<-.25?.015:.035);
+        weight=lerp(weight,update,config.detail);
     }
     return lerp(prior,L,weight);
 }
