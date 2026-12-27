@@ -88,7 +88,54 @@ class Benchmark(unittest.TestCase):
             for root in (stock, pt):
                 path = root/"medium.bin"
                 path.write_bytes(struct.pack("<8I", *dims, 1, 0, 0)+path.read_bytes()[32:])
-            self.assertEqual(list(fog.compare_sections(stock, pt)["scattered_rgb"]), ["all"])
+            legacy = fog.compare_sections(stock, pt)
+            self.assertEqual(list(legacy["scattered_rgb"]), ["all"])
+            self.assertEqual(legacy["path_bands"], {})
+
+    def test_energy_along_ray(self):
+        with TemporaryDirectory() as name:
+            folder = Path(name)
+            stock, pt = folder/"stock", folder/"pt"
+            dims = (1, 16, 2, 16, 1001)
+            for root, values in ((stock, (2., 2.)), (pt, (1., 3.))):
+                root.mkdir()
+                # Both views have the same integrated light and endpoint.
+                # The second slice starts on one boundary and crosses another.
+                cells = [struct.pack("<4f", value, value, value, distance)
+                         for value, distance in zip(values, (15., 30.))]
+                (root/"volume.bin").write_bytes(struct.pack("<5I3f", *dims, 1, 0, 0)+b"".join(cells)*16)
+                (root/"medium.bin").write_bytes(struct.pack("<8I", *dims, 2, 0, 0)
+                                                 + struct.pack("<4e", 8192, 8192, 8192, 0)*32)
+            report = fog.compare_sections(stock, pt)
+            bands = report["path_bands"]
+            self.assertEqual(list(bands), ["0_to_5m", "5_to_15m", "15_to_25m", "25_to_35m"])
+            for i in range(2):
+                self.assertAlmostEqual(sum(b["scattered"][i] for b in bands.values()), 16*60)
+                self.assertAlmostEqual(sum(b["share"][i] for b in bands.values()), 1)
+            self.assertAlmostEqual(bands["0_to_5m"]["incident"][1], 1)
+            self.assertAlmostEqual(bands["25_to_35m"]["incident"][1], 3)
+            self.assertAlmostEqual(bands["25_to_35m"]["weight"][1], 5*16)
+
+            # A single absorbing slice spans three boundaries. Each part
+            # inherits the transmission from all the fog in front of it.
+            for root in (stock, pt):
+                cells = struct.pack("<4f", 1, 1, 1, 30) + bytes(16)
+                (root/"volume.bin").write_bytes(struct.pack("<5I3f", *dims, 1, 0, 0)+cells*16)
+                (root/"medium.bin").write_bytes(struct.pack("<8I", *dims, 2, 0, 0)
+                                                 + struct.pack("<4e", 512, 512, 512, 512)*32)
+            bands = fog.compare_sections(stock, pt)["path_bands"]
+            for band, lo, hi in zip(bands.values(), (0, 5, 15, 25), (5, 15, 25, 30)):
+                self.assertAlmostEqual(band["scattered"][0], 16*(math.exp(-lo/16)-math.exp(-hi/16)))
+            self.assertAlmostEqual(sum(b["share"][0] for b in bands.values()), 1)
+
+            # A dark candidate still has a measured density. Its share
+            # of the total is undefined, even with lit reference samples.
+            cells = struct.pack("<4f", 0, 0, 0, 30) + bytes(16)
+            (pt/"volume.bin").write_bytes(struct.pack("<5I3f", *dims, 1, 0, 0)+cells*16)
+            dark = fog.compare_sections(stock, pt)["path_bands"]
+            self.assertEqual(list(dark), list(bands))
+            self.assertEqual(dark["5_to_15m"]["incident"][1], 0)
+            self.assertIsNone(dark["5_to_15m"]["share"][1])
 
     def test_medium_sections(self):
         with TemporaryDirectory() as name:

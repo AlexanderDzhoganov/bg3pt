@@ -208,7 +208,10 @@ def percentiles(values, points=(50, 90, 99)):
     return {f"p{p}": value(p*.01) for p in points}
 
 
-def sections(folder, measured=None):
+_DISTANCES = (5, 15, 25, 35, 50, 90)
+
+
+def sections(folder, measured=None, profiles=None):
     """Integrate material and incident light using the recorded path lengths."""
     field = folder / "volume.bin"
     material = folder / "medium.bin"
@@ -239,6 +242,7 @@ def sections(folder, measured=None):
                 near, trans, weight = start, 1., 0.
                 red_light = green_light = blue_light = 0.
                 layers = 0
+                profile = [] if profiles is not None and props[20] == 2 else None
                 for z in range(depth):
                     r, green, b, far = struct.unpack_from("<4f", sources, (x*depth+z)*16)
                     # The material outside the visible column is undefined.
@@ -254,7 +258,19 @@ def sections(folder, measured=None):
                     sigma /= 8192
                     segment = -math.expm1(-sigma*dt)/sigma if sigma else dt
                     amount = trans*segment/8192
-                    weight += amount*(.2126*sr+.7152*sg+.0722*sb)
+                    density = .2126*sr+.7152*sg+.0722*sb
+                    # Record cumulative integrals at exact distances. A single
+                    # slice may span several boundaries. Its attenuation must
+                    # start at the near end of the slice for every partial sum.
+                    if profile is not None:
+                        while len(profile) < len(_DISTANCES) and _DISTANCES[len(profile)] <= far:
+                            length = max(0., _DISTANCES[len(profile)]-near)
+                            part = -math.expm1(-sigma*length)/sigma if sigma else length
+                            scale = trans*part/8192
+                            total = (.2126*(red_light+scale*sr*r)+.7152*(green_light+scale*sg*green)
+                                     +.0722*(blue_light+scale*sb*b))
+                            profile.append((weight+scale*density, total))
+                    weight += amount*density
                     red_light += amount*sr*r
                     green_light += amount*sg*green
                     blue_light += amount*sb*b
@@ -271,6 +287,9 @@ def sections(folder, measured=None):
                     scattered.append(energy)
                     received.append(energy/weight)
                     dark += energy == 0
+                    if profile is not None:
+                        profile.append((weight, energy))
+                        profiles[(row, x)] = profile
                     if measured is not None:
                         measured[(row, x)] = layers, weight, energy, near, (red_light, green_light, blue_light)
     units = "path length" if props[20] == 2 else "legacy grid depth"
@@ -292,15 +311,41 @@ def _scattered_rgb(pairs, exposure_ratio):
                 pre_exposed=[r*exposure_ratio if r is not None else None for r in ratios])
 
 
+def _path_bands(profiles, matched):
+    """Split every matched ray into intervals, preserving foreground extinction."""
+    bands = {}
+    rays = [[profile[k] for k in matched] for profile in profiles]
+    totals = [math.fsum(p[-1][1] for p in group) for group in rays]
+    for i, lo in enumerate((0, *_DISTANCES)):
+        # When a ray ends inside a band its last entry is the partial integral.
+        # Subsequent bands get zero from that ray, including at a clipped edge.
+        def interval(group, channel):
+            return math.fsum(p[i][channel]-(p[i-1][channel] if i else 0.)
+                             for p in group if len(p) > i)
+
+        weights = [interval(group, 0) for group in rays]
+        energy = [interval(group, 1) for group in rays]
+        if max(weights) <= 0 and max(energy) <= 0:
+            continue
+        name = f"{lo}_to_{_DISTANCES[i]}m" if i < len(_DISTANCES) else f"{lo}m_and_over"
+        incident = [e/w if w > 1e-7 else None for w, e in zip(weights, energy)]
+        bands[name] = dict(weight=weights, scattered=energy, incident=incident,
+                           share=[e/t if t > 1e-7 else None for e, t in zip(energy, totals)])
+    return bands
+
+
 def compare_sections(reference, candidate):
     """Separate changes in illumination from changes in density at a fixed camera."""
     columns = [{}, {}]
-    reports = [sections(folder, subset) for folder, subset in zip((reference, candidate), columns)]
+    profiles = [{}, {}]
+    reports = [sections(folder, subset, profile)
+               for folder, subset, profile in zip((reference, candidate), columns, profiles)]
     stock, replacement = reports
     if stock["grid"] != replacement["grid"] or stock["intervals"] != replacement["intervals"]:
         raise ValueError("Mismatched fog grid or depth units")
     ratios = {"weight": [], "incident": [], "scattered": []}
     bands = {"all": []}
+    matched = []
     for key in columns[0].keys() & columns[1].keys():
         depth, weight, energy, distance, rgb = columns[0][key]
         other_depth, other_weight, other_energy, _, other_rgb = columns[1][key]
@@ -309,6 +354,7 @@ def compare_sections(reference, candidate):
         # A long view can acquire a colour cast that is nearly invisible
         # in the median over the whole scene. Group by the reference
         # column's end distance, keeping the complete integral in each.
+        matched.append(key)
         bands["all"].append((rgb, other_rgb))
         if stock["intervals"] == "path length":
             band = ("under_15m" if distance < 15 else "15_to_40m" if distance < 40 else
@@ -320,7 +366,8 @@ def compare_sections(reference, candidate):
     if not ratios["incident"]:
         raise ValueError("No lit reference columns matched the candidate")
     exposure_ratio = replacement["exposure"]/stock["exposure"]
-    return dict(reference=stock, candidate=replacement, matched=len(ratios["incident"]),
+    return dict(reference=stock, candidate=replacement, matched=len(matched),
+                path_bands=_path_bands(profiles, matched) if profiles[0] else {},
                 scattered_rgb={k: _scattered_rgb(v, exposure_ratio) for k, v in sorted(bands.items())},
                 dark=sum(v < .25 for v in ratios["incident"]),
                 ratios={k: percentiles(v, (1, 10, 50, 90, 99)) for k, v in ratios.items()})
