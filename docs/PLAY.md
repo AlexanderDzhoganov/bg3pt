@@ -45,6 +45,31 @@ BG3PT_NGX_DIR="$HOME/NGX-RR" ./run-linux "$game"
 
 The layer keeps the game’s existing paths and adds the directory containing the native executable so NGX can still find the game’s DLSS library. The optional folder supplies RR. The log should show `NGX search paths` with `executable=1`. When the application requests a capability report, `SR=1` and `RR=1` indicate that it found both features. If the game hides DLAA and selects TAA, confirm that `libnvidia-ngx-dlss.so.*` is still present in the game’s `bin` folder. The launcher checks file presence. Only the creation and evaluation results in the game log confirm that RR works. Neither game files nor system libraries need to change.
 
+### DLSS transformer presets
+
+BG3PT requests [preset F for Ray Reconstruction](https://www.nvidia.com/en-us/geforce/news/gamescom-2026-nvidia-geforce-rtx-dlss-4-5-announcements/) by default, including at DLSS Quality and DLAA. RR denoises and reconstructs the path-traced frame in one pass. Check for `requested=F(6)` on the `NGX RR creation` line and repeated successful evaluations. The log shows what BG3PT requested. Driver overrides and the installed libraries can affect what actually runs.
+
+[Preset K](https://github.com/NVIDIA/DLSS/blob/v310.9.16/include/nvsdk_ngx_defs.h) is for Super Resolution (SR) at Quality, Balanced and DLAA. BG3 uses its own SR feature at startup and when BG3PT falls back to the engine renderer. It can also use SR in comparison mode. K is [unsupported for RR](https://github.com/NVIDIA/DLSS/blob/v310.9.16/include/nvsdk_ngx_defs_dlssd.h). Leave `BG3PT_RR_PRESET` unset for normal play.
+
+For the optional K fallback on Linux, put these two [NVIDIA release libraries](https://github.com/NVIDIA/DLSS/tree/v310.9.16/lib/Linux_x86_64/rel) in a private folder such as `$HOME/NGX-BG3PT`. Review the [SDK terms](https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt) and use only files you trust. Keep the game’s originals in place.
+
+- `libnvidia-ngx-dlss.so.310.9.16` supplies SR.
+- `libnvidia-ngx-dlssd.so.310.9.16` supplies RR.
+
+Run the following from the Linux package directory.
+
+```bash
+BG3PT_NGX_DIR="$HOME/NGX-BG3PT" BG3PT_NGX_FIRST=1 ./run-linux "$game"
+```
+
+With `BG3PT_NGX_FIRST=1`, the optional directory goes first in the NGX search list. Look for `first=1` on the `NGX search paths` line. The SDK’s SR library chose K at Quality and DLAA in our [Linux test](results.md#ray-reconstruction-on-linux). Remove both variables to restore normal library selection. No model binaries are included with BG3PT.
+
+For Steam, use this command in the same folder to print the launch option with both paths filled in.
+
+```bash
+printf 'BG3PT_NGX_DIR="%s/NGX-BG3PT" BG3PT_NGX_FIRST=1 "%s/run-steam" %%command%%\n' "$HOME" "$PWD"
+```
+
 ### Launch from Steam on Linux
 
 From the extracted Linux folder, run this command to print a launch option with the exact path to the launcher. Keep the quotes around paths with spaces.

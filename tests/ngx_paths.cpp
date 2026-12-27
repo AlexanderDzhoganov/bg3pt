@@ -32,8 +32,14 @@ extern "C" NVSDK_NGX_Result NVSDK_CONV NVSDK_NGX_VULKAN_Init(
         expected.emplace_back(existing);
     }
     expected.push_back(binary);
-    if (auto directory = std::getenv("BG3PT_NGX_DIR"))
-        expected.push_back(wide(directory));
+    if (auto directory = std::getenv("BG3PT_NGX_DIR")) {
+        auto prefer = std::getenv("BG3PT_NGX_FIRST");
+        auto path = wide(directory);
+        if (prefer && std::atoi(prefer) == 1)
+            expected.insert(expected.begin(), path);
+        else
+            expected.push_back(path);
+    }
     auto [list, count] = info->PathListInfo;
     if (!list || count != expected.size())
         return NVSDK_NGX_Result_Fail;

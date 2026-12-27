@@ -1,5 +1,6 @@
 // Exercise the mod's shaders and BVH on an analytic scene without BG3 or NGX.
 #include "layer.hpp"
+#include "ngx.hpp"
 #include "render.hpp"
 #include "upload.hpp"
 #include <cmath>
@@ -13,6 +14,38 @@ namespace {
 void require(bool ok, const char* why) {
     if (!ok)
         throw std::runtime_error(why);
+}
+void checkRRPresets() {
+    using namespace pt::ngx;
+    require(rrRequest(nullptr).value == NVSDK_NGX_RayReconstruction_Hint_Render_Preset_F,
+            "RR should default to the second-generation transformer");
+    for (auto k : {"K", "11", "6foo", "-1", "unknown"}) {
+        auto request = rrRequest(k);
+        require(!request.valid && request.value == NVSDK_NGX_RayReconstruction_Hint_Render_Preset_F,
+                "Invalid or SR-only preset passed through to RR");
+    }
+    require(rrRequest("0").value == NVSDK_NGX_RayReconstruction_Hint_Render_Preset_Default &&
+                rrRequest("d").value == rrRequest("4").value && rrRequest("D").value == 4 &&
+                rrRequest("E").value == rrRequest("5").value && rrRequest("e").value == 5 &&
+                rrRequest("F").valid && rrRequest("6").valid && rrRequest("f").value == 6,
+            "RR preset override ignored");
+    auto checkHint = [](int quality, const char* expected) {
+        auto key = rrHint(quality);
+        require(key && std::string_view(key) == expected, "Wrong RR key for selected quality mode");
+    };
+    checkHint(NVSDK_NGX_PerfQuality_Value_DLAA,
+              NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA);
+    checkHint(NVSDK_NGX_PerfQuality_Value_MaxQuality,
+              NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Quality);
+    checkHint(NVSDK_NGX_PerfQuality_Value_Balanced,
+              NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Balanced);
+    checkHint(NVSDK_NGX_PerfQuality_Value_MaxPerf,
+              NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Performance);
+    checkHint(NVSDK_NGX_PerfQuality_Value_UltraPerformance,
+              NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraPerformance);
+    checkHint(NVSDK_NGX_PerfQuality_Value_UltraQuality,
+              NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraQuality);
+    require(!rrHint(-1), "Unknown quality should not set a preset");
 }
 std::atomic<int> errors{};
 int forwardedClears{};
@@ -7513,6 +7546,7 @@ double reference(int count) {
 }
 } // namespace
 int main() try {
+    checkRRPresets();
     checkDeviceFailures();
     checkPacing();
     checkClusterReplay();

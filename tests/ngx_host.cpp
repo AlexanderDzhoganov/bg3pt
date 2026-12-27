@@ -2,6 +2,7 @@
 // this is a standalone MSVC host. Linux can use the installed game's
 // client library. No game process, assets or Steam profile are needed.
 #include "layer.hpp"
+#include "ngx.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,7 +11,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
-#include <nvsdk_ngx_defs_dlssd.h>
 #include <nvsdk_ngx_helpers_vk.h>
 #include <nvsdk_ngx_vk.h>
 #include <string>
@@ -213,8 +213,8 @@ struct Host {
     }
     const std::wstring scratch = wide(pt::fs::current_path());
 #ifndef _WIN32
-    std::wstring featureDir;
-    const wchar_t* featurePath{};
+    std::wstring featureDirs[2];
+    const wchar_t* featurePaths[2]{};
 #endif
     NVSDK_NGX_FeatureCommonInfo common{};
     static void NVSDK_CONV record(const char* line, NVSDK_NGX_Logging_Level, NVSDK_NGX_Feature) {
@@ -310,11 +310,23 @@ struct Host {
         d.vk.GetDeviceQueue(d.handle, family, 0, &queue);
         common.LoggingInfo = {record, NVSDK_NGX_LOGGING_LEVEL_VERBOSE, true};
 #ifndef _WIN32
-        if (auto path = std::getenv("BG3PT_NGX_TEST_LIBS"); path && *path) {
-            featureDir = wide(pt::fs::absolute(path));
-            featurePath = featureDir.c_str();
-            common.PathListInfo = {&featurePath, 1};
+        // Match the search order used by the game adapter and keep
+        // both paths alive through shutdown.
+        unsigned pathCount = 0;
+        for (auto key : {"BG3PT_NGX_TEST_LIBS", "BG3PT_NGX_DIR"}) {
+            auto path = std::getenv(key);
+            if (!path || !*path)
+                continue;
+            featureDirs[pathCount] = wide(pt::fs::absolute(path));
+            if (pathCount && featureDirs[pathCount] == featureDirs[0])
+                continue;
+            featurePaths[pathCount] = featureDirs[pathCount].c_str();
+            ++pathCount;
         }
+        if (pathCount == 2 && pt::envInt("BG3PT_NGX_FIRST") == 1)
+            std::swap(featurePaths[0], featurePaths[1]);
+        if (pathCount)
+            common.PathListInfo = {featurePaths, pathCount};
 #endif
         // This ID identifies the test itself. It is independent of the game.
         check(NVSDK_NGX_VULKAN_Init_with_ProjectID("6a808b66-9532-4fc0-bdfc-759c28bcba55",
@@ -463,8 +475,8 @@ struct Host {
                 auto pct = [&](size_t p) { return timings[(timings.size() * p + 99) / 100 - 1]; };
                 std::printf("RR requested preset=%d frames=%zu warmup=%u p50=%.4f p95=%.4f p99=%.4f ms "
                             "max_error=%.6f\n",
-                            pt::envInt("BG3PT_RR_PRESET", 6), timings.size(), warmup, pct(50), pct(95),
-                            pct(99), maxError);
+                            int(pt::ngx::rrRequest(std::getenv("BG3PT_RR_PRESET")).value), timings.size(),
+                            warmup, pct(50), pct(95), pct(99), maxError);
             }
         }
         check(NVSDK_NGX_VULKAN_ReleaseFeature(sr), "release");

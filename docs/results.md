@@ -19,7 +19,7 @@ In a 4K DLAA title-screen test on the RTX 4090, BG3 created Super Resolution (SR
 
 The retest reached the cave menu, recorded over 1,200 RR evaluations and exited normally. All four additional errors were gone. The five remaining message IDs also appeared in the stock game, with matching messages after removing object handles. Validation logged at most two instances of each ID. This test does not establish a cause for the crashes above.
 
-One validation run showed stretched geometry in the cave menu. The distortion was still visible after switching to the engine renderer in the same process. A separate stock run with validation and a fresh run of the same BG3PT binary without validation both showed the expected scene. The latter recorded over 1,200 RR evaluations and exited normally. The cause of the distortion is still open.
+One validation run showed stretched geometry in the cave menu. The distortion was still visible after switching to the engine renderer in the same process. A separate stock run with validation and a fresh run of the same BG3PT binary without validation both showed the expected scene. The latter recorded over 1,200 RR evaluations and exited normally. A second validation run on the 4090 also reached the cave without visible distortion and matched the five stock message IDs. The cause of the first incident is still open.
 
 ### Forward material cache
 
@@ -695,6 +695,10 @@ A second series using the updated startup sequence ran in both orders. Each numb
 | D | 3.93 ms | 9.48 ms |
 
 With both the driver’s built-in RR library (310.9.0) and [the Linux RR library from NVIDIA’s SDK](https://github.com/NVIDIA/DLSS/releases/tag/v310.9.16), Vulkan validation reported two image layout errors (09600) during the first F evaluation at both resolutions in the standalone test. The images were internal to RR. The errors also reproduced with the earlier creation order. Neither the standalone tests with D and E nor the 4K DLAA game test above showed the layout errors. F remains the default. To compare E on Linux, set `BG3PT_RR_PRESET=5` for one launch.
+
+In a follow-up Linux test with the game’s NGX client, the game directory supplied SR 3.7.20 even with both 310.9.16 libraries in a folder later in the search list. Moving that folder first with [the optional launcher setting](PLAY.md#dlss-transformer-presets) loaded SR and RR 310.9.16. NGX reported the K title default for SR and F for RR at both 4K Quality and DLAA. Passing K or 11 as an RR override produced a warning and requested F. All nine synthetic runs completed one SR frame and four RR frames, with a maximum per-channel error below 0.00115. Only the E run had validation enabled in this series.
+
+A separate native Linux 4K DLAA launch through the Steam wrapper loaded both 310.9.16 libraries in the BG3 process. The game reached the cave menu, logged `requested=F(6)` and more than 1,200 successful RR evaluations, then exited normally. The game log confirms the request. The preset selection messages above came from the standalone NGX client.
 
 ### Rivington at 4K Quality
 

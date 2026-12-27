@@ -49,6 +49,8 @@ Press **Play** and load a save. The first shader build can take tens of minutes.
 
 Open `bg3pt.log` in `~/.local/state/bg3pt` (or `$XDG_STATE_HOME/bg3pt` if set). Look for `replace lighting`, `suppression active=1` and repeated `NGX RR evaluate 0x1` entries. If the game looks unchanged, check the [renderer log guide](docs/PLAY.md#verify-the-renderer) and [Linux Ray Reconstruction setup](docs/PLAY.md#when-the-linux-driver-has-no-rr-library).
 
+BG3PT requests **preset F**, NVIDIA’s second-generation Ray Reconstruction transformer. The [preset guide](docs/PLAY.md#dlss-transformer-presets) explains when preset K applies and how to use it for the separate Super Resolution fallback on Linux.
+
 ## Compare the lighting or switch back
 
 Leave the camera still and give the exposure a few seconds to settle after each change. These commands use the default Linux settings folder.

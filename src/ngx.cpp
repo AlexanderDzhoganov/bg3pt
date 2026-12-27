@@ -1,9 +1,9 @@
 #include "ngx.hpp"
 #include "render.hpp"
-#include <nvsdk_ngx_defs_dlssd.h>
+#include <cstdlib>
 
 #ifndef _WIN32
-#include <cstdlib>
+#include <algorithm>
 #include <dlfcn.h>
 #include <filesystem>
 #endif
@@ -79,6 +79,7 @@ struct Feature {
     Handle* rr{};
     u32 width{}, height{}, targetW{}, targetH{};
     int quality{}, flags{};
+    RRRequest preset{};
     u64 calls{}, last{}, skipped{};
     int previousMode = -1;
     Clock::time_point time{};
@@ -145,10 +146,13 @@ struct Feature {
         set(params, NVSDK_NGX_Parameter_DLSS_Denoise_Mode, int(NVSDK_NGX_DLSS_Denoise_Mode_DLUnified));
         set(params, NVSDK_NGX_Parameter_DLSS_Roughness_Mode, u32(NVSDK_NGX_DLSS_Roughness_Mode_Packed));
         set(params, NVSDK_NGX_Parameter_Use_HW_Depth, u32(NVSDK_NGX_DLSS_Depth_Type_HW));
-        set(params,
-            native ? NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA
-                   : NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Quality,
-            u32(envInt("BG3PT_RR_PRESET", 6)));
+        preset = rrRequest(std::getenv("BG3PT_RR_PRESET"));
+        if (!preset.valid)
+            log("Unsupported BG3PT_RR_PRESET, requesting F. Valid RR options are 0, D, E or F.");
+        if (auto key = rrHint(quality))
+            set(params, key, u32(preset.value));
+        else
+            preset = {NVSDK_NGX_RayReconstruction_Hint_Render_Preset_Default, "unset"};
         return true;
     }
     void activate(Renderer& r, VkCommandBuffer cb) {
@@ -158,8 +162,8 @@ struct Feature {
         // shader barriers, so append it to the first successful SR dispatch.
         // Leave the engine renderer active until that dispatch is recorded.
         auto rc = createOn(explicitDevice, cb, NVSDK_NGX_Feature_RayReconstruction, params, &rr);
-        log("NGX RR creation 0x%x %ux%u -> %ux%u quality=%d flags=0x%x", rc, width, height, targetW, targetH,
-            quality, flags);
+        log("NGX RR creation 0x%x %ux%u -> %ux%u quality=%d flags=0x%x requested=%s(%u)", rc, width, height,
+            targetW, targetH, quality, flags, preset.name, u32(preset.value));
         if (NVSDK_NGX_FAILED(rc) || !rr) {
             rr = nullptr;
             close();
@@ -407,12 +411,23 @@ extern "C" PUBLIC NVSDK_NGX_Result NVSDK_CONV NVSDK_NGX_VULKAN_Init(
                     append(binary.parent_path(), executableDir);
                 if (directory && *directory)
                     append(directory, featureDir);
-                if (paths.size() != count) {
+                // The bundled SR library normally wins. A user who supplies
+                // both modules can explicitly prefer that directory instead.
+                const bool first = !featureDir.empty() && pt::envInt("BG3PT_NGX_FIRST") == 1;
+                if (first) {
+                    auto selected = std::find_if(paths.begin(), paths.end(), [&](const wchar_t* entry) {
+                        return entry && featureDir == entry;
+                    });
+                    if (selected != paths.end())
+                        std::rotate(paths.begin(), selected, selected + 1);
+                }
+                if (first || paths.size() != count) {
                     extra.PathListInfo = {paths.data(), unsigned(paths.size())};
                     common = &extra;
                 }
-                pt::log("NGX search paths app=%u executable=%u BG3PT_NGX_DIR=%u SDK=0x%x", count,
-                        unsigned(!executableDir.empty()), unsigned(!featureDir.empty()), unsigned(version));
+                pt::log("NGX search paths app=%u executable=%u BG3PT_NGX_DIR=%u SDK=0x%x first=%u", count,
+                        unsigned(!executableDir.empty()), unsigned(!featureDir.empty()), unsigned(version),
+                        unsigned(first));
             }
         } catch (...) {
             pt::log("NGX could not prepare feature directories, retaining the original search paths");

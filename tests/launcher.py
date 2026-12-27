@@ -128,6 +128,7 @@ def run(build):
             if len(sys.argv) > 2:
                 env["BG3PT_TEST_NGX_CLIENT"] = str(Path(sys.argv[2]).resolve())
             env.pop("BG3PT_NGX_DIR", None)
+            env.pop("BG3PT_NGX_FIRST", None)
             env.pop("VK_LAYER_PATH", None)
             env.pop("VK_ADD_LAYER_PATH", None)
             if name == "Mods & shaders":
@@ -144,6 +145,7 @@ def run(build):
                 (ngx / "libnvidia-ngx-dlssd.so.1.0").write_bytes(b"presence check only")
             subprocess.run(cmd, check=True, env=env)
             if name == "Mods & shaders":
+                subprocess.run(cmd, check=True, env=dict(env, BG3PT_NGX_FIRST="1"))
                 for script in ("run-linux", "run-steam"):
                     (dest / script).symlink_to(launcher.with_name(script))
                 steam_chain(scratch, dest, env, cmd[1:])
