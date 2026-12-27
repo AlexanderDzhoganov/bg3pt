@@ -340,6 +340,14 @@ python3 tools/gallery.py capture forest-dlaa-stock 0
 echo 8 > .local/test/run/mode
 ```
 
+For moving details such as hair, also set `BG3PT_STAGE_TIMESTAMPS=1` when launching the test session. Add `--hold` to a capture command to pause presentation on the audited frame while Gamescope reads it.
+
+```bash
+python3 tools/gallery.py capture hair-dlaa 8 --hold
+```
+
+The layer resumes as soon as the tool releases the frame, or after six seconds if the tool stops responding. The tool rejects expired holds and mismatched frame numbers. Keep the camera still between the two captures. Animation, exposure and projection jitter can still change between modes. Leave this option off during performance tests.
+
 The `capture` command records each receipt, so skip `record` and use `build` directly. For manual collection, run with `TEST_DLAA=1` and capture the same camera in modes 8 and 0. Allow the exposure and reconstruction history to stabilize after switching modes. Save an unmodified Gamescope PNG from each mode and request a frame capture at the same time. Keep `bg3pt.log`, `trace.txt` and `lighting.bin` from that capture in a directory under `.local/` with the PNG's stem. The audit refers to a nearby frame. The game clock continues running, so animation can differ between images.
 
 For a scene called `forest`, use `out/screenshots/forest-dlaa.png` and `out/screenshots/forest-dlaa-stock.png`. Record each image once. The tool checks the 3840 × 2160 input and output, renderer, DLAA mode and frame audit and saves a receipt with the PNG hash. The build rechecks the receipts and requires each image in the directory to be listed. It compares viewing directions and surface positions at 2,304 locations to catch a camera change, such as a cut to dialogue. This allows some character motion and projection jitter. Still check the framing on the slider.

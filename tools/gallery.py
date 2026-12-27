@@ -125,7 +125,37 @@ def check(image, evidence, mode, record=False):
         require(all(saved.get(k) == v for k, v in proof.items()), f"Capture changed since recording {image}")
 
 
-def capture(session, images, evidence, stem, mode, timeout=90, sections=False):
+def request_held(marker, log, begin, png, env, deadline):
+    """Ask the layer to hold the audited image until Gamescope reads it."""
+    hold = marker.with_name("capture-hold")
+    hold.touch(exist_ok=False)
+    try:
+        marker.touch(exist_ok=False)
+        with log.open("rb") as f:
+            while time.monotonic() < deadline:
+                f.seek(begin)
+                data = f.read()
+                held = re.search(rb"capture holding frame=(\d+)\b", data)
+                if held:
+                    break
+                require(b"capture complete frame=" not in data,
+                        "Capture finished without a hold. Check the layer and BG3PT_STAGE_TIMESTAMPS=1.")
+                time.sleep(.025)
+            else:
+                raise TimeoutError("Missing presentation hold")
+        # Give the compositor time to display the last queued image.
+        time.sleep(.32)
+        subprocess.run(["gamescopectl", "screenshot", str(png)], check=True, timeout=4, env=env)
+        while time.monotonic() < deadline:
+            if png.is_file() and png.stat().st_size >= 40:
+                return held[1]
+            time.sleep(.025)
+        raise TimeoutError("Missing screenshot while holding the frame")
+    finally:
+        hold.unlink(missing_ok=True)
+
+
+def capture(session, images, evidence, stem, mode, timeout=90, sections=False, hold=False):
     """Ask the private Gamescope compositor and the layer for one paired capture."""
     import fcntl
 
@@ -152,7 +182,8 @@ def capture(session, images, evidence, stem, mode, timeout=90, sections=False):
         x11, wayland = displays.read().splitlines()
         require(re.fullmatch(r":\d+", x11) and re.fullmatch(r"gamescope-\d+", wayland),
                 "Missing private Gamescope display")
-        require(not marker.exists() and not (run / "benchmark").exists(), "Another capture is pending")
+        require(not any((run / name).exists() for name in ("capture", "capture-hold", "benchmark", "fog-series")),
+                "Another capture is pending")
         png = Path(pending).resolve() / output.name
         dest = Path(traces)
         watched = [run / name for name in ("trace.txt", "lighting.bin")]
@@ -160,10 +191,13 @@ def capture(session, images, evidence, stem, mode, timeout=90, sections=False):
             watched.extend((run / "volume.bin", run / "medium.bin"))
         prior = {p: p.stat().st_mtime_ns if p.exists() else None for p in watched}
         begin = log.stat().st_size
-        subprocess.run(["gamescopectl", "screenshot", str(png)], check=True, timeout=10,
-                       env=dict(os.environ, DISPLAY=x11, WAYLAND_DISPLAY=wayland))
-        marker.touch(exist_ok=False)
         deadline = time.monotonic() + timeout
+        env = dict(os.environ, DISPLAY=x11, WAYLAND_DISPLAY=wayland)
+        if hold:
+            held = request_held(marker, log, begin, png, env, deadline)
+        else:
+            subprocess.run(["gamescopectl", "screenshot", str(png)], check=True, timeout=10, env=env)
+            marker.touch(exist_ok=False)
         while time.monotonic() < deadline:
             time.sleep(.15)
             if marker.exists() or not png.is_file() or png.stat().st_size < 40:
@@ -181,6 +215,12 @@ def capture(session, images, evidence, stem, mode, timeout=90, sections=False):
             missing = [p.name for p in watched if not p.is_file() or p.stat().st_mtime_ns == prior[p]]
             hint = " Check BG3PT_PROBE_VOLUME=1." if sections else ""
             raise TimeoutError(f"Missing new PNG or frame evidence {missing}. Check BG3PT_PROBE and its log.{hint}")
+        if hold:
+            with log.open("rb") as f:
+                f.seek(begin)
+                released = re.search(rb"capture released frame=(\d+)\b", f.read())
+            require(released and released[1] == held == complete[1],
+                    "Frame hold expired or does not match the capture")
         for path in [*watched, log]:
             shutil.copyfile(path, dest / path.name)
         require((dest / "trace.txt").read_bytes().startswith(b"frame " + complete[1] + b"\n"),
@@ -198,7 +238,8 @@ def capture(session, images, evidence, stem, mode, timeout=90, sections=False):
                 (proof / name).unlink(missing_ok=True)
             proof.rmdir()
             raise
-        print(f"Verified {output} at 3840 × 2160, mode {mode}, nearby frame {int(complete[1])}")
+        timing = "held" if hold else "nearby"
+        print(f"Verified {output} at 3840 × 2160, mode {mode}, {timing} frame {int(complete[1])}")
 
 
 def check_view(reference, candidate, name):
@@ -338,6 +379,8 @@ if __name__ == "__main__":
         save.add_argument("mode", choices=(0, 6, 7, 8, 14), type=int)
         if command == "capture":
             save.add_argument("--session", type=Path, default=Path(".local/test"))
+            save.add_argument("--hold", action="store_true",
+                              help="Hold the frame for the screenshot with BG3PT_STAGE_TIMESTAMPS=1")
             save.add_argument("--sections", action="store_true",
                               help="Save and verify fog depth profiles from BG3PT_PROBE_VOLUME=1")
     commands.add_parser("build").add_argument("scenes", type=Path)
@@ -346,7 +389,8 @@ if __name__ == "__main__":
     report.add_argument("traced")
     args = cli.parse_args()
     if args.action == "capture":
-        capture(args.session, args.images, args.evidence, args.stem, args.mode, sections=args.sections)
+        capture(args.session, args.images, args.evidence, args.stem, args.mode, sections=args.sections,
+                hold=args.hold)
     elif args.action == "compare":
         print(json.dumps(compare(args.images, args.evidence, args.stock, args.traced), indent=2))
     elif args.action == "record":

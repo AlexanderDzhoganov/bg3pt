@@ -191,9 +191,26 @@ class TestGallery(unittest.TestCase):
             Path(cmd[2]).write_bytes(self.image.read_bytes())
 
         section_frame = 44
+        hold = run / "capture-hold"
+        release = "released"
+        pending = False
+        released_frame = 44
 
         def finish(_):
-            (run / "capture").unlink()
+            nonlocal pending
+            if hold.exists():
+                if not pending:
+                    (run / "capture").unlink()
+                    with (run / "bg3pt.log").open("a") as log:
+                        log.write("capture holding frame=44\n")
+                    pending = True
+                return
+            if pending:
+                with (run / "bg3pt.log").open("a") as log:
+                    log.write(f"capture {release} frame={released_frame}\n")
+                pending = False
+            else:
+                (run / "capture").unlink()
             dims = (1, 16, 1, 16, section_frame)
             (run / "volume.bin").write_bytes(struct.pack("<5I3f", *dims, 1, 0, 0)+bytes(16*16))
             (run / "medium.bin").write_bytes(struct.pack("<8I", *dims, 2, 0, 0)+bytes(16*8))
@@ -212,6 +229,25 @@ class TestGallery(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exists"):
                 gallery.capture(*args)
             self.assertFalse((proof / "forest-dlaa" / "volume.bin").exists())
+            gallery.capture(session, images, proof, "held-dlaa", 8, hold=True)
+            self.assertFalse(hold.exists())
+            self.assertTrue((proof / "held-dlaa" / "check.json").is_file())
+            release = "expired"
+            with self.assertRaisesRegex(ValueError, "hold expired"):
+                gallery.capture(session, images, proof, "expired-dlaa", 8, hold=True)
+            self.assertFalse(hold.exists())
+            self.assertFalse((images / "expired-dlaa.png").exists())
+            release = "released"
+            released_frame = 45
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                gallery.capture(session, images, proof, "wrong-dlaa", 8, hold=True)
+            self.assertFalse(hold.exists())
+            self.assertFalse((proof / "wrong-dlaa").exists())
+            hold.touch()
+            with self.assertRaisesRegex(ValueError, "pending"):
+                gallery.capture(session, images, proof, "occupied-dlaa", 8)
+            self.assertTrue(hold.is_file())
+            hold.unlink()
             gallery.capture(session, images, proof, "fog-dlaa", 8, sections=True)
             for name in ("volume.bin", "medium.bin"):
                 self.assertEqual((proof / "fog-dlaa" / name).read_bytes(), (run / name).read_bytes())

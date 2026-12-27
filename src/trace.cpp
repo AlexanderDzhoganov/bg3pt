@@ -3,6 +3,7 @@
 #include <fstream>
 #include <numeric>
 #include <sstream>
+#include <thread>
 namespace pt {
 namespace {
 std::string fmt(const char* format, ...) {
@@ -501,6 +502,19 @@ void Trace::present(Device& d) {
     const auto frame = d.frame.load();
     if (capture.load() && frame >= start + 1)
         capture.store(0);
+    // The audited image was queued by the previous present. Keep the
+    // next one out of the compositor while the test runner reads it.
+    if (start && frame == start + 2 && detail) {
+        auto path = dataDir() / "capture-hold";
+        std::error_code ec;
+        if (fs::is_regular_file(path, ec)) {
+            const auto deadline = Clock::now() + std::chrono::seconds(6);
+            log("capture holding frame=%llu", id(start));
+            while (fs::is_regular_file(path, ec) && Clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            log("capture %s frame=%llu", fs::is_regular_file(path, ec) ? "expired" : "released", id(start));
+        }
+    }
     if (start && frame == start + 8) {
         auto count = std::min(limit, used.load()) - first;
         if (queries && count) {
