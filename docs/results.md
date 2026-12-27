@@ -146,6 +146,12 @@ A lit probe can point at a surface whose back faces the next fog cell. Reconnect
 
 A Vulkan test reads the unfiltered result for a single visible sky sample. Adding a black sample or an unusable surface connection must halve the result. Adding a clipped probe must leave the result unchanged. The earlier shader failed the surface case.
 
+### Indirect history at narrow openings
+
+One indirect fog sample covers four columns by four rows and two depth slices. A solid surface can hide the middle while a sliver of fog is still visible. The filter now measures motion at a visible point in that footprint. It applies the displacement to the original centre, so a stationary view keeps sampling the same lighting. It still checks that the chosen point was visible in the previous frame.
+
+The Vulkan regression opens one of the 16 columns at a time, leaving only the nearer depth slice exposed. The old filter dropped history even when the opening stayed in place. The new one keeps it for a stationary opening and rejects it if that opening moves to a different column. It also checks a partial footprint at the viewport edge.
+
 ### Hair at the wreck
 
 The strand shader and RR guide now apply transmittance once for light passing through a strand and twice for paths with one internal reflection. In a synthetic test, halving the strand transmittance left 50.3% of the transmitted signal.

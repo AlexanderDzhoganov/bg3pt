@@ -543,7 +543,7 @@ bool Restir::create(u32 w, u32 h, bool performance) {
         return false;
     if (!volumeSmooth.create("volume_smooth",
                              {ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER, WriteImage, UBO, UBO, UBO, ReadImage,
-                              ReadImage, SSBO, SSBO},
+                              ReadImage, SSBO, SSBO, ReadImage},
                              sizeof(FogFilter)))
         return false;
     if (!volumeFilter.create("volume_filter",
@@ -1396,8 +1396,8 @@ bool Restir::fog(Command& c, Geometry& geo) {
     VkDescriptorImageInfo linear{linearClamp, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
     // Keep direct visibility and the indirect estimate separate. A broad
     // filter helps the latter but erases shafts of light in the former.
-    Arg smoothArgs[] = {fogField->indirect, linear, filtered, params, repro,
-                        viewport,           prior,  prevMax,  scale,  prevScale};
+    Arg smoothArgs[] = {fogField->indirect, linear,  filtered, params, repro, viewport, prior, prevMax, scale,
+                        prevScale,          maxSlice};
     FogFilter filter{};
     filter.flags = reuse | (interleave ? 2u : 0u);
     filter.frame = p.frame;

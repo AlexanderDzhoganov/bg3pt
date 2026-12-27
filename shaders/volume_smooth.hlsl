@@ -16,8 +16,38 @@ struct Reprojection { float4 row[12]; };
 [[vk::binding(7)]] Texture2D<float> previousEnd;
 [[vk::binding(8)]] StructuredBuffer<float> exposure;
 [[vk::binding(9)]] StructuredBuffer<float> oldExposure;
+[[vk::binding(10)]] Texture2D<float> currentEnd;
 #include "volume_history.hlsli"
 [[vk::push_constant]] ConstantBuffer<FogFilter> config;
+
+// Use an anchor that actually sees this slab to measure motion. If the
+// centre is hidden, an opening elsewhere in the same 4x4 footprint can
+// still be visible in both frames. A partial slab needs the centre of
+// the surviving slice instead of the boundary just behind it.
+bool visiblePoint(uint3 id,inout float3 anchor) {
+    uint2 xy=uint2(anchor.xy);
+    uint last=uint(round(currentEnd[xy]*255));
+    if(anchor.z<=last+.5)return true;
+    uint z=id.z*2;
+    if(last<z){
+        uint2 size;
+        currentEnd.GetDimensions(size.x,size.y);
+        [unroll]for(uint i=0;i<4;i++){
+            uint2 first=id.xy*4+uint2(i&1,i>>1)*2;
+            uint4 e=uint4(round(currentEnd.GatherRed(linearClamp,(first+1.0)/size).wzxy*255));
+            uint k=e.x>=e.y?0:1;
+            k=e.z>e[k]?2:k;
+            k=e.w>e[k]?3:k;
+            if(e[k]>last){
+                last=e[k];
+                xy=min(first+uint2(k&1,k>>1),size-1);
+            }
+        }
+        if(last<z)return false;
+    }
+    anchor=float3(xy+.5,min(anchor.z,last+.5));
+    return true;
+}
 
 // Filter the noisy indirect estimate independently of direct visibility.
 // In a stationary view a probe sees many different directions over time.
@@ -30,7 +60,12 @@ float4 stabilize(float4 current,uint3 id,uint3 size) {
     float3 center=min((id+0.5)*span,rcp(repro.row[9].xyz)-0.5);
     float3 location;
     float scale;
-    if(!previousPosition(center,location,scale))return current;
+    float3 anchor=center;
+    if(!visiblePoint(id,anchor) || !previousPosition(anchor,location,scale))return current;
+    // Transfer only the displacement. Sampling at the selected anchor
+    // itself would shift the lighting every frame on a still camera.
+    location+=center-anchor;
+    if(any(location<0)||any(location*repro.row[9].xyz>=1))return current;
     float4 old=prior.SampleLevel(linearClamp,location/(span*size),0);
     if(!(old.w>0.001) || !all(isfinite(old)))return current;
     float3 motion=(location-center)/span;

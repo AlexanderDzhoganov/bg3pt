@@ -4886,8 +4886,8 @@ struct SceneTest {
             barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
             VkDescriptorImageInfo linear{restir.linearClamp, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-            Arg smoothArgs[] = {field.indirect,    linear, field.filtered[0], setup,  motion, v.viewport,
-                                field.filtered[1], end,    v.scale,           v.scale};
+            Arg smoothArgs[] = {field.indirect,    linear, field.filtered[0], setup,   motion, v.viewport,
+                                field.filtered[1], end,    v.scale,           v.scale, end};
             Restir::FogFilter filter{};
             auto out = field.filtered[0].size;
             restir.volumeSmooth.run(c.handle, groups(out.width, 8), groups(out.height, 8), out.depth,
@@ -4924,12 +4924,38 @@ struct SceneTest {
             auto old = static_cast<float*>(buffer(scale, 4));
             *old = *exposure * .5f;
             smoothArgs[9] = scale;
-            auto reproject = [&](bool visible, bool history, float dx = 0) {
+            GpuImage now{d};
+            GpuBuffer apertures{d};
+            constexpr u32 pitch = (x * y + 3) & ~3u;
+            require(now.create(x, y, VK_FORMAT_R8_UNORM) &&
+                        apertures.create(2 * pitch, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true),
+                    "indirect history depth maps");
+            smoothArgs[10] = now;
+            auto reproject = [&](bool visible, bool history, float dx = 0, int here = -1, int before = -1) {
                 repro[11][2] = dx / x;
                 f.begin();
                 clear(field.indirect, {.5f, 0, 0, .5f});
                 clear(field.filtered[1], {0, .25f, 0, .25f});
-                clear(limit, {visible ? 1.f : 0.f, 0, 0, 0});
+                if (here < 0) {
+                    clear(now, {1, 0, 0, 0});
+                    clear(limit, {visible ? 1.f : 0.f, 0, 0, 0});
+                } else {
+                    auto upload = [&](GpuImage& img, u32 offset, int opening) {
+                        auto data = static_cast<uint8_t*>(apertures.ptr) + offset;
+                        std::fill_n(data, x * y, 0);
+                        data[(4 + opening / 4) * x + 4 + opening % 4] = 4;
+                        data[x * y - 1] = 4;
+                        img.transition(c.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+                        VkBufferImageCopy region{};
+                        region.bufferOffset = offset;
+                        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                        region.imageExtent = img.size;
+                        vkCmdCopyBufferToImage(c.handle, apertures.buffer, img.image, VK_IMAGE_LAYOUT_GENERAL,
+                                               1, &region);
+                    };
+                    upload(now, 0, here);
+                    upload(limit, pitch, before);
+                }
                 barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
                 filter.flags = history;
@@ -4942,6 +4968,20 @@ struct SceneTest {
                 barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
                 f.submit();
+                if (here >= 0) {
+                    auto probe = [&](u32 i, u32 j) {
+                        return pixels + 4 * ((2 * out.height + j) * out.width + i);
+                    };
+                    auto middle = probe(1, 1);
+                    if (here != before)
+                        require(middle[0] == 0x3800 && !middle[1], "reused a disjoint fog opening");
+                    else
+                        require(middle[1] > 0x3b00 && middle[3] == 0x3800,
+                                "lost indirect history in a narrow opening");
+                    require(probe(out.width - 1, out.height - 1)[1] > 0x3b00,
+                            "lost indirect history in a partial brick");
+                    return;
+                }
                 for (u32 j = 0; j < out.width * out.height * out.depth; ++j) {
                     auto pixel = pixels + 4 * j;
                     require(pixel[3] == 0x3800 && pixel[2] == 0, "indirect history changed coverage");
@@ -4964,6 +5004,16 @@ struct SceneTest {
             reproject(false, true);
             reproject(true, false);
             reproject(true, true);
+            // Only the lower slice of slab two is visible, through a
+            // single column. Exercise every position, including a change
+            // of opening where no visible history overlaps the new one.
+            for (int i = 0; i < 16; ++i) {
+                reproject(true, true, 0, i, i);
+                reproject(true, true, 0, i, i ^ 1);
+            }
+            f.begin();
+            clear(limit, {1, 0, 0, 0});
+            f.submit();
         }
         run(fieldB, fieldA, 1, true, 0);
         run(fieldA, fieldB, 2, true, 1);
