@@ -522,7 +522,10 @@ void TextureCache::rememberAlpha(Command& c, u64 mesh, u32 copies, u32 first) {
     in.source = r.alphaSource;
     std::shared_lock tracker(d.mutex);
     bool product = in.product();
-    u32 start = in.source == Source::SkinnedProduct ? 1 : 0;
+    // The Lodge variant puts an object block before the paint scale
+    // and its sampled image. Its fragment inputs match the dock panels.
+    const bool objectPaint = in.source == Source::PaintedAlpha && r.vertexHash == Command::paintedObjectDepth;
+    const u32 start = (in.source == Source::SkinnedProduct || objectPaint) ? 1 : 0;
     u32 texture = in.source == Source::Cutout20 ? 2 : start + 1;
     const bool projected = in.source == Source::ProjectedAlpha;
     if (Command::hasCoverageMap(in.source)) {
@@ -549,7 +552,7 @@ void TextureCache::rememberAlpha(Command& c, u64 mesh, u32 copies, u32 first) {
         }
         texture = projected || scrolling ? 2u : 1u;
     } else if (in.source == Source::ScaledAlpha || in.source == Source::PaintedAlpha) {
-        auto params = d.mapped(c.gfxSets.read(d, 1, 0).buffer, 4);
+        auto params = d.mapped(c.gfxSets.read(d, 1, start).buffer, 4);
         if (!params)
             return;
         std::memcpy(in.ramp, params, 4);

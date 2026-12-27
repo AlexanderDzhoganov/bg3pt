@@ -296,6 +296,7 @@ struct Command {
         return source == AlphaSource::PaintedAlpha || source == AlphaSource::PaintedModel ||
                hasCoverageMap(source);
     }
+    static constexpr Hash paintedObjectDepth = 0x6824a84447c6bca6ull;
     static AlphaSource coverageMaterial(Hash vertex, Hash fragment) {
         if ((vertex == 0x553ecc702c11316eull && fragment == 0x2f9e25dcba1fa6b3ull) ||
             (vertex == 0x659fd4a55ca25708ull && fragment == 0xbc644c22b29ba7eeull))
@@ -315,7 +316,9 @@ struct Command {
         // Only vertices with positive green weight use the first layer's
         // physical cutout. The extra dithered cutaway is camera-only.
         if ((vertex == 0xc0db8e30b7675b26ull && fragment == 0x153feccddd3bd443ull) ||
-            (vertex == 0x273057b5a1eb52d1ull && fragment == 0xff769b9dd91a54aaull))
+            (vertex == 0x273057b5a1eb52d1ull && fragment == 0xff769b9dd91a54aaull) ||
+            (vertex == paintedObjectDepth && fragment == 0xc16a0743adbbc520ull) ||
+            (vertex == 0x322f9b8e2edac748ull && fragment == 0x360113a50027cc17ull))
             return AlphaSource::PaintedAlpha;
         if ((vertex == 0xf861fcfe2b51ac3cull && fragment == 0x37a38cf3053dcbcfull) ||
             (vertex == 0x488f76b04f9c272aull && fragment == 0x02abb80e68d059c4ull))
