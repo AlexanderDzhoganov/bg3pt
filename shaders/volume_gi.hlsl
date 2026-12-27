@@ -17,12 +17,12 @@ void main(uint3 id:SV_DispatchThreadID) {
     endSlice.GetDimensions(size.x,size.y);
     uint2 first=id.xy*4;
     uint2 span=min(uint2(4,4),size-first);
-    float2 xy=first+random2(seed)*span;
+    float2 xy=insideFootprint(first+random2(seed)*span,first+span);
     float base=4*id.z;
     // The full 4x4 footprint shares this proposal. A jittered point on
     // foreground geometry cannot reject all the rays behind its edge.
     // Use the deepest valid column when the first one ends too soon.
-    float last=round(endSlice[min(uint2(xy),size-1)]*255);
+    float last=round(endSlice[uint2(xy)]*255);
     if(base>last+2){
         uint2 best=first;
         [unroll]for(uint j=0;j<16;++j){
@@ -34,7 +34,7 @@ void main(uint3 id:SV_DispatchThreadID) {
             candidates[index]=(PackedGI)0;
             return;
         }
-        xy=best+frac(xy);
+        xy=insideFootprint(best+frac(xy),best+1);
     }
     float2 uv=froxelUV(xy,size);
     float z=base+random01(seed)*min(4.0,last+3-base);

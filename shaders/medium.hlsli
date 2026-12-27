@@ -5,6 +5,13 @@ float distanceAt(float slice){
     return slice<=a.y ? b.x*(slice-a.w):c.y*(exp2(c.x*slice)-b.w);
 }
 
+// A subcell offset below one can still round up to the next column
+// after translation. Keep jitter and relocated samples below the upper
+// edge, whose coordinates are always positive integers.
+float2 insideFootprint(float2 p,float2 end) {
+    return min(p,asfloat(asuint(end)-1));
+}
+
 // One path proposal per 4 x 4 x 4 block of the full scattering grid.
 uint3 probeExtent() { return uint3(params.tiles,params.strideX); }
 uint probeIndex(uint3 cell) { return cell.x+params.tiles.x*(cell.y+params.tiles.y*cell.z); }
@@ -34,7 +41,7 @@ float3 localScattering(Surface s,Cell cell,float3 forward,float g,float radius2,
     r.mass=1;
     Incident selected=(Incident)0;
     [loop] for(uint i=0;i<n;++i){
-        uint key=keyAt(cell,min(cell.count-1,uint((i+rotation)*stride)));
+        uint key=keyAt(cell,lightSlot(cell.count,n,i,rotation,stride));
         uint idx=key&65535;
         float gain,anisotropy;
         if(key>=PROJECTOR){

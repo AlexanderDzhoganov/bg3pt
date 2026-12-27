@@ -4550,6 +4550,31 @@ struct SceneTest {
             return sum / (x * y * z);
         };
         run(fieldA, fieldB, 1, true, 0);
+        {
+            // At frame 156117 the fourth random number for incident cell
+            // (0,1,2) is 1 - 2^-24. Adding it to slot 1 rounds to 2 in
+            // FP32. Every slot must still be visited on a full traversal.
+            Descriptor ids{}, lamps{};
+            auto slots = static_cast<u32*>(buffer(ids, 3 * sizeof(u32)));
+            auto list = static_cast<Vec*>(buffer(lamps, 3 * 128));
+            for (u32 j = 0; j < 3; ++j) {
+                slots[j] = j;
+                std::copy_n(src, 8, list + 8 * j);
+                list[8 * j + 7][3] = j == 1 ? 2 : 1;
+            }
+            auto savedPass = restir.pass;
+            auto budget = restir.candidates;
+            desc[27] = ids;
+            desc[32] = lamps;
+            cell[2] = restir.candidates = 3;
+            restir.pass = 156117;
+            run(fieldB, fieldA, 2, true, 1);
+            restir.pass = savedPass;
+            restir.candidates = budget;
+            desc[27] = v.indices;
+            desc[32] = light;
+            cell[2] = 1;
+        }
         run(fieldB, fieldA, 2, true, 1);
         {
             // Validate that the optional probe reads the same RGB field
@@ -5083,10 +5108,13 @@ struct SceneTest {
         }
         // A foreground edge can leave just one visible column per brick.
         // Every brick with a visible column needs a proposal, including
-        // partial bricks on the right and bottom. Leave brick zero fully
-        // occluded in layer one to verify that culling is still effective.
+        // partial bricks on the right and bottom. Close bricks 0 and 2
+        // in layer one. On frame 6902397 the X jitter in brick 2 is
+        // 1 - 2^-24, so 8 + 4*jitter rounds to the opening at (12,0).
         {
-            uploadLimits([&](u32 i) { return i && i % x % 4 == 0 && i / x % 4 == 0 ? z - 1 : 0; });
+            uploadLimits([&](u32 i) { return i && i != 8 && i % x % 4 == 0 && i / x % 4 == 0 ? z - 1 : 0; });
+            auto savedPass = restir.pass;
+            restir.pass = 6902397;
             for (int trial = 0; trial < 8; ++trial) {
                 run(fieldA, fieldB, 1, true, -1, 7);
                 f.begin();
@@ -5102,8 +5130,10 @@ struct SceneTest {
                 f.submit();
                 auto words = static_cast<u32*>(reservoir.ptr);
                 for (u32 j = 0; j < bricks; ++j)
-                    require((words[j * 8 + 7] & 31u) == u32(j != 0), "volume edge proposal coverage");
+                    require((words[j * 8 + 7] & 31u) == u32(j != 0 && j != 2),
+                            "volume edge proposal coverage");
             }
+            restir.pass = savedPass + 8;
             // Above layer zero, column (4,4) is the only opening in an
             // otherwise closed 2x2 footprint. Point its camera ray along
             // the sun. At g=0.5 the forward phase is exactly six times

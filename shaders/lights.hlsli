@@ -58,6 +58,11 @@ Cell offscreenCell(Cell fallback,float3 position){
     }
     return globalCell(fallback);
 }
+uint lightSlot(uint count,uint budget,uint i,float phase,float stride) {
+    // When visiting every light, a nearly unit phase can round i+phase
+    // to i+1. Use the exact integer slot on both surfaces and in fog.
+    return budget==count?i:min(count-1,uint((i+phase)*stride));
+}
 uint keyAt(Cell c,uint j) {
     uint type=j<c.points?POINT_LIGHT:(j<c.points+c.spots?SPOT_LIGHT:PROJECTOR);
     uint index=indices[c.first+j];
@@ -303,9 +308,7 @@ DI initialDI(Surface s,Cell cell,uint budget,inout uint rng) {
     float stride=float(cell.count)/max(1u,k);
     float phase=random01(rng);
     [loop] for(uint i=0;i<k;++i){
-        // For a complete list, form the exact integer index. A nearly
-        // unit phase can round i+phase to i+1 in floating point.
-        uint j=k==cell.count?i:min(cell.count-1,uint((i+phase)*stride));
+        uint j=lightSlot(cell.count,k,i,phase,stride);
         proposeDI(r,s,keyAt(cell,j),j,stride,1,rng);
     }
     return r;

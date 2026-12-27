@@ -79,7 +79,8 @@ float2 openColumn(float2 p,int2 first,uint z,uint4 ends) {
     if(z<=ends[k])return p;
     uint row=k^1,col=k^2;
     uint i=z<=ends[row]?row:(z<=ends[col]?col:(k^3));
-    return first+float2(i&1,i>>1)+frac(p);
+    float2 target=first+float2(i&1,i>>1);
+    return insideFootprint(target+frac(p),target+1);
 }
 [numthreads(4,4,4)]
 void main(uint3 id:SV_DispatchThreadID) {
@@ -119,10 +120,9 @@ void main(uint3 id:SV_DispatchThreadID) {
     uint3 offset=uint3(phaseIndex,phaseIndex>>1,phaseIndex>>2)&1;
     float2 jitter=random2(seed);
     float3 u=(float3(offset)+float3(jitter,random01(seed)))*0.5;
-    // Rounding at large coordinates must not select the next footprint.
     float2 stop=min(float2(first+2),float2(size));
     float2 xy=float2(first)+u.xy*(stop-first);
-    xy=openColumn(min(xy,asfloat(asuint(stop)-1)),first,z,ends);
+    xy=openColumn(insideFootprint(xy,stop),first,z,ends);
     uint2 local=uint2(xy)-uint2(first);
     float last=ends[local.x+local.y*2];
     float2 uv=froxelUV(xy,size);
