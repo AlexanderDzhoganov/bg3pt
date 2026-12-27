@@ -4508,7 +4508,45 @@ struct SceneTest {
             require(column.seriesInvalid && column.finishSeries(d.frame.load()),
                     "gap in fog series accepted");
         }
-        run(fieldA, fieldB, 1, false, 0.89f);
+        run(fieldA, fieldB, 1, false, 1.f - .158f);
+        // A real pan keeps the moving weight. Stopping briefly favours
+        // new light while the reprojected coarse estimate catches up.
+        {
+            auto original = camera.position[0];
+            run(fieldB, fieldA, 2, true, 1);
+            camera.position[0] += .2f;
+            run(fieldA, fieldB, 1, false, .89f);
+            require(restir.fogMotion == 15, "fog did not detect camera translation");
+            run(fieldB, fieldA, 2, false, .89f + .11f * .158f);
+            require(restir.fogMotion == 14, "fog did not detect end of turn");
+            camera.position[0] = original;
+
+            // At rest every corner must be trusted once per cycle.
+            // Compare a small light step with a sudden blackout.
+            auto interleave = restir.interleave;
+            restir.interleave = true;
+            run(fieldB, fieldA, 2, true, 1);
+            for (int j = 0; j < 7; ++j) {
+                run(fieldA, fieldB, 2, false, 1);
+                run(fieldB, fieldA, 2, false, 1);
+            }
+            require(restir.fogMotion == 0, "stationary fog history did not settle");
+            run(fieldA, fieldB, 1.6f, false, -1);
+            auto pixels = static_cast<u32*>(readback.ptr);
+            for (u32 j = 0; j < x * y * z; ++j) {
+                u32 px = j % x, py = j / x % y, layer = j / (x * y);
+                u32 phase = (restir.pass - 1) ^ layer ^ (layer >> 2);
+                bool sameX = px == x - 1 || ((px ^ phase ^ (phase >> 1)) & 1) == 0;
+                bool sameY = py == y - 1 || ((py ^ (phase >> 1)) & 1) == 0;
+                float weight = sameX && sameY ? .11f : sameX || sameY ? .035f : .015f;
+                require(std::abs(red(pixels[j]) - (1 - .4f * weight)) < .007f,
+                        "stationary beam corner or partial tile weight");
+            }
+            run(fieldB, fieldA, 2, true, 1);
+            restir.fogMotion = 0;
+            run(fieldA, fieldB, 1, false, .89f);
+            restir.interleave = interleave;
+        }
         // The last column is half a tile. A constant view with identical
         // current and previous grid pitch must leave a narrow beam fixed.
         // Using the padded width to compute the ray moves the beam by
@@ -4532,7 +4570,7 @@ struct SceneTest {
             run(fieldB, fieldA, 1, false, -1);
             auto pixels = static_cast<u32*>(readback.ptr);
             for (u32 j = 0; j < x * y * z; j++) {
-                float reference = j % x == x - 2 ? .89f : 0;
+                float reference = j % x == x - 2 ? 1.f - .158f : 0;
                 require(std::abs(red(pixels[j]) - reference) < .015f,
                         "stationary shaft drifted on a partial grid");
             }
@@ -4571,8 +4609,8 @@ struct SceneTest {
             f.submit();
             run(fieldB, fieldA, 1, false, -1);
             auto center = ((z / 2) * y + y / 2) * x + x - 3;
-            require(std::abs(red(pixels[center]) - .89f * .2f) < .01f &&
-                        std::abs(red(pixels[center - x]) - .89f * .25f) < .01f,
+            require(std::abs(red(pixels[center]) - (1.f - .158f) * .2f) < .01f &&
+                        std::abs(red(pixels[center - x]) - (1.f - .158f) * .25f) < .01f,
                     "partially occluded shaft reprojection");
             repro[11][2] = repro[11][3] = 0;
             desc[13] = end;
@@ -4608,10 +4646,10 @@ struct SceneTest {
             VkDescriptorImageInfo linear{restir.linearClamp, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
             Arg smoothArgs[] = {field.indirect,    linear, field.filtered[0], setup,  motion, v.viewport,
                                 field.filtered[1], end,    v.scale,           v.scale};
-            u32 reuse = 0;
+            Restir::FogFilter filter{};
             auto out = field.filtered[0].size;
             restir.volumeSmooth.run(c.handle, groups(out.width, 8), groups(out.height, 8), out.depth,
-                                    smoothArgs, &reuse);
+                                    smoothArgs, &filter);
             barrier(d, c.handle, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
             copy.imageExtent = out;
@@ -4644,16 +4682,17 @@ struct SceneTest {
             auto old = static_cast<float*>(buffer(scale, 4));
             *old = *exposure * .5f;
             smoothArgs[9] = scale;
-            auto reproject = [&](bool visible, bool history) {
+            auto reproject = [&](bool visible, bool history, float dx = 0) {
+                repro[11][2] = dx / x;
                 f.begin();
                 clear(field.indirect, {.5f, 0, 0, .5f});
                 clear(field.filtered[1], {0, .25f, 0, .25f});
                 clear(limit, {visible ? 1.f : 0.f, 0, 0, 0});
                 barrier(d, c.handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-                reuse = history;
+                filter.flags = history;
                 restir.volumeSmooth.run(c.handle, groups(out.width, 8), groups(out.height, 8), out.depth,
-                                        smoothArgs, &reuse);
+                                        smoothArgs, &filter);
                 barrier(d, c.handle, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
                 vkCmdCopyImageToBuffer(c.handle, field.filtered[0].image, VK_IMAGE_LAYOUT_GENERAL,
@@ -4664,7 +4703,13 @@ struct SceneTest {
                 for (u32 j = 0; j < out.width * out.height * out.depth; ++j) {
                     auto pixel = pixels + 4 * j;
                     require(pixel[3] == 0x3800 && pixel[2] == 0, "indirect history changed coverage");
-                    if (visible && history) {
+                    float center = std::min((j % out.width + .5f) * 4, x - .5f);
+                    if (visible && history && center + dx < x) {
+                        // A shift of eight fine cells is two filtered probes.
+                        // Green should retain 0.95 / (1 + 4 * 0.001) of history.
+                        if (dx == 8)
+                            require(pixel[1] >= 0x3b90 && pixel[1] <= 0x3b94,
+                                    "moving indirect probe lost its reprojected history");
                         require(pixel[0] > 0 && pixel[0] < 0x3000 && pixel[1] > 0x3b00 && pixel[1] < 0x3c00,
                                 "indirect history did not rescale exposure and weight");
                     } else {
@@ -4672,6 +4717,8 @@ struct SceneTest {
                     }
                 }
             };
+            reproject(true, true, 8);
+            reproject(false, true, 8);
             reproject(false, true);
             reproject(true, false);
             reproject(true, true);

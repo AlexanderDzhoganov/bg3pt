@@ -9,8 +9,6 @@
 #include "sources.hlsli"
 #include "view.hlsli"
 struct Reprojection { float4 row[12]; };
-struct Filter { uint history; };
-[[vk::push_constant]] ConstantBuffer<Filter> config;
 [[vk::binding(3)]] ConstantBuffer<ClusterParameters> grid;
 [[vk::binding(4)]] ConstantBuffer<Reprojection> repro;
 [[vk::binding(5)]] ConstantBuffer<Viewport> viewport;
@@ -19,6 +17,7 @@ struct Filter { uint history; };
 [[vk::binding(8)]] StructuredBuffer<float> exposure;
 [[vk::binding(9)]] StructuredBuffer<float> oldExposure;
 #include "volume_history.hlsli"
+[[vk::push_constant]] ConstantBuffer<FogFilter> config;
 
 // Filter the noisy indirect estimate independently of direct visibility.
 // In a stationary view a probe sees many different directions over time.
@@ -26,7 +25,7 @@ struct Filter { uint history; };
 // and keep today's validity weights, so a moving silhouette cannot turn
 // a missing probe into a black one or uncover stale light.
 float4 stabilize(float4 current,uint3 id,uint3 size) {
-    if(config.history==0 || repro.row[9].w!=0 || current.w<=0)return current;
+    if(!(config.flags&1) || repro.row[9].w!=0 || current.w<=0)return current;
     float3 span=float3(4,4,2);
     float3 center=min((id+0.5)*span,rcp(repro.row[9].xyz)-0.5);
     float3 location;
@@ -37,9 +36,10 @@ float4 stabilize(float4 current,uint3 id,uint3 size) {
     float3 motion=(location-center)/span;
     // The tap has already been reprojected in 3D and depth tested.
     // Let valid indirect light survive an orbit across a few cells.
-    float confidence=saturate(old.w*5)/(1+0.003125*dot(motion,motion));
+    float confidence=saturate(old.w*5)/(1+0.001*dot(motion,motion));
     float3 L=old.rgb*(scale*current.w/old.w);
-    return float4(lerp(current.rgb,min(64000*current.w,L),0.95*confidence),current.w);
+    float retention=lerp(0.95,0.91,config.settling);
+    return float4(lerp(current.rgb,min(64000*current.w,L),retention*confidence),current.w);
 }
 
 // Near the eye, adjacent rays run through almost the same material.

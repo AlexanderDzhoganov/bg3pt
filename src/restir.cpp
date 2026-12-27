@@ -544,12 +544,12 @@ bool Restir::create(u32 w, u32 h, bool performance) {
     if (!volumeSmooth.create("volume_smooth",
                              {ReadImage, VK_DESCRIPTOR_TYPE_SAMPLER, WriteImage, UBO, UBO, UBO, ReadImage,
                               ReadImage, SSBO, SSBO},
-                             sizeof(u32)))
+                             sizeof(FogFilter)))
         return false;
     if (!volumeFilter.create("volume_filter",
                              {UBO, UBO, UBO, ReadImage, ReadImage, ReadImage, ReadImage, SSBO, SSBO,
                               VK_DESCRIPTOR_TYPE_SAMPLER, WriteImage, ReadImage},
-                             sizeof(u32)))
+                             sizeof(FogFilter)))
         return false;
     VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
@@ -942,6 +942,15 @@ void Restir::run(Command& c, const Inputs& v, Guides& g, Geometry& geo, const Ca
             camera.projection[0] - previous.projection[0]);
     p.history = !reset && g.motionValid && !cameraCut && p.mode == lastMode;
     permitHistory = p.history;
+    // Projection jitter leaves the view transform unchanged. Keep the
+    // regular moving filter while turning or translating, then let the
+    // two levels of fog history catch up before favouring fine detail.
+    if (!permitHistory)
+        fogMotion = 14;
+    else if (translation > .000225f || cosine < .99995f)
+        fogMotion = 15;
+    else if (fogMotion)
+        --fogMotion;
     // BG3 records clouds and deferred lighting on separate workers. They
     // submit in that order, but the lighting worker can enter here before
     // this frame's cloud worker. The barrier below observes the GPU write
@@ -1389,11 +1398,15 @@ bool Restir::fog(Command& c, Geometry& geo) {
     // filter helps the latter but erases shafts of light in the former.
     Arg smoothArgs[] = {fogField->indirect, linear, filtered, params, repro,
                         viewport,           prior,  prevMax,  scale,  prevScale};
-    volumeSmooth.run(c.handle, groups(p.tilesX, 8), groups(p.tilesY, 8), depth, smoothArgs, &reuse);
+    FogFilter filter{};
+    filter.flags = reuse | (interleave ? 2u : 0u);
+    filter.frame = p.frame;
+    filter.settling = fogMotion == 15 ? 0.f : std::min(1.f, fogMotion * .125f);
+    filter.detail = std::max(0.f, 1.f - fogMotion * .2f);
+    volumeSmooth.run(c.handle, groups(p.tilesX, 8), groups(p.tilesY, 8), depth, smoothArgs, &filter);
     computeBarrier(d, c.handle);
     Arg resolveArgs[] = {params,  repro, viewport,  *fogField, prevField, maxSlice,
                          prevMax, scale, prevScale, linear,    output,    filtered};
-    u32 filter = reuse | (interleave ? 2u | ((p.frame & 3u) << 2) : 0u);
     volumeFilter.run(c.handle, groups(size.width, 8), groups(size.height, 4), groups(size.depth, 4),
                      resolveArgs, &filter);
     if (timing)

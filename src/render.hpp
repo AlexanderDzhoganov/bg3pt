@@ -164,6 +164,11 @@ struct LightingProbe {
     void flush(u64 capture);
 };
 struct Restir {
+    // Shared push constants for the coarse reconstruction and final fog grid.
+    struct FogFilter {
+        u32 flags{}, frame{};
+        float settling{}, detail{};
+    };
     struct MediumField : GpuImage {
         GpuBuffer paths;
         GpuImage indirect, filtered[2];
@@ -200,7 +205,7 @@ struct Restir {
     bool cloud(Command&, Geometry&, u32);
     VkSampler linearClamp{};
     u64 fogSerial{};
-    u32 fogPass{}, cookieCount{};
+    u32 fogPass{}, cookieCount{}, fogMotion{};
     bool permitHistory{}, cameraCut{};
     u32 weatherFlags{};
     GpuBuffer parameters{d}, work{d};

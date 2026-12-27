@@ -1,6 +1,10 @@
 #ifndef BG3PT_VOLUME_HISTORY
 #define BG3PT_VOLUME_HISTORY
 
+// Flags select valid history (bit 0) and interleaving (bit 1).
+// Settling and detail both lie in [0,1] and are shared by all cells.
+struct FogFilter { uint flags, frame; float settling, detail; };
+
 // Both fields share the same camera transform. Keep the reprojection in
 // full-grid units. A coarser tile can be partial at the viewport edge.
 float distanceAt(float slice){

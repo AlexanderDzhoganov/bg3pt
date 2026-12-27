@@ -2,8 +2,6 @@
 #include "view.hlsli"
 
 struct Reprojection { float4 row[12]; };
-struct Filter { uint history; };
-[[vk::push_constant]] ConstantBuffer<Filter> config;
 [[vk::binding(0)]] ConstantBuffer<ClusterParameters> grid;
 [[vk::binding(1)]] ConstantBuffer<Reprojection> repro;
 [[vk::binding(2)]] ConstantBuffer<Viewport> viewport;
@@ -18,6 +16,7 @@ struct Filter { uint history; };
 [[vk::binding(11)]] Texture3D<float4> indirect;
 
 #include "volume_history.hlsli"
+[[vk::push_constant]] ConstantBuffer<FogFilter> config;
 #include "beam.hlsli"
 
 float3 sampleHistory(float3 p) {
@@ -46,17 +45,37 @@ float3 sampleHistory(float3 p) {
     return sum/max(total,0.001);
 }
 
-float3 accumulate(float3 L,float3 center) {
+float3 accumulate(float3 L,float3 center,uint2 extent) {
     float3 location;
     float scale;
     if(!previousPosition(center,location,scale))return L;
     // A subpixel projection jitter on a fixed camera must not repeatedly
     // blur an otherwise stationary beam through the trilinear history.
     float3 motion=abs(location-center);
-    if((config.history&2) && all(motion<float3(.16,.16,.001)))location=center;
+    bool still=(config.flags&2) && all(motion<float3(.16,.16,.001));
+    if(still)location=center;
     float3 old=sampleHistory(location);
     if(!all(isfinite(old)))return L;
-    return lerp(L,old*scale,0.89);
+    float3 prior=old*scale;
+    float weight=lerp(0.11,0.158,config.settling);
+    // Each depth slice traces one corner of each 2x2 tile per frame.
+    // On a steady view trust the actual measurement more than the
+    // one-axis and diagonal interpolations. The corners rotate every
+    // four frames. Large light changes retain the regular response.
+    if(still && config.detail>0){
+        float2 offset=beamOffset(config.frame,uint(center.z));
+        // A partial tile always measures its lone row or column.
+        float2 corner=frac(center.xy*0.5)*2-1;
+        if((extent.x&1) && uint(center.x)+1==extent.x)corner.x=offset.x;
+        if((extent.y&1) && uint(center.y)+1==extent.y)corner.y=offset.y;
+        float agreement=dot(corner,offset);
+        float update=agreement>.25?0.11:(agreement<-.25?0.015:0.035);
+        const float3 Y=float3(.2126,.7152,.0722);
+        float a=dot(L,Y),b=dot(prior,Y);
+        float change=abs(a-b)/max(.001,a+b);
+        weight=lerp(weight,update,config.detail*(1-smoothstep(.285,.65,change)));
+    }
+    return lerp(prior,L,weight);
 }
 [numthreads(8,4,4)]
 void main(uint3 id:SV_DispatchThreadID) {
@@ -71,10 +90,10 @@ void main(uint3 id:SV_DispatchThreadID) {
     // whose history is unavailable during a pan.
     float3 uvw=center/float3(2*field.xy,field.z);
     float4 sample;
-    if(config.history&2) {
+    if(config.flags&2) {
         // Account for the measured corner when reconstructing. A sample
         // at this texel's exact centre passes through at full weight.
-        float2 offset=beamOffset(config.history>>2,id.z);
+        float2 offset=beamOffset(config.frame,id.z);
         float2 coord=(center.xy-offset)*.5;
         // The last texel of an odd grid has a one-wide footprint.
         if(id.x+1==size.x && (size.x&1))coord.x=field.x-0.5;
@@ -98,8 +117,8 @@ void main(uint3 id:SV_DispatchThreadID) {
     float3 dz=float3(0,0,0.6/coarse.z);
     float4 gi=indirect.SampleLevel(linearClamp,c-dz,0)+indirect.SampleLevel(linearClamp,c+dz,0);
     L+=gi.rgb/max(gi.w,0.001);
-    if((config.history&1) && repro.row[9].w==0)
-        L=accumulate(L,center);
+    if((config.flags&1) && repro.row[9].w==0)
+        L=accumulate(L,center,size.xy);
     // Truncating R11G11B10 at every history step progressively removes
     // energy, especially from blue. Round before the formatted write.
     uint3 bits=f32tof16(clamp(L,0,64000));
