@@ -51,7 +51,12 @@ def read(path):
         return [{k: int(v) for k, v in row.items()} for row in csv.DictReader(f, delimiter="\t")]
 
 
-def gpu_interval_groups(rows, spans):
+# Same order as RebuildCause in src/state.hpp.
+REBUILD_CAUSES = ("none", "initial", "layout", "displacement", "age", "mask", "refresh",
+                  "opaque_space", "masked_space", "visibility", "intervals")
+
+
+def gpu_interval_groups(rows, spans, *, by_cause=False):
     """Match each RR completion interval to the work in its ending frame."""
     buckets = {}
     for row, ns in zip(rows[1:], spans):
@@ -61,7 +66,12 @@ def gpu_interval_groups(rows, spans):
             operation = "refit"
         else:
             operation = "unknown"
-        if "caster_jobs" in row and "view_jobs" in row:
+        if by_cause:
+            if operation != "rebuild":
+                continue
+            code = row.get("rebuild_cause", 0)
+            operation = REBUILD_CAUSES[code] if 0 < code < len(REBUILD_CAUSES) else "unknown"
+        elif "caster_jobs" in row and "view_jobs" in row:
             extra = row["caster_jobs"] or row["view_jobs"]
             operation += "_with_uploads" if extra else "_no_uploads"
         buckets.setdefault(operation, []).append(ns)
@@ -107,6 +117,7 @@ def gpu_intervals(rows):
         "p99_ms": p99(spans),
         "over_16_67ms": sum(n > 16_670_000 for n in spans),
         "geometry_groups": gpu_interval_groups(rows, spans),
+        "rebuild_groups": gpu_interval_groups(rows, spans, by_cause=True),
         "worst_ms": max(spans)/1e6,
         "ngx_median_ms": statistics.median(elapsed)/1e6,
         "ngx_p99_ms": p99(elapsed),
@@ -250,9 +261,7 @@ def analyze(rows):
         "geometry_rebuilds": sum(r.get("rebuilds", 0) for r in rows),
         "geometry_refits": sum(r.get("refits", 0) for r in rows),
         "displacement_rebuilds": sum(r.get("displacements", 0) for r in rows),
-        "rebuild_causes": {name: n for code, name in enumerate(
-            ("none", "initial", "layout", "displacement", "age", "mask", "refresh",
-             "opaque_space", "masked_space", "visibility", "intervals"))
+        "rebuild_causes": {name: n for code, name in enumerate(REBUILD_CAUSES)
             if code and (n := sum(row.get("rebuild_cause") == code for row in rows))},
         "camera_triangles_peak": max(r.get("camera_triangles", 0) for r in rows),
         "opaque_triangles_peak": max(r.get("opaque_triangles", 0) for r in rows),

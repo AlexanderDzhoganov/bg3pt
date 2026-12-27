@@ -257,7 +257,7 @@ python3 tools/benchmark.py "$run" --seconds 60 --require-pass --require-gpu
 
 Without `--seconds`, the tool reads an existing `timings.tsv`. The host check covers consecutive presents. The GPU check covers completion of consecutive reconstruction workloads. Neither measures the physical monitor's scanout. Both check resolution, per-frame replacement counts, known stock passes and RR versus SR. [Results and remaining gaps](results.md) explain the acceptance criteria.
 
-When every GPU timestamp is valid, `gpu_reconstruction.geometry_groups` groups intervals by the geometry work in the frame that ends each interval. It distinguishes full builds and refits and, when available, frames with or without new static geometry uploads. The first frame supplies the initial timestamp. An interval over 16.67 ms includes work outside the geometry pass, so use the stage timings to investigate the association.
+When every GPU timestamp is valid, `gpu_reconstruction.geometry_groups` groups intervals by the geometry work in the frame that ends each interval. It distinguishes full builds and refits and, when available, frames with or without new static geometry uploads. For full builds, `gpu_reconstruction.rebuild_groups` also splits the intervals by cause, including changes in visibility and periodic refreshes. Missing or unrecognized causes appear under `unknown`. The first frame supplies the initial timestamp. An interval over 16.67 ms includes work outside the geometry pass, so use the stage timings to investigate the association.
 
 ### Profiling a change
 

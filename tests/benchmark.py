@@ -596,6 +596,28 @@ class Benchmark(unittest.TestCase):
         self.assertEqual(result["unexpected_frames_by_field"], {"overflow_triangles": 1})
         self.assertFalse(result["passes_timing_check"])
 
+    def test_rebuild_interval_causes(self):
+        rows = frames(100, 1)
+        end = 0
+        for i, row in enumerate(rows):
+            end += 17_000_000 if i in (0, 1, 4) else 10_000_000
+            row.update(gpu_end_ns=end, ngx_ns=4_000_000, rebuilds=int(i < 7), refits=int(i >= 7))
+        for i, cause in enumerate((1, 9, 6, 9, -1, 45)):
+            rows[i]["rebuild_cause"] = cause
+        rows[7]["rebuild_cause"] = 9  # A refit cannot supply a rebuild interval.
+        stats = analyze(rows)["gpu_reconstruction"]
+        groups = stats["rebuild_groups"]
+        self.assertEqual(set(groups), {"visibility", "refresh", "unknown"})
+        self.assertEqual(groups["visibility"]["intervals"], 2)
+        self.assertEqual(groups["visibility"]["over_16_67ms"], 1)
+        self.assertEqual(groups["visibility"]["median_ms"], 13.5)
+        self.assertEqual(groups["refresh"]["p99_ms"], 10)
+        self.assertEqual(groups["unknown"]["intervals"], 3)
+        self.assertEqual(groups["unknown"]["over_16_67ms"], 1)
+        self.assertEqual(stats["geometry_groups"]["rebuild"]["intervals"], 6)
+        rows[1]["gpu_end_ns"] = 0
+        self.assertNotIn("rebuild_groups", analyze(rows)["gpu_reconstruction"])
+
     def test_completion_interval_groups(self):
         rows = frames(100, 1)
         end = 0
