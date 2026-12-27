@@ -7,6 +7,16 @@
 #endif
 #include <utility>
 namespace pt {
+void Device::recordFailure(const char* operation, VkResult result) {
+    auto expected = VK_SUCCESS;
+    bool first = result == VK_ERROR_DEVICE_LOST
+                     ? failure.exchange(result, std::memory_order_relaxed) != result
+                     : failure.compare_exchange_strong(expected, result, std::memory_order_relaxed);
+    if (first)
+        log("Vulkan vk%s failed result=%d frame=%llu", operation, int(result),
+            id(frame.load(std::memory_order_relaxed)));
+}
+
 void Command::reset() {
     graphics = compute = nullptr;
     pass = nullptr;
@@ -742,12 +752,12 @@ VkResult VKAPI_CALL onBeginCommandBuffer(VkCommandBuffer commandBuffer,
         c.flags = pBeginInfo->flags;
         c.trace = d.trace.capture.load();
     }
-    return r;
+    return d.checked("BeginCommandBuffer", r);
 }
 VkResult VKAPI_CALL onEndCommandBuffer(VkCommandBuffer commandBuffer) {
     auto& d = dev(commandBuffer);
     d.cmd(commandBuffer).flushCluster(d);
-    return d.vk.EndCommandBuffer(commandBuffer);
+    return d.checked("EndCommandBuffer", d.vk.EndCommandBuffer(commandBuffer));
 }
 bool PendingPass::hold(const VkRenderPassBeginInfo& begin, VkSubpassContents contents, u32 width,
                        u32 height) {
@@ -1174,13 +1184,50 @@ void VKAPI_CALL onCmdExecuteCommands(VkCommandBuffer commandBuffer, uint32_t com
     if (!c.raster.elide)
         d.vk.CmdExecuteCommands(commandBuffer, commandBufferCount, pCommandBuffers);
 }
+VkResult VKAPI_CALL onGetFenceStatus(VkDevice device, VkFence fence) {
+    auto& d = dev(device);
+    return d.checked("GetFenceStatus", d.vk.GetFenceStatus(device, fence));
+}
+VkResult VKAPI_CALL onWaitForFences(VkDevice device, uint32_t count, const VkFence* fences, VkBool32 all,
+                                    uint64_t timeout) {
+    auto& d = dev(device);
+    return d.checked("WaitForFences", d.vk.WaitForFences(device, count, fences, all, timeout));
+}
+VkResult VKAPI_CALL onDeviceWaitIdle(VkDevice device) {
+    auto& d = dev(device);
+    return d.checked("DeviceWaitIdle", d.vk.DeviceWaitIdle(device));
+}
+VkResult VKAPI_CALL onQueueWaitIdle(VkQueue queue) {
+    auto& d = dev(queue);
+    return d.checked("QueueWaitIdle", d.vk.QueueWaitIdle(queue));
+}
+VkResult VKAPI_CALL onAcquireNextImageKHR(VkDevice device, VkSwapchainKHR swapchain, uint64_t timeout,
+                                          VkSemaphore semaphore, VkFence fence, uint32_t* index) {
+    auto& d = dev(device);
+    return d.checked("AcquireNextImageKHR",
+                     d.vk.AcquireNextImageKHR(device, swapchain, timeout, semaphore, fence, index));
+}
+VkResult VKAPI_CALL onAcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR* info,
+                                           uint32_t* index) {
+    auto& d = dev(device);
+    return d.checked("AcquireNextImage2KHR", d.vk.AcquireNextImage2KHR(device, info, index));
+}
+VkResult VKAPI_CALL onWaitSemaphores(VkDevice device, const VkSemaphoreWaitInfo* info, uint64_t timeout) {
+    auto& d = dev(device);
+    return d.checked("WaitSemaphores", d.vk.WaitSemaphores(device, info, timeout));
+}
+VkResult VKAPI_CALL onWaitSemaphoresKHR(VkDevice device, const VkSemaphoreWaitInfo* info, uint64_t timeout) {
+    auto& d = dev(device);
+    return d.checked("WaitSemaphoresKHR", d.vk.WaitSemaphoresKHR(device, info, timeout));
+}
 VkResult VKAPI_CALL onQueueSubmit(VkQueue queue, uint32_t submitCount, const VkSubmitInfo* pSubmits,
                                   VkFence fence) {
     auto& d = dev(queue);
     if (d.trace.capture.load() || d.trace.sampling.load())
         for (u32 j = 0; j < submitCount; j++)
             d.trace.submit(d, queue, pSubmits[j].commandBufferCount, pSubmits[j].pCommandBuffers);
-    return d.trace.queueTime([&] { return d.vk.QueueSubmit(queue, submitCount, pSubmits, fence); });
+    auto result = d.trace.queueTime([&] { return d.vk.QueueSubmit(queue, submitCount, pSubmits, fence); });
+    return d.checked("QueueSubmit", result);
 }
 VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo) {
     auto& d = dev(queue);
@@ -1193,7 +1240,8 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPr
         if (d.renderer)
             d.renderer->present();
     }
-    return d.trace.queueTime([&] { return d.vk.QueuePresentKHR(queue, pPresentInfo); }, true);
+    auto result = d.trace.queueTime([&] { return d.vk.QueuePresentKHR(queue, pPresentInfo); }, true);
+    return d.checked("QueuePresentKHR", result);
 }
 VkResult VKAPI_CALL onCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR* pCreateInfo,
                                          const VkAllocationCallbacks* pAllocator,
@@ -1242,12 +1290,14 @@ static void traceBarrier2(Device& d, VkCommandBuffer cb, const VkDependencyInfo*
 VkResult VKAPI_CALL onQueueSubmit2KHR(VkQueue queue, u32 count, const VkSubmitInfo2* submits, VkFence fence) {
     auto& d = dev(queue);
     traceSubmit2(d, queue, count, submits);
-    return d.trace.queueTime([&] { return d.vk.QueueSubmit2KHR(queue, count, submits, fence); });
+    auto result = d.trace.queueTime([&] { return d.vk.QueueSubmit2KHR(queue, count, submits, fence); });
+    return d.checked("QueueSubmit2KHR", result);
 }
 VkResult VKAPI_CALL onQueueSubmit2(VkQueue queue, u32 count, const VkSubmitInfo2* submits, VkFence fence) {
     auto& d = dev(queue);
     traceSubmit2(d, queue, count, submits);
-    return d.trace.queueTime([&] { return d.vk.QueueSubmit2(queue, count, submits, fence); });
+    auto result = d.trace.queueTime([&] { return d.vk.QueueSubmit2(queue, count, submits, fence); });
+    return d.checked("QueueSubmit2", result);
 }
 void VKAPI_CALL onCmdPipelineBarrier2KHR(VkCommandBuffer cb, const VkDependencyInfo* info) {
     auto& d = dev(cb);

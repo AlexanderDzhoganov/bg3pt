@@ -80,6 +80,21 @@ void checkClusterReplay() {
                 record.offset == 1280,
             "different indirect buffer did not interrupt the sequence");
 }
+void checkDeviceFailures() {
+    Device d;
+    auto forward = [&](VkResult result) {
+        require(d.checked("Test", result) == result, "driver result changed");
+    };
+    for (auto result : {VK_SUCCESS, VK_TIMEOUT, VK_NOT_READY, VK_SUBOPTIMAL_KHR, VK_ERROR_OUT_OF_DATE_KHR})
+        forward(result);
+    require(d.failure == VK_SUCCESS, "normal fence or swapchain status reported as failure");
+    forward(VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    forward(VK_ERROR_UNKNOWN);
+    require(d.failure == VK_ERROR_OUT_OF_DEVICE_MEMORY, "first device failure overwritten");
+    forward(VK_ERROR_DEVICE_LOST);
+    forward(VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    require(d.failure == VK_ERROR_DEVICE_LOST, "device loss concealed by a different failure");
+}
 void checkPacing() {
     using namespace std::chrono_literals;
     FramePacer p;
@@ -7495,6 +7510,7 @@ double reference(int count) {
 }
 } // namespace
 int main() try {
+    checkDeviceFailures();
     checkPacing();
     checkClusterReplay();
     checkTriangleOrder();

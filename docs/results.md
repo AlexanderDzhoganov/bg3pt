@@ -4,7 +4,14 @@ This is a work in progress. The test target is the native Linux Vulkan game on a
 
 ## Startup
 
-One launch of the portable Linux build stopped at the title screen before loading the save. The last layer entry recorded the first successful RR evaluation. The crash reporter identified a fault inside the game executable. In the same second the kernel logged two [NVIDIA Xid 32 events](https://docs.nvidia.com/deploy/xid-errors/archive/index.html#xid-32-pbdma-error) for the BG3 process. This code indicates a fault in communication between the driver and GPU. An older report from the same isolated profile had the same game instruction offset with no corresponding Xid in the available log. These observations do not establish the cause. A retry loaded the forest and completed both timing passes. Four more launches reached the menu and exited normally.
+Two isolated Linux tests crashed at the title screen before loading a save. Both reports point to the same instruction inside the game. Both times the kernel recorded two [NVIDIA Xid 32 events](https://docs.nvidia.com/deploy/xid-errors/archive/index.html#xid-32-pbdma-error) for BG3 in the same second as the crash. These indicate a communication fault between the driver and GPU. An older game report had the same instruction offset without a matching Xid in the available log. The cause is still open.
+
+| GPU and driver | 4K rendering mode | Last available evidence |
+| --- | --- | --- |
+| RTX 4090, 620.85.02 | DLSS Quality | The first RR evaluation returned success. A retry loaded the forest and completed both timing passes. Four more launches reached the menu and exited normally. |
+| RTX 3090, 615.78.08 | DLAA | With the separate Linux RR library, feature creation succeeded and BG3 evaluated SR. The log stops before the first RR evaluation. An earlier launch without the RR library used the engine renderer and loaded a save. |
+
+The logs show CPU calls to NGX. A successful return does not confirm that the GPU finished the recorded commands. The layer now logs the first Vulkan error it sees during command buffer recording, submission, waits or presentation, including a later device loss. Ordinary timeouts, an unsignaled fence and an out-of-date swapchain do not trigger this message.
 
 ### Forward material cache
 

@@ -7,7 +7,7 @@ BG3PT traces light from the sun, torches and other sources through the game worl
 [Try it on Linux](#try-it-on-linux) · [Windows setup](docs/PLAY.md#windows) · [Settings and troubleshooting](docs/PLAY.md) · [Benchmarks](docs/results.md#timing)
 
 > [!IMPORTANT]
-> This is an **experimental source preview**. You’ll need to build it first. Try it on a separate save and keep your usual Steam launch options handy. One Linux startup crashed at the title screen. [Five subsequent starts succeeded](docs/results.md#startup). Hair can still look brighter from behind. Thin shafts of sunlight can be softer and less stable in motion, and objects outside the camera view can cast incomplete shadows. See [the lighting comparisons](docs/results.md#sunlight-through-the-wreck).
+> This is an **experimental source preview**. You’ll need to build it first. Try it on a separate save and keep your usual Steam launch options handy. [Some Linux launches crashed before the menu](docs/results.md#startup) on both an RTX 4090 and an RTX 3090. Hair can still look brighter from behind. Thin shafts of sunlight can be softer and less stable in motion, and objects outside the camera view can cast incomplete shadows. See [the lighting comparisons](docs/results.md#sunlight-through-the-wreck).
 
 ## Can I run it?
 

@@ -128,6 +128,17 @@ void VKAPI_CALL onCmdPipelineBarrier(VkCommandBuffer commandBuffer, VkPipelineSt
                                      const VkImageMemoryBarrier* pImageMemoryBarriers);
 void VKAPI_CALL onCmdExecuteCommands(VkCommandBuffer commandBuffer, uint32_t commandBufferCount,
                                      const VkCommandBuffer* pCommandBuffers);
+VkResult VKAPI_CALL onGetFenceStatus(VkDevice device, VkFence fence);
+VkResult VKAPI_CALL onWaitForFences(VkDevice device, uint32_t count, const VkFence* fences, VkBool32 all,
+                                    uint64_t timeout);
+VkResult VKAPI_CALL onDeviceWaitIdle(VkDevice device);
+VkResult VKAPI_CALL onQueueWaitIdle(VkQueue queue);
+VkResult VKAPI_CALL onAcquireNextImageKHR(VkDevice device, VkSwapchainKHR swapchain, uint64_t timeout,
+                                          VkSemaphore semaphore, VkFence fence, uint32_t* index);
+VkResult VKAPI_CALL onAcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR* info,
+                                           uint32_t* index);
+VkResult VKAPI_CALL onWaitSemaphores(VkDevice device, const VkSemaphoreWaitInfo* info, uint64_t timeout);
+VkResult VKAPI_CALL onWaitSemaphoresKHR(VkDevice device, const VkSemaphoreWaitInfo* info, uint64_t timeout);
 VkResult VKAPI_CALL onQueueSubmit(VkQueue queue, uint32_t submitCount, const VkSubmitInfo* pSubmits,
                                   VkFence fence);
 VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo);

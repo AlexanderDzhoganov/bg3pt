@@ -539,6 +539,15 @@ struct Device {
     Clock::time_point lastPresent{};
     std::vector<double> intervals;
     std::mutex presentMutex;
+    // Keep the first device error. Also report device loss if it surfaces later,
+    // e.g. on a worker waiting for a fence after a failed submit.
+    std::atomic<VkResult> failure{VK_SUCCESS};
+    VkResult checked(const char* operation, VkResult result) {
+        if (result < VK_SUCCESS && result != VK_ERROR_OUT_OF_DATE_KHR) [[unlikely]]
+            recordFailure(operation, result);
+        return result;
+    }
+    void recordFailure(const char* operation, VkResult result);
     Command& cmd(VkCommandBuffer buffer);
     // Caller holds mutex. Only reads data BG3 already mapped.
     const std::byte* mapped(const VkDescriptorBufferInfo&, size_t, MappedRange* range = nullptr) const;
