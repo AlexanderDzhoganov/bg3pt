@@ -69,6 +69,13 @@ void reuseGI(inout GI combined,inout float freshMass,GI fresh,Surface s,int2 p,
 // The reflection queue is idle until resolve. Use its storage for just
 // the pilot rays that survive diffuse roulette. Keep all values at full
 // precision and resume each ray's own RNG before reservoir selection.
+// Store one field from 16 consecutive jobs together. Each job has
+// 13 uint2 fields, starting at byte 128 after the dispatch header and padding.
+static const uint jobPitch=16;
+uint pilotOffset(uint entry) {
+    uint start=entry&~(jobPitch-1u);
+    return 16+13*start+(entry-start);
+}
 #ifdef BG3PT_GI_PREPARE
 [[vk::binding(21)]] RWStructuredBuffer<uint2> jobs;
 void enqueue(uint id,uint rng,float3 l,float pdf,Path p,Continuation ray) {
@@ -80,20 +87,20 @@ void enqueue(uint id,uint rng,float3 l,float pdf,Path p,Continuation ray) {
         uint groups=(first+count+127)/128;
         if(first<=128*(groups-1))InterlockedMax(jobs[4].x,groups);
     }
-    uint k=6+13*(WaveReadLaneFirst(first)+prefix);
+    uint k=pilotOffset(WaveReadLaneFirst(first)+prefix);
     jobs[k]=uint2(id,rng);
-    jobs[k+1]=asuint(l.xy);
-    jobs[k+2]=asuint(float2(l.z,pdf));
-    jobs[k+3]=asuint(p.endpoint.xy);
-    jobs[k+4]=asuint(float2(p.endpoint.z,p.invGeometry));
-    jobs[k+5]=asuint(p.normal.xy);
-    jobs[k+6]=uint2(asuint(p.normal.z),p.lamps);
-    jobs[k+7]=asuint(p.radiance.xy);
-    jobs[k+8]=asuint(float2(p.radiance.z,ray.origin.x));
-    jobs[k+9]=asuint(ray.origin.yz);
-    jobs[k+10]=asuint(ray.direction.xy);
-    jobs[k+11]=asuint(float2(ray.direction.z,ray.weight.x));
-    jobs[k+12]=asuint(ray.weight.yz);
+    jobs[k+jobPitch]=asuint(l.xy);
+    jobs[k+2*jobPitch]=asuint(float2(l.z,pdf));
+    jobs[k+3*jobPitch]=asuint(p.endpoint.xy);
+    jobs[k+4*jobPitch]=asuint(float2(p.endpoint.z,p.invGeometry));
+    jobs[k+5*jobPitch]=asuint(p.normal.xy);
+    jobs[k+6*jobPitch]=uint2(asuint(p.normal.z),p.lamps);
+    jobs[k+7*jobPitch]=asuint(p.radiance.xy);
+    jobs[k+8*jobPitch]=asuint(float2(p.radiance.z,ray.origin.x));
+    jobs[k+9*jobPitch]=asuint(ray.origin.yz);
+    jobs[k+10*jobPitch]=asuint(ray.direction.xy);
+    jobs[k+11*jobPitch]=asuint(float2(ray.direction.z,ray.weight.x));
+    jobs[k+12*jobPitch]=asuint(ray.weight.yz);
 }
 #endif
 #ifdef BG3PT_GI_FINISH
@@ -101,7 +108,7 @@ void enqueue(uint id,uint rng,float3 l,float pdf,Path p,Continuation ray) {
 [numthreads(128,1,1)]
 void main(uint entry:SV_DispatchThreadID) {
     if(entry>=jobs[5].y)return;
-    uint k=6+13*entry;
+    uint k=pilotOffset(entry);
     uint id=jobs[k].x;
     uint2 tile=uint2(id%params.tiles.x,id/params.tiles.x);
 #else
@@ -114,18 +121,18 @@ void main(uint2 tile:SV_DispatchThreadID) {
     Surface s=surfaceAt(pixel);
 #ifdef BG3PT_GI_FINISH
     uint rng=jobs[k].y;
-    float3 l=asfloat(uint3(jobs[k+1],jobs[k+2].x));
-    float pdf=asfloat(jobs[k+2].y);
+    float3 l=asfloat(uint3(jobs[k+jobPitch],jobs[k+2*jobPitch].x));
+    float pdf=asfloat(jobs[k+2*jobPitch].y);
     Path path=(Path)0;
-    path.endpoint=asfloat(uint3(jobs[k+3],jobs[k+4].x));
-    path.invGeometry=asfloat(jobs[k+4].y);
-    path.normal=asfloat(uint3(jobs[k+5],jobs[k+6].x));
-    path.lamps=jobs[k+6].y;
-    path.radiance=asfloat(uint3(jobs[k+7],jobs[k+8].x));
+    path.endpoint=asfloat(uint3(jobs[k+3*jobPitch],jobs[k+4*jobPitch].x));
+    path.invGeometry=asfloat(jobs[k+4*jobPitch].y);
+    path.normal=asfloat(uint3(jobs[k+5*jobPitch],jobs[k+6*jobPitch].x));
+    path.lamps=jobs[k+6*jobPitch].y;
+    path.radiance=asfloat(uint3(jobs[k+7*jobPitch],jobs[k+8*jobPitch].x));
     Continuation ray;
-    ray.origin=asfloat(uint3(jobs[k+8].y,jobs[k+9]));
-    ray.direction=asfloat(uint3(jobs[k+10],jobs[k+11].x));
-    ray.weight=asfloat(uint3(jobs[k+11].y,jobs[k+12]));
+    ray.origin=asfloat(uint3(jobs[k+8*jobPitch].y,jobs[k+9*jobPitch]));
+    ray.direction=asfloat(uint3(jobs[k+10*jobPitch],jobs[k+11*jobPitch].x));
+    ray.weight=asfloat(uint3(jobs[k+11*jobPitch].y,jobs[k+12*jobPitch]));
     path.radiance+=shadeContinuation(ray,path.lamps,rng);
     GI r=finishGI(s,path,l,pdf,params.candidates>=2,rng);
 #else

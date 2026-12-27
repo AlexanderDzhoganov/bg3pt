@@ -674,6 +674,27 @@ The 8 × 32 layout saved about **0.07 ms in the resolve** on both passes. Overal
 
 An additional Vulkan test compares a 197 × 531 image and all four words of every direct-light reservoir against the general resolve. This viewport includes six complete blocks and partial workgroups on both axes. Both 2 × 2 and 3 × 3 GI strides matched bit for bit on a Linux RTX 3090.
 
+### Reading groups of GI rays together
+
+When a diffuse ray continues to another surface, BG3PT queues its state for a second compute pass. Each job has 13 pairs of 32-bit words. Storing each field across 16 jobs lets adjacent GPU threads fetch consecutive words. The first tile starts at byte 128. The queue rounds the last tile up to 16 jobs, adding at most 1,640 bytes to the requested queue size. The buffer is shared with reflections, so a larger reflection allocation already covers that padding.
+
+The Vulkan test compares the queued result to the same paths traced inline. It checks every output pixel and all eight words of each GI reservoir. The first test continues every eligible path. A second sequence runs four frames with Russian roulette and reservoir reuse. The test covers a 96 × 64 frame and a 197 × 531 frame with partial tiles. Changing a saved lamp index in a test build kept the output pixels identical but failed the new reservoir check.
+
+In the [isolated lighting benchmark](build.md#isolated-lighting-timing) we timed just the GI stage at 2560 × 1440 with 3 × 3 pilots. Each row covers 12 cases combining six local light counts with and without material stripes. Both versions included the same experimental hair shader. The fixture has no hair. Times are medians across the cases. The change column takes the median of the individual percentage changes. The test excluded the game, geometry builds, reconstruction and display.
+
+| GPU | Blocker | Before | Grouped | Change |
+| --- | --- | ---: | ---: | ---: |
+| RTX 3090 | None | 123.0 µs | 122.8 µs | −0.1% |
+| RTX 3090 | Solid | 270.6 µs | 265.0 µs | −2.1% |
+| RTX 3090 | Cutout | 438.5 µs | 415.4 µs | −4.6% |
+| RTX 4090 | None | 58.2 µs | 58.0 µs | −0.3% |
+| RTX 4090 | Solid | 119.2 µs | 116.6 µs | −2.1% |
+| RTX 4090 | Cutout | 178.4 µs | 167.7 µs | −5.1% |
+
+On the 3090 we ran the layouts in both orders and averaged the two 84-frame medians per case. On the shared 4090 the same procedure gave changes of +2.7%, −1.2% and −3.3%. To reduce the effect of changes in GPU load, we repeated the test with both layouts in one process. The table uses this second 4090 measurement. We alternated in groups of eight frames, reversing the order in each pair of groups and again between batches. We took the median of the last six frames per group, then the median of 24 groups per layout. With identical shaders on both sides, the median change stayed within 0.15% in six control cases per row. The open scene is close to that variation. All 12 cutout cases improved on both cards.
+
+These are small changes to one pass. On the 3090 the median reduction across the entire synthetic lighting workload was 0.5%.
+
 ### Ray Reconstruction on Linux
 
 The [standalone NGX test](build.md#isolating-ray-reconstruction) used the game's Linux client and synthetic guides on the RTX 4090. The output was 3840 × 2160. The table shows two GPU medians per preset, once in each test order. Each run discarded 40 warmup frames and measured 378 Quality frames or 248 DLAA frames. The preset numbers are the [NVIDIA SDK hints](https://github.com/NVIDIA/DLSS/blob/v310.9.16/include/nvsdk_ngx_defs_dlssd.h).

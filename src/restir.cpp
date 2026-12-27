@@ -493,7 +493,8 @@ bool Restir::create(u32 w, u32 h, bool performance) {
     // truncate a path, even if every pilot survives diffuse roulette.
     const u64 reflectionBytes = 32 + pixels * 8 + ((pixels + 7) / 8) * 64;
     const u64 pilots = u64(tilesX) * tilesY;
-    const u64 giBytes = 48 + pilots * 104;
+    // Start the 16-job tiles at byte 128. Round up for a partial final tile.
+    const u64 giBytes = 128 + (pilots + 15) / 16 * 16 * 104;
     hasGIQueue = (queueGI || d.trace.detail) && multiBounce &&
                  pilots <= 128ull * d.props.limits.maxComputeWorkGroupCount[0] &&
                  giBytes <= d.props.limits.maxStorageBufferRange && giBytes <= 2 * reflectionBytes;

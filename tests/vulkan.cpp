@@ -1886,6 +1886,44 @@ struct SceneTest {
         world[1] = sun;
         restir.candidates = budget;
     }
+    void checkPilots() {
+        if (!restir.hasGIQueue)
+            return;
+        const bool savedQueue = restir.queueGI, savedRoulette = restir.roulette;
+        const auto first = restir.pass;
+        const auto previous = restir.previous;
+        const auto frame = camera.frame;
+        // The final image can hide a damaged path if a neighbour
+        // supplies the same radiance. Check each packed pilot too,
+        // including visibility data, age, mass and proposal weight.
+        GpuBuffer samples{d};
+        require(samples.create(restir.history[0].indirect.size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true),
+                "indirect history readback");
+        auto capture = [&](bool queued, int frames) {
+            restir.queueGI = queued;
+            restir.pass = first;
+            restir.previous = previous;
+            camera.frame = frame;
+            render(7, frames, true, false, &samples);
+            auto pixels = static_cast<const u32*>(readback.ptr);
+            auto pilots = static_cast<const u32*>(samples.ptr);
+            require(average() > 0, "pilot compaction fixture was black");
+            return std::pair{std::vector<u32>(pixels, pixels + w * h),
+                             std::vector<u32>(pilots, pilots + samples.size / sizeof(u32))};
+        };
+        // Keep every eligible continuation first, then use roulette and
+        // reservoir reuse across frames.
+        for (int frames : {1, 4}) {
+            restir.roulette = frames != 1;
+            auto plain = capture(false, frames);
+            auto queued = capture(true, frames);
+            require(plain.first == queued.first, "compaction changed indirect pilot paths");
+            require(plain.second == queued.second, "compaction changed packed GI reservoirs");
+        }
+        restir.queueGI = savedQueue;
+        restir.roulette = savedRoulette;
+        std::cout << "compact GI pilots match inline radiance and reservoirs on " << w << "x" << h << "\n";
+    }
     void indirectSpot() {
         // Camera surface at +4, a mirror-facing diffuse wall at +2 and a
         // spotlight in between. The spot points away from the first bounce.
@@ -1923,25 +1961,7 @@ struct SceneTest {
         restir.roulette = savedRoulette;
         std::cout << "spot indirect mean=" << full << " roulette=" << thinned << "\n";
         require(full > .02 && std::abs(thinned - full) < full * .065, "diffuse continuation probability");
-        // Compare identical pilot seeds with and without compaction. Force
-        // every diffuse hit to continue so that a dropped task is visible.
-        if (restir.hasGIQueue) {
-            const bool savedQueue = restir.queueGI;
-            restir.queueGI = restir.roulette = false;
-            restir.pass = first;
-            render(7, 1, true);
-            auto words = static_cast<const u32*>(readback.ptr);
-            std::vector<u32> inlinePaths(words, words + w * h);
-            require(average() > 0, "pilot compaction fixture was black");
-            restir.queueGI = true;
-            restir.pass = first;
-            render(7, 1, true);
-            require(std::equal(inlinePaths.begin(), inlinePaths.end(), words),
-                    "compaction changed indirect pilot paths");
-            restir.queueGI = savedQueue;
-            restir.roulette = savedRoulette;
-            std::cout << "compact GI pilots match inline radiance\n";
-        }
+        checkPilots();
         // A smooth dielectric reflects the same unlit wall. Any light
         // in the specular output must survive the extra diffuse bounce.
         // Check the compensation and the number of paths reaching the wall.
@@ -6983,7 +7003,8 @@ struct SceneTest {
         t.queries = {};
         require(!errors, "benchmark validation errors");
     }
-    void render(int mode, int frames = 1, bool reset = true, bool readSpecular = false) {
+    void render(int mode, int frames = 1, bool reset = true, bool readSpecular = false,
+                GpuBuffer* pilots = nullptr) {
         f.begin();
         auto cb = f.c.handle;
         for (int j = 0; j < frames; ++j) {
@@ -7003,6 +7024,10 @@ struct SceneTest {
         vkCmdCopyBuffer(cb, restir.work.buffer, readback.buffer, 1, &header);
         VkBufferCopy range{0, 0, reservoir.size};
         vkCmdCopyBuffer(cb, current.direct.buffer, reservoir.buffer, 1, &range);
+        if (pilots) {
+            VkBufferCopy gi{0, 0, current.indirect.size};
+            vkCmdCopyBuffer(cb, current.indirect.buffer, pilots->buffer, 1, &gi);
+        }
         barrier(d, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                 VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
         f.submit();
@@ -7585,6 +7610,9 @@ int main() try {
                 tiled.restir.candidates = 4;
                 tiled.restir.spatial = 1;
                 checkResolve(tiled);
+                // Neither the 2x2 nor the 3x3 pilot grid fills the last job tile.
+                tiled.plane(2, 100, false, 4);
+                tiled.checkPilots();
             }
             w = oldWidth;
             h = oldHeight;
