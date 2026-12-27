@@ -18,6 +18,8 @@ The Linux linker test processed the same 49 captured game materials in one threa
 
 The files occupied 20.1 MiB. This isolates the linking work. Game startup also includes parallel loading and driver pipeline compilation. The cache test checks changes to the game material, lighting code and descriptor set, truncation, corruption, invalid SPIR-V, a competing writer and several unusable slots in a row.
 
+Two native Linux launches on the RTX 3090 reached the title screen with the same 122 shader and descriptor set pairs. The first launch linked all 122. The second reused all 122 before the first successful Ray Reconstruction evaluation. Neither run logged a rejected module. Background CPU load varied enough that startup times would give a misleading measure of the speedup.
+
 ## Lighting and removal checks
 
 - The layer recorded GPU geometry in the main view and assembled additional terrain and rigid instances from draws whose stock shadow rendering was suppressed. One outdoor capture contained 413 camera draws with zero missed, plus 750 additional rigid instances with 2,799,417 triangles. Deformation and incomplete visibility limit coverage beyond the camera.
@@ -237,6 +239,19 @@ At 3840 × 2160 with DLAA, the 20 matched patches in columns 27–31 and rows 29
 
 This is a local improvement. Across 2,114 matched patches in the full view, mean absolute error changed from 15.75 to 15.89. The two stock captures differed by 0.56 on average. The stump remains darker than stock.
 
+### Tree shadows at Jannath’s Estate
+
+Light passed through the leaves above the steps and left bright patches on the shaded pavement. Two groups of tree materials keep texels at 2/9 or 1/3 opacity. The ray tracer used half opacity for both. It now applies the matching threshold when it fills the material cache, including on the corresponding camera draws. A test traces rays through the two adjacent 8-bit values on either side of each threshold.
+
+We loaded the same save twice on a Linux RTX 3090 at 3840 × 2160 with DLAA. For each build we recorded the shadow rays in three frames and took a stock reference. We kept points on the same surfaces across all captures where the stock sunlight visibility was below 5% or above 95% and the dot product of the normal and sun direction exceeded 0.2. The table counts a disagreement when at least two of three traced rays disagreed with the stock classification.
+
+| Stock lighting | Matched points | Earlier disagreements | Revised disagreements |
+| --- | ---: | ---: | ---: |
+| Shade | 929 | 70 | 2 |
+| Direct sun | 234 | 15 | 17 |
+
+A separate comparison used the final image and the same 1,798 patches across all four screenshots. Mean absolute brightness error fell from 22.49 to 16.65 on a 0–255 scale. The two stock images differed by 1.31. On 945 shaded patches the error fell from 27.67 to 18.88. Shaded surfaces still look cooler than stock. The revised mean differences were −7.32 red, +2.60 green and +7.19 blue.
+
 ### Instance counts in diagnostic captures
 
 Of 47 frame traces with matching lighting probes, 24 had an instance count that differed from the recorded acceleration structure build. A draw worker could replace the CPU list before the probe read its size. In the village frame, for example, the trace showed 5,471 instances while the probe reported 5,722. This can assign blockers to the wrong group and affects earlier instance counts. The lighting rays themselves traversed the GPU scene.
@@ -338,6 +353,12 @@ In the market under the arches at Wyrm’s Crossing, the vertex shader reads pai
 The shadow pass for three-layer stone has different texture bindings from the camera draw. Reading those bindings made a difference even when the object casting the shadow was outside the view. In Rosymorn Monastery’s courtyard, open rays on receivers that stock marked as shadowed fell from 138 of 1,870 matched samples to 21 of 1,847. At the Lower City docks, the count fell from 160 of 1,776 to 22 of 1,761. The reverse disagreement rose from 53 to 60 in the courtyard and fell from 34 to 28 at the docks. These counts compare two visibility estimates. Foliage and moving objects can disagree even when both renderers have the geometry.
 
 The camera can see a newly loaded mesh before the shadow pass finishes preparing it. In this case the camera makes a temporary copy. Once both are available, the renderer counts each placement only once. A turn on the Lower City stairs recorded missing opacity masks on 90 of 869 frames before this change and zero of 983 afterwards. The camera jumped by 4.6 to 5.4 metres on 18 frames in the second run. Each jump reset temporal history. The tests in this section used an RTX 4090 at 4K DLAA with a 24 FPS capture limit.
+
+### Painted cutouts at the Lodge
+
+The balcony view exposed a 30,228-index draw whose material applies a cutout only where the vertices carry green paint. Its depth pass includes an extra object block before the texture scale and mask. Reading the shifted bindings restored the cutout on the same draw. Captures on either side of a camera turn showed the valid mask on both visits. A GPU test checks both layouts, including a triangle that should remain solid.
+
+In a 34-second turn on the Linux RTX 3090 at 4K DLAA, the layer recovered 32 delayed masks and reported zero unresolved masks, missed camera draws or rejected casters. All 337 frames used replacement lighting, volume history and Ray Reconstruction. On 17 frames the cloud data was one frame old. This check averaged 9.9 FPS on a shared machine and measured coverage only.
 
 ### Sunlight on the Lower City pavement
 
