@@ -1925,6 +1925,40 @@ struct SceneTest {
         restir.roulette = savedRoulette;
         std::cout << "compact GI pilots match inline radiance and reservoirs on " << w << "x" << h << "\n";
     }
+    void checkReflections(u32 first) {
+        f.begin();
+        clear(*primaryMaterial, {0.1f, 0.5f, 0, 0});
+        f.submit();
+        restir.roulette = false;
+        restir.glossyRoulette = false;
+        restir.compact = false;
+        restir.pass = first;
+        render(7, 1, true, true);
+        auto pixels = static_cast<const u32*>(readback.ptr);
+        require(average() > 0, "reflection queue fixture was black");
+        std::vector<u32> reference(pixels, pixels + w * h);
+        restir.compact = true;
+        restir.pass = first;
+        render(7, 1, true, true);
+        require(pixels[w * h + 7] > groups(w * h, 8), "missing continuation queue overflow");
+        require(std::equal(reference.begin(), reference.end(), pixels),
+                "compaction changed the reflected path sample");
+    }
+    void readGuidePixel(GpuImage& guide) {
+        f.begin();
+        auto cb = f.c.handle;
+        guide.transition(cb, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageOffset = {int(w / 2), int(h / 2), 0};
+        copy.imageExtent = {1, 1, 1};
+        vkCmdCopyImageToBuffer(cb, guide.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, 1,
+                               &copy);
+        guide.transition(cb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        barrier(d, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+        f.submit();
+    }
     void indirectSpot() {
         // Camera surface at +4, a mirror-facing diffuse wall at +2 and a
         // spotlight in between. The spot points away from the first bounce.
@@ -1966,23 +2000,9 @@ struct SceneTest {
         // A smooth dielectric reflects the same unlit wall. Any light
         // in the specular output must survive the extra diffuse bounce.
         // Check the compensation and the number of paths reaching the wall.
-        f.begin();
-        clear(*primaryMaterial, {0.1f, 0.5f, 0, 0});
-        f.submit();
         const bool savedGlossy = restir.glossyRoulette;
         const bool savedCompact = restir.compact;
-        restir.roulette = false;
-        restir.compact = false;
-        restir.pass = first;
-        render(7, 1, true, true);
-        auto pixels = static_cast<const u32*>(readback.ptr);
-        std::vector<u32> reference(pixels, pixels + w * h);
-        restir.compact = true;
-        restir.pass = first;
-        render(7, 1, true, true);
-        require(pixels[w * h + 7] > groups(w * h, 8), "missing continuation queue overflow");
-        require(std::equal(reference.begin(), reference.end(), pixels),
-                "compaction changed the reflected path sample");
+        checkReflections(first);
         auto reflected = [&](bool thin) {
             restir.roulette = restir.glossyRoulette = thin;
             restir.pass = first;
@@ -2002,6 +2022,26 @@ struct SceneTest {
                 "reflection continuation probability");
         restir.roulette = savedRoulette;
         restir.glossyRoulette = savedGlossy;
+        // Reflection distance belongs to the queued primary ray, even
+        // when the wall itself returns no light. Moving the wall out
+        // of view must replace the old hit with the FP16 miss value.
+        restir.multiBounce = false;
+        for (int mode : {7, 8}) {
+            auto distance = [&] {
+                render(mode);
+                readGuidePixel(g.distance);
+                return *static_cast<const uint16_t*>(readback.ptr);
+            };
+            auto hit = distance();
+            plane(4, -100);
+            auto miss = distance();
+            std::cout << "reflection distance " << mode << " wall=" << hit << " miss=" << miss << "\n";
+            // The camera surface is two units from the wall. Accept
+            // distances between 1.5 and 3 for the rough reflection.
+            require(hit > 0x3e00 && hit < 0x4200 && miss == 0x7bff, "invalid reflection distance guide");
+            plane(2, 100, false, 4);
+        }
+        restir.multiBounce = true;
         restir.compact = savedCompact;
         f.begin();
         clear(*primaryMaterial, {128.f / 255, 0, 0, 0});
@@ -7346,21 +7386,7 @@ struct SceneTest {
         // Fresnel term are fixed in the dye tests, so the ratio of
         // diffuse radiances should match the ratio of albedos.
         auto diffuseGuide = [&] {
-            f.begin();
-            auto cb = f.c.handle;
-            g.diffuse.transition(cb, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            VkBufferImageCopy copy{};
-            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            copy.imageOffset = {int(w / 2), int(h / 2), 0};
-            copy.imageExtent = {1, 1, 1};
-            vkCmdCopyImageToBuffer(cb, g.diffuse.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer,
-                                   1, &copy);
-            g.diffuse.transition(cb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            barrier(d, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-                    VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
-            f.submit();
+            readGuidePixel(g.diffuse);
             auto p = static_cast<const uint8_t*>(readback.ptr);
             return Vec{p[0] / 255.f, p[1] / 255.f, p[2] / 255.f, p[3] / 255.f};
         };
@@ -7789,6 +7815,9 @@ int main() try {
                 // Neither the 2x2 nor the 3x3 pilot grid fills the last job tile.
                 tiled.plane(2, 100, false, 4);
                 tiled.checkPilots();
+                // The reflection queue holds 13,076 paths. Its last tile
+                // has four entries and overflow still finishes in place.
+                tiled.checkReflections(tiled.restir.pass);
             }
             w = oldWidth;
             h = oldHeight;

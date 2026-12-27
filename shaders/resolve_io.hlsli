@@ -25,8 +25,12 @@ uint workRows() {
 uint continuationCapacity() {
     return (params.size.x*params.size.y+7)/8;
 }
-uint continuationOffset(uint entry) {
-    return 4+params.size.x*params.size.y+8*entry;
+// Store sixteen adjacent uint2 values per field. Shorten the stride of
+// the final tile to stay within the original eight pairs per path.
+uint continuationOffset(uint entry,out uint stride) {
+    uint begin=entry&~15u;
+    stride=min(16u,continuationCapacity()-begin);
+    return 4+params.size.x*params.size.y+8*begin+(entry-begin);
 }
 float glossyBlend(Surface s) {
     // A one-sided GGX proposal cannot sample the transmitted fiber lobe.

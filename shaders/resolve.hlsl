@@ -122,6 +122,9 @@ Lobes indirectLighting(Surface s,uint2 pixel,out float distance,inout uint rng) 
     uint entry=WaveReadLaneFirst(first)+prefix;
     uint index=pixel.y*params.size.x+pixel.x;
     work[4+entry]=uint2(index|(support?0x80000000u:0),rng);
+    // The full-resolution pass already owns the distance output. A
+    // queued path supplies a new hit or keeps the miss value below.
+    distance=65504;
     if(support)reused.specular*=1-blend;
     return reused;
 }

@@ -746,6 +746,22 @@ On the 3090 we ran the layouts in both orders and averaged the two 84-frame medi
 
 These are small changes to one pass. On the 3090 the median reduction across the entire synthetic lighting workload was 0.5%.
 
+### Finishing reflections
+
+Resolve now writes the miss distance for each queued reflection. A later hit replaces it even if the ray returns no light. For an invalid direction or a black result, the reflection pass skips the second read and write of the lighting textures. Reflected paths that need another bounce store each field across 16 jobs. A shorter final tile keeps the same memory budget.
+
+The Vulkan tests compare every output pixel with and without the queue, including overflow and a four-entry final tile at 197 × 531. A separate check reads back the Ray Reconstruction guide. An unlit wall about two units away gives a hit near 2. Removing the wall changes the distance to 65,504 in both indirect-only and full lighting modes.
+
+On a Linux RTX 3090 we alternated the old and new shaders in groups of eight frames at 2560 × 1440. Each result uses the last six frames per group and 48 paired groups per case. The table gives the median of the paired changes, first within each case and then across six cases per row (zero to two local lights, with and without material stripes).
+
+| Blocker | Reflection time saved | Reflection change | Resolve and reflection change |
+| --- | ---: | ---: | ---: |
+| None | 14 µs | −6.1% | −1.3% |
+| Opaque | 18 µs | −3.1% | −1.3% |
+| Cutout | 22 µs | −3.6% | −1.1% |
+
+With identical shaders and material stripes, the median paired change in the combined passes stayed within 0.03% per row. With three, four or nine local lights and stripes, the combined savings were smaller at 0.3–0.7%. These synthetic timings exclude geometry setup, reconstruction and display.
+
 ### Ray Reconstruction on Linux
 
 The [standalone NGX test](build.md#isolating-ray-reconstruction) used the game's Linux client and synthetic guides on the RTX 4090. The output was 3840 × 2160. The table shows two GPU medians per preset, once in each test order. Each run discarded 40 warmup frames and measured 378 Quality frames or 248 DLAA frames. The preset numbers are the [NVIDIA SDK hints](https://github.com/NVIDIA/DLSS/blob/v310.9.16/include/nvsdk_ngx_defs_dlssd.h).

@@ -22,15 +22,16 @@ bool deferRay(uint2 task,float3 radiance,Continuation ray,uint rng) {
     }
     uint entry=WaveReadLaneFirst(first)+prefix;
     if(entry>=capacity)return false;
-    uint base=continuationOffset(entry);
+    uint pitch;
+    uint base=continuationOffset(entry,pitch);
     work[base]=task;
-    work[base+1]=asuint(ray.origin.xy);
-    work[base+2]=asuint(float2(ray.origin.z,ray.direction.x));
-    work[base+3]=asuint(ray.direction.yz);
-    work[base+4]=asuint(ray.weight.xy);
-    work[base+5]=uint2(asuint(ray.weight.z),rng);
-    work[base+6]=asuint(radiance.xy);
-    work[base+7]=uint2(asuint(radiance.z),0);
+    work[base+pitch]=asuint(ray.origin.xy);
+    work[base+2*pitch]=asuint(float2(ray.origin.z,ray.direction.x));
+    work[base+3*pitch]=asuint(ray.direction.yz);
+    work[base+4*pitch]=asuint(ray.weight.xy);
+    work[base+5*pitch]=uint2(asuint(ray.weight.z),rng);
+    work[base+6*pitch]=asuint(radiance.xy);
+    work[base+7*pitch]=uint2(asuint(radiance.z),0);
     return true;
 }
 #endif
@@ -40,7 +41,8 @@ void main(uint2 group:SV_GroupID,uint lane:SV_GroupIndex) {
     uint entry=(group.x*workRows()+group.y)*128+lane;
 #ifdef BG3PT_CONTINUE
     if(entry>=min(continuationCapacity(),work[3].y))return;
-    uint base=continuationOffset(entry);
+    uint pitch;
+    uint base=continuationOffset(entry,pitch);
     uint2 task=work[base];
 #else
     if(entry>=work[1].y)return;
@@ -60,19 +62,16 @@ void main(uint2 group:SV_GroupID,uint lane:SV_GroupIndex) {
         l=sampleDirection(s,pdf,rng);
     }
     Lobes fresh=(Lobes)0;
-#ifndef BG3PT_CONTINUE
-    if(params.flags&1)guideDistance[pixel]=65504;
-#endif
     if(pdf>1.e-9){
 #ifdef BG3PT_CONTINUE
         // Replay only the primary direction draw from its seed. Keep
         // both vertex estimates in float until the final formatted write.
         Continuation next;
-        next.origin=asfloat(uint3(work[base+1],work[base+2].x));
-        next.direction=asfloat(uint3(work[base+2].y,work[base+3]));
-        next.weight=asfloat(uint3(work[base+4],work[base+5].x));
-        uint state=work[base+5].y, lamps=0;
-        float3 radiance=asfloat(uint3(work[base+6],work[base+7].x));
+        next.origin=asfloat(uint3(work[base+pitch],work[base+2*pitch].x));
+        next.direction=asfloat(uint3(work[base+2*pitch].y,work[base+3*pitch]));
+        next.weight=asfloat(uint3(work[base+4*pitch],work[base+5*pitch].x));
+        uint state=work[base+5*pitch].y, lamps=0;
+        float3 radiance=asfloat(uint3(work[base+6*pitch],work[base+7*pitch].x));
         radiance+=shadeContinuation(next,lamps,state);
 #else
         // A dielectric's faint reflected light rarely needs as many
@@ -99,8 +98,11 @@ void main(uint2 group:SV_GroupID,uint lane:SV_GroupIndex) {
             }
         }
 #endif
+        // Resolve already wrote the rounded values. Rejected directions
+        // and paths returning no light leave both outputs unchanged.
+        if(!any(radiance))return;
         fresh=weighted(bsdf(s,l),radiance/pdf);
-    }
+    }else return;
     // The full-resolution resolve has already added the eye-ray source.
     // Extra contributions see only its transmittance.
     float3 T;
