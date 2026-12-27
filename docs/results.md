@@ -113,7 +113,21 @@ Recovery after a turn takes several frames. We compared four-frame averages with
 | Previous | 9,044 | 29.17% | 20.94% | 15.73% | 11.05% | 1.97% |
 | Current | 13,514 | 27.17% | 15.48% | 11.00% | 7.41% | 2.88% |
 
-In the final image, some contrast is still missing. We measured the brightness of lines along the sun direction above the hull and compared each line with its neighbors 18 pixels to either side. Each profile averages seven native 4K screenshots, using the median brightness along each line. In two runs, the mean absolute difference from the neighboring average was 1.02 and 0.98 levels out of 255 versus 1.44 and 1.43 in stock. The traced patch averaged 112 versus 120 in stock. Smoke and debris move between captures.
+### Sunlight scattered twice
+
+The first and second scattering events for the sun share a visibility test. Previously the second event went through the wider filter for indirect light, which blurred the shafts and let light cross shadow boundaries. Both events now stay on the grid with separate visibility for each depth slice. The second event keeps its wider angular distribution. No extra rays are needed.
+
+We measured the shafts above the hull in two sweeps on a Linux RTX 3090 at 3840 × 2160 DLAA. For each screenshot we took median brightness along 444 lines pointing toward the sun. We averaged the profiles and subtracted the mean of the neighbors 18 pixels to either side of each line. Contrast is the mean absolute difference. The last column compares those signed differences to stock. All brightness values use a 0–255 scale.
+
+| Version | Frames | Mean brightness | Contrast | Mean absolute error in contrast |
+| --- | ---: | ---: | ---: | ---: |
+| Stock | 26 | 116.48 | 1.35 | — |
+| Wider filter | 26 | 109.04 | 0.99 | 0.47 |
+| Separate slices | 19 | 109.23 | 1.37 | 0.34 |
+
+The shafts stand out more clearly, though the area is still dimmer. After normalizing each frame to the same mean brightness within each version, the average standard deviation of the differences rose from 0.28 to 0.29, against 0.22 in stock. Smoke and debris also move between frames.
+
+We repeated four 64-frame turns per traced version at a 10 FPS limit to keep frame pacing comparable on this GPU. For columns with at least 80% overlap, the median 99th percentile change rose from 1.79% to 1.83% across 96,819 and 96,721 pairs. At 5–20% overlap it fell from 10.85% to 9.25%. After stopping, the 99th percentile change between successive frames rose from 2.77% to 2.87%. The first four frames were still about 28% away from the final average at that percentile.
 
 ### Hair at the wreck
 

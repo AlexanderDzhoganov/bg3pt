@@ -5010,6 +5010,36 @@ struct SceneTest {
             run(fieldA, fieldB, 1, true, beam, 6);
             run(fieldA, fieldB, 1, true, second, 7);
             run(fieldA, fieldB, 1, true, beam + second, 8);
+            {
+                // In a uniform medium the second solar event at g = 1/2
+                // has the angular profile of the first event at g = 1/4.
+                // Keep the jitter identical. Only the throughput changes.
+                auto ray0 = world[7], ray1 = world[8], ray2 = world[9];
+                auto phase = q[20][2];
+                auto pass = restir.pass;
+                world[7] = {-250, 100, -150, 0};
+                world[8] = {750, 100, -150, 0};
+                world[9] = {-250, 100, 450, 0};
+                q[20][2] = .25f;
+                run(fieldA, fieldB, 1, true, -1, 6);
+                std::array<float, x * y * z> first{};
+                auto pixels = static_cast<u32*>(readback.ptr);
+                for (u32 j = 0; j < first.size(); ++j)
+                    first[j] = red(pixels[j]);
+                restir.pass = pass;
+                q[20][2] = .5f;
+                run(fieldA, fieldB, 1, true, -1, 7);
+                float error = 0;
+                for (u32 j = 0; j < first.size(); ++j)
+                    error = std::max(error, std::abs(red(pixels[j]) - first[j] * second / beam));
+                auto [lo, hi] = std::minmax_element(first.begin(), first.end());
+                std::cout << "solar profile range=" << *hi - *lo << " max error=" << error << "\n";
+                require(*hi - *lo > .2f && error < .017f, "second solar event lost the shaft profile");
+                world[7] = ray0;
+                world[8] = ray1;
+                world[9] = ray2;
+                q[20][2] = phase;
+            }
             // Without absorption the isotropic response must conserve
             // energy. An absorbing medium leaves only the original beam.
             coefficients = {4096, 4096, 4096, 4096};

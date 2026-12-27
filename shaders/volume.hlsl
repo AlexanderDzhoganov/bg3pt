@@ -55,7 +55,7 @@ float3 sunlightAt(float3 ray,float slice) {
     if(any(sun.radiance>0) && unblocked(s,sun.l,sun.distance,true))return sun.radiance;
     return 0;
 }
-float4 directAt(float3 L,float3 ray,float z,float jitter,float g,float transmission,inout float3 secondSun) {
+float4 directAt(float3 L,float3 ray,float z,float jitter,float g,float transmission,float3 scatter) {
     if((params.mode!=7 || params.strideY!=0) && world.row[15].w>0){
         // A thin shaft can traverse just part of a far depth slice.
         // Paired samples cover both halves without widening it in XY.
@@ -66,7 +66,11 @@ float4 directAt(float3 L,float3 ray,float z,float jitter,float g,float transmiss
         sun*=world.row[15].w;
         float3 forward=normalize(ray);
         if(params.mode!=7)L+=sun*(transmission*phase(world.row[0].xyz,forward,g));
-        if(params.mode!=6 && params.strideY!=0)secondSun+=sun*phase(world.row[0].xyz,forward,g*g);
+        // The extra scattering event widens the angular distribution,
+        // but uses this same sun visibility sample. Keep the two slices
+        // separate so a bright shaft does not spill into its shadow.
+        if(params.mode!=6 && params.strideY!=0)
+            L+=sun*phase(world.row[0].xyz,forward,g*g)*scatter;
     }
     return float4(all(isfinite(L))?clamp(L*32.0,0,64000):0,1);
 }
@@ -184,8 +188,7 @@ void main(uint3 id:SV_DispatchThreadID) {
     }
     float2 p=min(center+dx,float2(size)-0.5);
     float3 ray=froxelRay(froxelUV(openColumn(p,first,z,ends),size));
-    float3 secondSun=0;
-    incident[lower]=directAt(L,ray,z,jitterZ,g,transmission,secondSun);
+    incident[lower]=directAt(L,ray,z,jitterZ,g,transmission,scatter);
     bool both=second && z<lastVisible;
     if(both){
         if(interleave) {
@@ -194,10 +197,7 @@ void main(uint3 id:SV_DispatchThreadID) {
         }
         p=min(center-dx,float2(size)-0.5);
         ray=froxelRay(froxelUV(openColumn(p,first,z+1,ends),size));
-        incident[upper]=directAt(L,ray,z+1,jitterZ,g,transmission,secondSun);
+        incident[upper]=directAt(L,ray,z+1,jitterZ,g,transmission,scatter);
     }else if(second)incident[upper]=0;
-    // Feed the second event to the wider indirect reconstruction.
-    // Direct light keeps the per-slice visibility and sharper footprint.
-    B+=secondSun*scatter*(both?0.5:1);
     bounced[id]=float4(all(isfinite(B))?clamp(B*32.0,0,64000):0,1);
 }
