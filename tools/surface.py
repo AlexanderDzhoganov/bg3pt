@@ -31,7 +31,20 @@ def load(folder):
     return data, (w, h), mode, frame, exposure, far
 
 
-def report(folder, kind=5, bounds=None, light=False):
+def facing_groups(encoded):
+    """Split by the horizontal component of the view-space card normal."""
+    # Mirror decodeNormal in shaders/view.hlsli. These are surface
+    # normals, distinct from the strand axes in the auxiliary attachment.
+    if not np.all(np.isfinite(encoded)):
+        raise ValueError("Nonfinite surface normal")
+    s = (2 * encoded.astype(np.float32) - 1) * 1.7777
+    nx = 2 * s[:, 0] / (1 + np.sum(s * s, axis=1))
+    return (("left", nx < -.25), ("middle", np.abs(nx) <= .25), ("right", nx > .25))
+
+
+def report(folder, kind=5, bounds=None, light=False, scatter=None, by_facing=False):
+    if scatter is not None and (kind != 5 or not 0 <= scatter <= 255):
+        raise ValueError("Scatter must be a byte from a class 5 hair material")
     data, (w, h), mode, frame, exposure, far = load(folder)
     if bounds:
         x0, y0, x1, y1 = bounds
@@ -46,6 +59,8 @@ def report(folder, kind=5, bounds=None, light=False):
     mask = visible & (tags == kind)
     if light:
         mask &= data["base"][..., 0] > 161  # linear red > 0.4
+    if scatter is not None:
+        mask &= data["material"][..., 2] == scatter
     samples = data[mask]
     print(f"{folder.name} mode={mode} frame={frame} {w}x{h} exposure={exposure:.4g} "
           f"class={kind} samples={len(samples)}")
@@ -72,6 +87,17 @@ def report(folder, kind=5, bounds=None, light=False):
     stats("Specular", s)
     stats("Total", d + s)
     stats("Total before pre-exposure", (d + s) / exposure)
+    if by_facing:
+        print("Means before pre-exposure")
+        print("Facing samples diffuse specular total")
+        for group, select in facing_groups(samples["normal"]):
+            count = np.count_nonzero(select)
+            if not count:
+                print(group, 0)
+                continue
+            diffuse = np.mean(d[select], dtype=np.float64) / exposure
+            specular = np.mean(s[select], dtype=np.float64) / exposure
+            print(f"{group} {count} {diffuse:.5g} {specular:.5g} {diffuse + specular:.5g}")
 
 
 if __name__ == "__main__":
@@ -80,6 +106,13 @@ if __name__ == "__main__":
     cli.add_argument("--kind", type=int, choices=range(8), default=5)
     cli.add_argument("--rect", type=int, nargs=4, metavar=("X0", "Y0", "X1", "Y1"))
     cli.add_argument("--light", action="store_true", help="Limit samples to linear red above 0.4")
+    cli.add_argument("--scatter", type=int, metavar="BYTE",
+                     help="Select a class 5 hair scatter byte (0 to 255)")
+    cli.add_argument("--by-facing", action="store_true",
+                     help="Group light by the camera-space surface normal")
     args = cli.parse_args()
     for path in args.folders:
-        report(path, args.kind, args.rect, args.light)
+        try:
+            report(path, args.kind, args.rect, args.light, args.scatter, args.by_facing)
+        except ValueError as error:
+            cli.error(str(error))

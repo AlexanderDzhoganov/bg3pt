@@ -179,6 +179,8 @@ python3 tools/surface.py .local/strands-dlaa-stock .local/strands-dlaa \
     --kind 5 --rect 1710 775 3310 1250 --light
 ```
 
+When comparing a hairstyle, a similar overall brightness can hide a missing rim or a bright patch on the opposite side. Add `--by-facing` to group the samples by their surface normal in camera space. The left group has a horizontal normal component below −0.25, the right group above 0.25. The middle group includes both boundaries. The groups describe which way the material faces, regardless of its position on screen. The table gives mean linear light with exposure removed. Use `--scatter 102` to restrict the report to class 5 samples with that particular scatter byte. The value depends on the material. Multiple characters can have the same value, so also use `--rect` to isolate the character.
+
 Compare the same pose and inspect both the pre-exposed image values and the scene-linear estimates. The report checks that the capture frame matches. It reports the distribution over the selected material, so a moving character can change the sample set.
 
 For fog, launch with `BG3PT_PROBE=1 BG3PT_STAGE_TIMESTAMPS=1`. Settle the camera, finish any benchmark or manual capture and request 64 consecutive frames. Keep the camera and rendering mode fixed until the log reports `fog series complete` with `write=1`. Copy the result before the next request.

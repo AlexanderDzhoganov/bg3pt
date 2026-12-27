@@ -334,5 +334,50 @@ class TestGallery(unittest.TestCase):
         self.assertFalse(gallery.verify(self.image, self.directory, 0)["rr"])
 
 
+@unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy reads the surface grid")
+class TestSurface(unittest.TestCase):
+    def test_sides(self):
+        import numpy as np
+        import surface
+
+        # Right-facing on the left of the screen and vice versa. Two
+        # samples face left, with unequal light, to check the mean.
+        data = np.zeros(8, dtype=surface.PIXEL)
+        data["depth"] = .5
+        data["material"] = (120, 88, 102, 85)
+        data["normal"] = .5
+        data["normal"][:, 0] = [.75, .5, .25, .375, .75, .25, .25, .25]
+        data["lighting"][:, :3] = np.array([4, 1, 2, 1, 9, 9, 9, 9])[:, None]
+        data["lighting"][:, 3:] = .25
+        data["material"][4, 2] = 13
+        data["material"][5, 3] = 84
+        data["depth"][6] = 1
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "trace.txt").write_text("frame 64\n")
+            header = surface.HEADER.pack(8, 1, 8, 64, 8, 1, .5, 1000)
+            (root / "surface.bin").write_bytes(header + data.tobytes())
+            out = io.StringIO()
+            with redirect_stdout(out):
+                surface.report(root, bounds=(0, 0, 7, 1), scatter=102, by_facing=True)
+            self.assertIn("class=5 samples=4", out.getvalue())
+            self.assertEqual(out.getvalue().splitlines()[-3:],
+                             ["left 2 3 0.5 3.5", "middle 1 2 0.5 2.5", "right 1 8 0.5 8.5"])
+            with self.assertRaises(ValueError):
+                surface.report(root, kind=4, scatter=13)
+            with self.assertRaises(ValueError):
+                surface.report(root, scatter=256)
+
+    def test_missing_direction(self):
+        import numpy as np
+        import surface
+
+        groups = dict(surface.facing_groups(np.full((4, 2), .5, dtype=np.float16)))
+        self.assertTrue(groups["middle"].all())
+        self.assertFalse(groups["left"].any() or groups["right"].any())
+        with self.assertRaises(ValueError):
+            surface.facing_groups(np.array([[np.nan, 0.]]))
+
+
 if __name__ == "__main__":
     unittest.main()
