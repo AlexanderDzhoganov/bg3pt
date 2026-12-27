@@ -5016,11 +5016,26 @@ struct SceneTest {
                 repro[11][2] = dx / x;
                 f.begin();
                 clear(field.indirect, {.5f, 0, 0, .5f});
-                clear(field.filtered[1], {0, .25f, 0, .25f});
                 if (here < 0) {
+                    clear(field.filtered[1], {0, .25f, 0, .25f});
                     clear(now, {1, 0, 0, 0});
                     clear(limit, {visible ? 1.f : 0.f, 0, 0, 0});
                 } else {
+                    // Only the two open tiles had green light. Neighbours
+                    // carry weight but no green, so sampling off-centre
+                    // at the truncated right and bottom edges is visible.
+                    u32 n = out.width * out.height * out.depth;
+                    std::fill_n(data, n * 4, 0);
+                    for (u32 j = 0; j < n; ++j) {
+                        u32 tile = j % (out.width * out.height);
+                        if (tile == out.width + 1 || tile + 1 == out.width * out.height)
+                            data[4 * j + 1] = 0x3400;
+                        data[4 * j + 3] = 0x3400;
+                    }
+                    auto& prior = field.filtered[1];
+                    prior.transition(c.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+                    vkCmdCopyBufferToImage(c.handle, sparse.buffer, prior.image, VK_IMAGE_LAYOUT_GENERAL, 1,
+                                           &copy);
                     auto upload = [&](GpuImage& img, u32 offset, int opening) {
                         auto data = static_cast<uint8_t*>(apertures.ptr) + offset;
                         std::fill_n(data, x * y, 0);

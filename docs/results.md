@@ -158,6 +158,14 @@ One indirect fog sample covers four columns by four rows and two depth slices. A
 
 The Vulkan regression opens one of the 16 columns at a time, leaving only the nearer depth slice exposed. The old filter dropped history even when the opening stayed in place. The new one keeps it for a stationary opening and rejects it if that opening moves to a different column. It also checks a partial footprint at the viewport edge.
 
+### Partial tiles at the edge of the fog grid
+
+The last indirect tile can be narrower than four columns, shorter than four rows, or only one slice deep. The spacing between tile centres shrinks at that edge. The filter now maps this shorter interval to the distance between two samples in the history texture. A fixed camera no longer pulls light in from the next tile each frame.
+
+A 13 × 9 × 7 Vulkan test gives the visible tiles green history and leaves their neighbours dark with the same weight. The former filter lost green at the bottom right corner. The corrected filter retains it and still rejects light from a closed opening.
+
+On an RTX 4090, a synthetic 427 × 240 × 128 fog grid had median GPU times of 0.479 ms for the previous pipeline, 0.487 ms with the redirected direct rays and 0.490 ms with both changes. Four runs per version covered flat and striped depth maps with both stationary and moving projections. These timings cover medium preparation and fog lighting.
+
 ### Hair at the wreck
 
 The strand shader and RR guide now apply transmittance once for light passing through a strand and twice for paths with one internal reflection. In a synthetic test, halving the strand transmittance left 50.3% of the transmitted signal.
