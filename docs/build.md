@@ -320,7 +320,7 @@ for edges in 0 1; do
 done
 ```
 
-Blockers 0, 1 and 2 use an open view, a partial solid occluder and an opacity mask, respectively. Set `BG3PT_BENCHMARK_CLUSTER=1` for 3, 4 and 9 lamps with differing ranges, channels and positions. The default budget of four candidates enumerates the first two lists and enables temporal and spatial reuse in the third. To time the 4K Quality sampling pattern, set `BG3PT_GI_STRIDE_X=3 BG3PT_GI_STRIDE_Y=3 BG3PT_SAMPLE_GLOSSY=1 BG3PT_GLOSSY_ROULETTE=1`. Test the actual game separately before making frame rate claims.
+Blockers 0, 1 and 2 use an open view, a partial solid occluder and an opacity mask, respectively. Set `BG3PT_BENCHMARK_CLUSTER=1` for 3, 4 and 9 lamps with differing ranges, channels and positions. The default budget of four candidates enumerates the first two lists and enables temporal and spatial reuse in the third. To time the 4K Quality sampling pattern, set `BG3PT_GI_STRIDE_X=3 BG3PT_GI_STRIDE_Y=3 BG3PT_SAMPLE_GLOSSY=1 BG3PT_GLOSSY_ROULETTE=1`. Set `BG3PT_BENCHMARK_GRID=1` to include the global light counts that BG3PT writes ahead of the list in the game. The default uses a raw list to exercise the fallback. Test the actual game separately before making frame rate claims.
 
 ## Isolated geometry timing
 

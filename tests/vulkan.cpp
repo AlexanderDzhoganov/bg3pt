@@ -1903,6 +1903,42 @@ struct SceneTest {
         world[1] = sun;
         restir.candidates = budget;
     }
+    // The global emitter header should win over the receiver's cluster,
+    // including an empty global list. A raw or truncated list must fall
+    // back to the full local counts. Use sky paths to isolate the domain
+    // from changes in the lamps sampled at finite vertices.
+    void checkSourceDomain() {
+        GpuBuffer samples{d};
+        require(samples.create(restir.history[0].indirect.size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true),
+                "source domain readback");
+        auto saved = v.indices;
+        std::array<u32, 4> cluster;
+        std::copy_n(cell, 4, cluster.begin());
+        auto list = static_cast<u32*>(buffer(v.indices, sizeof(u32) * 5));
+        list[1] = list[2] = list[3] = 0;
+        list[4] = 1;
+        cell[0] = 3;
+        auto domain = [&](u32 local, u32 global, bool header) {
+            cell[1] = local;
+            cell[3] = header ? 0x50543210u : 0;
+            list[0] = global;
+            render(7, 1, true, false, &samples);
+            auto words = static_cast<const u32*>(samples.ptr);
+            for (u32 j = 0; j < restir.tilesX * restir.tilesY; ++j)
+                if (words[8 * j + 7] & 512)
+                    return words[8 * j + 3] >> 16;
+            throw std::runtime_error("missing sky sample for source domain");
+        };
+        auto empty = domain(0, 2, false);
+        auto one = domain(1, 2, false);
+        auto two = domain(2, 0, false);
+        require(empty != one && one != two && two != empty, "ignored local source counts");
+        require(domain(1, 2, true) == two && domain(1, 0, true) == empty,
+                "GI domain changed with the local cluster");
+        require(domain(1, 3, true) == one, "accepted a truncated global emitter list");
+        std::copy_n(cluster.begin(), 4, cell);
+        v.indices = saved;
+    }
     void checkPilots() {
         if (!restir.hasGIQueue)
             return;
@@ -7131,10 +7167,8 @@ struct SceneTest {
             // Exercise full enumeration and capped sampling with history.
             // Include lamps outside the receiver hemisphere or its channels.
             counts = {3, 4, 9};
-            auto indices = static_cast<u32*>(buffer(v.indices, sizeof(u32) * counts.back()));
             auto block = static_cast<Vec*>(buffer(v.lights, sizeof(Vec) * 5 * counts.back()));
             for (u32 j = 0; j < counts.back(); ++j) {
-                indices[j] = j;
                 auto light = block + 5 * j;
                 std::copy_n(lights + 5 * (j & 1), 5, light);
                 light[0] = {3.f * (float(j % 3) - 1), 3.f * (float(j / 3) - 1), j % 3 == 2 ? 5.f : 2.f,
@@ -7143,8 +7177,22 @@ struct SceneTest {
                     light[3][3] = std::bit_cast<float>(2u);
             }
         }
+        // In the game the first three words give the point, spot and
+        // projector counts. Keep raw lists available for fallback timing.
+        const bool header = envInt("BG3PT_BENCHMARK_GRID");
+        cell[0] = header ? 3 : 0;
+        auto list = static_cast<u32*>(buffer(v.indices, sizeof(u32) * (cell[0] + counts.back())));
+        for (u32 j = 0; j < counts.back(); ++j)
+            list[cell[0] + j] = j;
+        if (header)
+            list[1] = list[2] = 0;
+        std::cout << "global emitter header=" << header << "\n";
         for (u32 n : counts) {
             cell[1] = n;
+            if (header) {
+                list[0] = n;
+                cell[3] = 0x50540000u | n;
+            }
             for (u32 blocker = 0; blocker < (foliage ? 3u : 2u); ++blocker) {
                 if (blocker == 2)
                     texturedPlane();
@@ -7882,6 +7930,7 @@ int main() try {
                 tiled.restir.candidates = 4;
                 tiled.restir.spatial = 1;
                 checkResolve(tiled);
+                tiled.checkSourceDomain();
                 // Neither the 2x2 nor the 3x3 pilot grid fills the last job tile.
                 tiled.plane(2, 100, false, 4);
                 tiled.checkPilots();

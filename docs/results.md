@@ -777,6 +777,25 @@ In the [isolated benchmark](build.md#isolated-lighting-timing) on a Linux RTX 30
 
 With identical shaders and material stripes, the median paired change was under 0.1% for each blocker. A separate 3 × 3 run with three, four and nine lights measured savings of 6.0–9.8%. These timings cover GI alone and exclude scene construction, direct lighting, reflections, reconstruction and display.
 
+### Sharing the material response between GI candidates
+
+A pilot ray can nominate its first surface hit or the sky behind it. The material at the camera sees the same incoming direction in both cases. The GI shader evaluates that response once and weights it by each candidate’s radiance. When the light grid contains a valid global list, the shaders also skip a local cluster lookup when checking whether the previous frame’s lighting is still valid.
+
+We kept the earlier inline shader and compared its results with the updated queue on the RTX 3090. All the output pixels and the eight words of each reservoir matched on 197 × 531 and 96 × 64 images. A separate Vulkan test checks that the global counts take precedence even with zero emitters and that a missing or truncated header falls back to local counts.
+
+The [isolated benchmark](build.md#isolated-lighting-timing) used the global header on an RTX 3090 at 2560 × 1440. For each blocker we tested six light counts with both uniform and striped materials, giving 12 cases. We alternated shaders in groups of eight frames, timing the last six. Each row gives the median of the case medians. The percentage is the median of the relative changes across those cases.
+
+| GI tile | Blocker | Paired groups per case | Previous | Updated | Change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 3 × 3 | None | 48 | 111.1 µs | 110.4 µs | −0.7% |
+| 3 × 3 | Opaque | 48 | 249.6 µs | 242.6 µs | −2.7% |
+| 3 × 3 | Cutout | 48 | 380.5 µs | 368.0 µs | −3.1% |
+| 2 × 2 | None | 24 | 175.8 µs | 170.2 µs | −2.6% |
+| 2 × 2 | Opaque | 24 | 481.3 µs | 467.1 µs | −2.9% |
+| 2 × 2 | Cutout | 24 | 751.1 µs | 704.3 µs | −6.7% |
+
+GI time fell in all 72 cases. Including the lighting resolve reduced the median gain to 0.4–1.0% with 3 × 3 tiles. With a raw list, that combined interval was about 1% slower in the open and opaque cases and nearly unchanged with a cutout in a smaller 18-case run. These timings exclude the game and Ray Reconstruction.
+
 ### Finishing reflections
 
 Resolve now writes the miss distance for each queued reflection. A later hit replaces it even if the ray returns no light. For an invalid direction or a black result, the reflection pass skips the second read and write of the lighting textures. Reflected paths that need another bounce store each field across 16 jobs. A shorter final tile keeps the same memory budget.

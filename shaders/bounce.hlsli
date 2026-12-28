@@ -170,10 +170,12 @@ GI finishGI(Surface s,Path p,float3 l,float pdf,bool shareSky,inout uint rng) {
     GI r=(GI)0;
     r.stream.mass=1;
     if(pdf<=1e-9)return r;
-    float t=pathTarget(s,p,l);
+    // The sky and the first finite hit share the same primary ray.
+    float3 response=total(bsdf(s,l));
+    float t=pathTarget(response,p);
     if(shareSky && !p.environment) {
         Path sky=skyPath(l);
-        float e=pathTarget(s,sky,l);
+        float e=pathTarget(response,sky);
         if(proposeSky(t,e,pdf,rng)) {
             p=sky;
             t=e;

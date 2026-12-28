@@ -78,7 +78,10 @@ uint3 storeEndpoint(Path p) {
 uint sourceDomain(uint2 pixel, Surface s){
     // A changed emitter set, sky intensity or sun invalidates radiance at
     // finite vertices. Use the global counts to avoid cell-edge flicker.
-    Cell c=globalCell(cellAt(pixel,s.depth));
+    // A valid global list always starts at index 3, even if it is
+    // empty. Only the fallback needs the depth-dependent cluster.
+    Cell c=globalCell((Cell)0);
+    [branch] if(!c.first)c=cellAt(pixel,s.depth);
     uint sources=c.points+c.spots*131u+c.count*4099u;
     float3 sun=world.row[15].x>0 && world.row[23].w==0?
                world.row[23].rgb*world.row[15].y:world.row[1].rgb;
@@ -200,7 +203,10 @@ bool visibleConnection(Surface s,Path p,Connection c) {
     CHECK_BOUNCE(q,ray,params.size)
     return q.CommittedStatus()==COMMITTED_NOTHING;
 }
+float pathTarget(float3 response,Path p) {
+    return max(0,luminance(response*p.radiance));
+}
 float pathTarget(Surface s,Path p,float3 direction) {
-    return max(0,luminance(total(bsdf(s,direction))*p.radiance));
+    return pathTarget(total(bsdf(s,direction)),p);
 }
 #endif
